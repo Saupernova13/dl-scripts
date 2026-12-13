@@ -56,6 +56,27 @@ Describe 'Get-LibGenDownloadUrl' {
     }
 }
 
+Describe 'Invoke-LibGenSearch' {
+    It 'reads later pages, drops repeated md5s and stops at an empty page' {
+        Mock Get-LibGenPage {
+            if ($Url -match '&page=2$') { return (Read-Fixture 'search-calculus.html') }
+            if ($Url -match '&page=3$') { return (Read-Fixture 'search-empty.html') }
+            return (Read-Fixture 'search-gods-and-generals.html')
+        }
+        $r = Invoke-LibGenSearch -Mirrors @('https://libgen.la') -Query 'x'
+        $r.Mirror | Should -Be 'https://libgen.la'
+        $r.Books.Count | Should -Be ($script:Gods.Count + $script:Calc.Count)
+        Should -Invoke Get-LibGenPage -Times 3 -Exactly
+    }
+
+    It 'stops after page 1 when it already holds an exact title match' {
+        Mock Get-LibGenPage { return (Read-Fixture 'search-gods-and-generals.html') }
+        $r = Invoke-LibGenSearch -Mirrors @('https://libgen.la') -Query 'gods and generals' -Language 'English'
+        $r.Books.Count | Should -Be $script:Gods.Count
+        Should -Invoke Get-LibGenPage -Times 1 -Exactly
+    }
+}
+
 Describe 'Select-LibGenBook' {
     It 'picks the Shaara novel for gods and generals' {
         $r = @(Select-LibGenBook -Books $script:Gods -Query 'gods and generals' -Language 'English' -NovelFormats $script:Novel -TextbookFormats $script:Text)
@@ -64,7 +85,15 @@ Describe 'Select-LibGenBook' {
         $r[0].Ext  | Should -Be 'epub'
         $r[0].Author | Should -Match 'Shaara'
         $r[0].Title | Should -Match '^Gods (&|and) Generals$'
-        @($r | Where-Object { $_.Author -match 'Liardon' }).Count | Should -Be 0
+        @($r | Select-Object -First 5 | Where-Object { $_.Author -match 'Liardon' }).Count | Should -Be 0
+    }
+
+    It 'shelves by the vote of every matching row, not the one best row' {
+        $mk = { param($t, $c) [PSCustomObject]@{ Md5 = [guid]::NewGuid().ToString('N'); Title = $t; Series = ''; Author = 'Herbert, Frank'; Year = 0; Language = 'English'; Ext = 'pdf'; Collection = $c } }
+        $books = @((& $mk 'Dune' 'l'), (& $mk 'Children of Dune' 'f'), (& $mk 'Dune Messiah' 'f'))
+        $r = @(Select-LibGenBook -Books $books -Query 'dune herbert' -Language 'English' -NovelFormats $script:Novel -TextbookFormats $script:Text)
+        $r[0].Title | Should -Be 'Dune'
+        $r[0].Kind  | Should -Be 'novel'
     }
 
     It 'picks a pdf textbook for the calculus query' {

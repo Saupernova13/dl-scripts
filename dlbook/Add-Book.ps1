@@ -50,7 +50,7 @@ if ($Destination) {
 
 try {
     Write-Log "Searching Library Genesis for: $Query" "INFO"
-    $search = Invoke-LibGenSearch -Mirrors @($cfg.mirrors) -Query $Query
+    $search = Invoke-LibGenSearch -Mirrors @($cfg.mirrors) -Query $Query -Language $cfg.language
     Write-Log "$($search.Books.Count) row(s) from $($search.Mirror)" "DEBUG"
 
     $candidates = @(Select-LibGenBook -Books $search.Books -Query $Query -Language $cfg.language `

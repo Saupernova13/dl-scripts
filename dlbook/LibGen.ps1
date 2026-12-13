@@ -95,13 +95,15 @@ function Select-LibGenBook {
     $best = $sorted[0]
     if ($best.Coverage -lt 0.5) { return @() }
 
-    $top = @($sorted | Where-Object { $_.Coverage -eq $best.Coverage -and $_.Extra -eq $best.Extra })
+    # The shelf is a vote of every row that matches the query, not just the best one: LibGen
+    # files some novels under non-fiction ("Dune" pdf), and one row should not move a novel.
+    $top = @($sorted | Where-Object { $_.Coverage -eq $best.Coverage })
     $fCount = @($top | Where-Object { $_.Book.Collection -eq 'f' }).Count
     $coll = if ($fCount -ge ($top.Count - $fCount)) { 'f' } else { 'l' }
     $kind = if ($coll -eq 'f') { 'novel' } else { 'textbook' }
     $formats = @(if ($coll -eq 'f') { $NovelFormats } else { $TextbookFormats })
 
-    $keep = @($sorted | Where-Object { $_.Book.Collection -eq $coll -and ($formats -contains $_.Book.Ext) })
+    $keep = @($sorted | Where-Object { $formats -contains $_.Book.Ext })
     $out = @($keep | Sort-Object `
         @{Expression = 'Coverage'; Descending = $true}, `
         @{Expression = 'Extra'; Descending = $false}, `
@@ -147,15 +149,39 @@ function Get-LibGenPage {
     return [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
 }
 
+# True when a row in -Language matches every query word and its title has no extra words.
+function Test-LibGenExactHit {
+    param($Books, [string]$Query, [string]$Language)
+    foreach ($b in @($Books)) {
+        if ($Language -and -not ($b.Language -and $b.Language.ToLower().Contains($Language.ToLower()))) { continue }
+        $s = Get-BookMatchScore -Query $Query -Book $b
+        if ($s.Coverage -eq 1 -and $s.Extra -eq 0) { return $true }
+    }
+    return $false
+}
+
+# LibGen pages hold 25 rows and rank popular titles poorly: "Dune" itself first shows up on
+# page 3 of "Dune Herbert". So when page 1 has no exact hit, read up to -Pages pages from the
+# mirror that answered, stopping at an exact hit or an empty page.
 function Invoke-LibGenSearch {
-    param([string[]]$Mirrors, [string]$Query)
+    param([string[]]$Mirrors, [string]$Query, [string]$Language, [int]$Pages = 4)
     foreach ($mirror in $Mirrors) {
         try {
-            $html = Get-LibGenPage (Get-LibGenSearchUrl -Mirror $mirror -Query $Query)
-            return @{ Mirror = $mirror; Books = @(ConvertFrom-LibGenSearch $html) }
+            $url = Get-LibGenSearchUrl -Mirror $mirror -Query $Query
+            $books = @(ConvertFrom-LibGenSearch (Get-LibGenPage $url))
         } catch {
             Write-Log "Mirror $mirror did not answer: $($_.Exception.Message)" "WARN"
+            continue
         }
+        $seen = @{}
+        foreach ($b in $books) { $seen[$b.Md5] = $true }
+        for ($p = 2; $p -le $Pages -and $books.Count -gt 0 -and -not (Test-LibGenExactHit $books $Query $Language); $p++) {
+            try { $more = @(ConvertFrom-LibGenSearch (Get-LibGenPage "$url&page=$p")) }
+            catch { Write-Log "Page $p from $mirror failed: $($_.Exception.Message)" "DEBUG"; break }
+            if ($more.Count -eq 0) { break }
+            foreach ($b in $more) { if (-not $seen[$b.Md5]) { $seen[$b.Md5] = $true; $books += $b } }
+        }
+        return @{ Mirror = $mirror; Books = $books }
     }
     throw "No Library Genesis mirror answered. Update book.mirrors in config.json."
 }
