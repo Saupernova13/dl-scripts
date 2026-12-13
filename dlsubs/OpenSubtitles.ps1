@@ -2,6 +2,10 @@
 # needs no account or API key. It looks subtitles up by the file's own hash (exact release)
 # and by IMDb id.
 
+if (-not (Get-Command -Name Get-DlDataRoot -ErrorAction SilentlyContinue)) {
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib/Platform.ps1')
+}
+
 $script:DlSubsApi = 'https://rest.opensubtitles.org/search'
 $script:DlSubsUserAgent = 'TemporaryUserAgent'   # the agent the open API accepts without registration
 $script:DlSubsMinGap = [TimeSpan]::FromSeconds(1)
@@ -26,6 +30,28 @@ function Get-DlMovieHash {
         }
         return [pscustomobject]@{ Size = $len; Hash = ('{0:x16}' -f [uint64]$hash) }
     } finally { $fs.Close() }
+}
+
+# The daily download limit outlives a run (agents run dlsubs once per film), and further attempts
+# while over it risk an IP block, so the refusal time is kept on disk.
+$script:DlSubsLimitFile = Join-Path (Get-DlDataRoot) 'dlsubs-opensubtitles-limit.txt'
+
+function Set-DlSubsDownloadLimit {
+    $dir = Split-Path -Parent $script:DlSubsLimitFile
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    [IO.File]::WriteAllText($script:DlSubsLimitFile, [datetime]::UtcNow.ToString('o', [Globalization.CultureInfo]::InvariantCulture))
+}
+
+# $true while the last refusal is less than 24 h old. A garbled file counts as no limit.
+function Test-DlSubsDownloadLimit {
+    if (-not (Test-Path -LiteralPath $script:DlSubsLimitFile)) { return $false }
+    $at = [datetime]::MinValue
+    $text = ([IO.File]::ReadAllText($script:DlSubsLimitFile)).Trim()
+    if (-not [datetime]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind, [ref]$at)) { return $false }
+    if (([datetime]::UtcNow - $at.ToUniversalTime()) -lt [TimeSpan]::FromHours(24)) { return $true }
+    Remove-Item -LiteralPath $script:DlSubsLimitFile -ErrorAction SilentlyContinue
+    return $false
 }
 
 function Wait-DlSubsRateLimit {

@@ -28,6 +28,28 @@ Describe 'Get-DlMovieHash' {
     }
 }
 
+Describe 'the remembered download limit' {
+    BeforeEach { $script:DlSubsLimitFile = Join-Path $TestDrive 'sub\limit.txt' }
+
+    It 'is in effect right after a refusal' {
+        Set-DlSubsDownloadLimit
+        Test-DlSubsDownloadLimit | Should -BeTrue
+    }
+    It 'has lapsed after 25 hours' {
+        Set-DlSubsDownloadLimit
+        [IO.File]::WriteAllText($script:DlSubsLimitFile, [datetime]::UtcNow.AddHours(-25).ToString('o'))
+        Test-DlSubsDownloadLimit | Should -BeFalse
+    }
+    It 'ignores a garbled file' {
+        Set-DlSubsDownloadLimit
+        [IO.File]::WriteAllText($script:DlSubsLimitFile, 'not a time')
+        Test-DlSubsDownloadLimit | Should -BeFalse
+    }
+    It 'is not in effect without a file' {
+        Test-DlSubsDownloadLimit | Should -BeFalse
+    }
+}
+
 Describe 'Get-DlTitleYear' {
     It 'reads <name>' -ForEach @(
         @{ name = 'The Naked Gun From The Files Of Police Squad! (1988) [1080p] [BluRay] [YTS.MX]'; title = 'The Naked Gun From The Files Of Police Squad!'; year = 1988 }

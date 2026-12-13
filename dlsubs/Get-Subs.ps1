@@ -31,7 +31,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:VideoExtensions = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.ts', '.webm')
 $script:SubExtensions = @('.srt', '.ass', '.ssa', '.vtt')
-$script:DlSubsOsRefused = $false
+$script:DlSubsOsRefused = Test-DlSubsDownloadLimit
 
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO')
@@ -93,6 +93,7 @@ function Invoke-DlCandidate {
             if ($_.Exception.Message -notmatch 'refused the download') { throw }
             # Searching is not limited, downloads are; every further try only risks an IP block.
             $script:DlSubsOsRefused = $true
+            Set-DlSubsDownloadLimit
             Write-Log 'OpenSubtitles download limit reached: no more downloads from it this run (it lifts after about 24 hours)' 'WARN'
             return $null
         }
@@ -209,6 +210,10 @@ if (-not $ffmpeg -or -not $ffprobe) {
 if (-not (Test-Path -LiteralPath $Path)) { Write-Log "Not found: $Path" 'ERROR'; exit 2 }
 
 $videos = @(Get-DlVideos $Path)
+if ($script:DlSubsOsRefused) {
+    $until = (Get-Item -LiteralPath $script:DlSubsLimitFile).LastWriteTime.AddHours(24)
+    Write-Log "OpenSubtitles download limit still in effect (until $($until.ToString('yyyy-MM-dd HH:mm'))): using YIFY Subtitles only" 'WARN'
+}
 if ($ImdbId -and $videos.Count -gt 1) { Write-Log '-ImdbId only makes sense for a single video.' 'ERROR'; exit 2 }
 Write-Log "$($videos.Count) video(s) under $Path"
 
