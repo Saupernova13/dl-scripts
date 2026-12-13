@@ -1,0 +1,190 @@
+# dlsubs - fetch subtitles for films that have none, and check that they are in sync.
+#
+#   Get-Subs.ps1 -Path <file or folder> [-Check] [-Force] [-DryRun] [-ImdbId tt0095705]
+#                [-Language eng] [-MaxTries 5] [-Json]
+#
+# Default: every video under -Path with no subtitles in -Language gets one from
+# OpenSubtitles, aligned to the video's own audio and written as <video>.<lang>.srt.
+# Nothing is written unless the timing is confirmed across the whole film.
+#
+# -Check  also verifies the external subtitles that are already there: fixes their timing
+#         in place (original kept as <name>.orig), or replaces one that cannot be verified.
+# -Force  fetches a new subtitle even when the video already has one.
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory, Position = 0)][string]$Path,
+    [string]$Language = 'eng',
+    [string]$ImdbId,
+    [switch]$Check,
+    [switch]$Force,
+    [switch]$DryRun,
+    [int]$MaxTries = 5,
+    [switch]$Json
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Srt.ps1')
+. (Join-Path $PSScriptRoot 'OpenSubtitles.ps1')
+. (Join-Path $PSScriptRoot 'Sync.ps1')
+
+$script:VideoExtensions = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.ts', '.webm')
+$script:SubExtensions = @('.srt', '.ass', '.ssa', '.vtt')
+
+function Write-Log {
+    param([string]$Message, [string]$Level = 'INFO')
+    if ($Json -and $Level -ne 'ERROR') { return }
+    $color = switch ($Level) { 'SUCCESS' { 'Green' } 'WARN' { 'Yellow' } 'ERROR' { 'Red' } 'DEBUG' { 'Gray' } default { 'Cyan' } }
+    if ($Level -eq 'DEBUG' -and $VerbosePreference -ne 'Continue') { return }
+    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] [$Level] $Message" -ForegroundColor $color
+}
+
+function Get-DlVideos {
+    param([string]$Root)
+    $item = Get-Item -LiteralPath $Root
+    if (-not $item.PSIsContainer) { return @($item) }
+    Get-ChildItem -LiteralPath $Root -Recurse -File |
+        Where-Object { $script:VideoExtensions -contains $_.Extension.ToLowerInvariant() -and
+                       $_.Length -gt 50MB -and $_.BaseName -notmatch '(?i)\bsample\b' } |
+        Sort-Object FullName
+}
+
+# Subtitle files next to a video that hold real dialogue in the wanted language, not a
+# release group's advert.
+function Get-DlSidecars {
+    param([IO.FileInfo]$Video, [double]$Duration)
+    $dir = $Video.Directory
+    $videosHere = @($dir.GetFiles() | Where-Object { $script:VideoExtensions -contains $_.Extension.ToLowerInvariant() -and $_.Length -gt 50MB })
+    foreach ($f in $dir.GetFiles()) {
+        if ($script:SubExtensions -notcontains $f.Extension.ToLowerInvariant()) { continue }
+        if ($videosHere.Count -gt 1 -and -not $f.Name.StartsWith($Video.BaseName, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $text = ConvertFrom-DlSubtitleBytes ([IO.File]::ReadAllBytes($f.FullName))
+        $cues = @(Get-DlCleanCues @(ConvertFrom-DlSrt $text))
+        if ($cues.Count -lt 40 -or $cues[-1].End -lt 0.5 * $Duration) { continue }
+        $tagged = $f.BaseName.Substring([math]::Min($f.BaseName.Length, $Video.BaseName.Length)) -match "(?i)(^|[._ -])($Language|$($Language.Substring(0,2))|english)([._ -]|$)"
+        if (-not $tagged) {
+            if ($Language -ne 'eng' -or (Get-DlEnglishScore (($cues | ForEach-Object Text) -join ' ')) -lt 0.15) { continue }
+        }
+        [pscustomobject]@{ File = $f; Cues = $cues }
+    }
+}
+
+function Write-DlSubtitleFile {
+    param([string]$Target, [object[]]$Cues, [object]$Sync, [switch]$KeepOriginal)
+    if ($KeepOriginal -and (Test-Path -LiteralPath $Target) -and -not (Test-Path -LiteralPath "$Target.orig")) {
+        Copy-Item -LiteralPath $Target -Destination "$Target.orig"
+    }
+    $text = ConvertTo-DlSrt -Cues $Cues -Scale $Sync.Scale -Offset $Sync.Offset
+    [IO.File]::WriteAllText($Target, $text, (New-Object Text.UTF8Encoding($false)))
+}
+
+# Tries the ranked candidates until one is confirmed in sync, then writes it.
+function Add-DlSubtitle {
+    param([IO.FileInfo]$Video, [object]$Info, [object]$Windows, [string]$Target)
+    $found = Find-DlSubtitles -Path $Video.FullName -Language $Language -ImdbId $ImdbId -Duration $Info.Duration -Fps $Info.Fps
+    $label = if ($found.ImdbId) { "tt$($found.ImdbId.PadLeft(7, '0'))" } else { 'no IMDb match' }
+    Write-Log "  $($found.Candidates.Count) candidate(s), $label"
+    if (-not $found.Candidates.Count) { return @{ Status = 'failed'; Detail = "no subtitles found ($label)" } }
+    if ($DryRun) {
+        $found.Candidates | Select-Object -First $MaxTries | ForEach-Object { Write-Log "  would try: $($_.Name) (score $($_.Score))" }
+        return @{ Status = 'dry-run'; Detail = "$($found.Candidates.Count) candidates" }
+    }
+    $tried = New-Object System.Collections.Generic.List[string]
+    foreach ($c in ($found.Candidates | Select-Object -First $MaxTries)) {
+        $cues = @(Get-DlCleanCues @(ConvertFrom-DlSrt (Get-DlSubtitleText $c)))
+        if ($cues.Count -lt 20) { $tried.Add("$($c.Name): unreadable"); continue }
+        $sync = Measure-DlSubtitleSync -Cues $cues -Windows $Windows
+        $summary = Format-DlSyncSummary $sync
+        if (-not $sync.Ok) {
+            Write-Log "  rejected $($c.Name): $summary" 'DEBUG'
+            $tried.Add("$($c.Name): $summary")
+            continue
+        }
+        Write-DlSubtitleFile -Target $Target -Cues $cues -Sync $sync -KeepOriginal
+        return @{ Status = 'added'; Detail = "$($c.Name) ($summary)"; Subtitle = $Target }
+    }
+    return @{ Status = 'failed'; Detail = "none of $($tried.Count) in sync: " + ($tried -join ' | ') }
+}
+
+function Invoke-DlVideo {
+    param([IO.FileInfo]$Video, [string]$Ffmpeg, [string]$Ffprobe)
+    $info = Get-DlVideoInfo -Path $Video.FullName -Ffprobe $Ffprobe
+    if (-not $info -or $info.Duration -le 0) { return @{ Status = 'error'; Detail = 'ffprobe could not read the file' } }
+    $target = Join-Path $Video.DirectoryName "$($Video.BaseName).$Language.srt"
+    $embedded = @($info.Subtitles | Where-Object { -not $_.Forced -and $_.Language -in @($Language, $Language.Substring(0, 2)) })
+    $sidecars = @(Get-DlSidecars -Video $Video -Duration $info.Duration)
+
+    if (-not $Force -and $embedded.Count -and -not $sidecars.Count) { return @{ Status = 'has-subs'; Detail = "embedded $($embedded[0].Codec)" } }
+    if (-not $Force -and $sidecars.Count -and -not $Check) { return @{ Status = 'has-subs'; Detail = $sidecars[0].File.Name } }
+
+    $windows = Get-DlSpeechWindows -Info $info -Ffmpeg $Ffmpeg
+    if (-not $windows) { return @{ Status = 'error'; Detail = 'no usable audio' } }
+
+    if ($Check -and -not $Force -and $sidecars.Count) {
+        $notes = New-Object System.Collections.Generic.List[string]
+        $bad = 0
+        foreach ($s in $sidecars) {
+            $sync = Measure-DlSubtitleSync -Cues $s.Cues -Windows $windows
+            $summary = Format-DlSyncSummary $sync
+            if ($sync.InSync) { $notes.Add("$($s.File.Name) in sync ($summary)"); continue }
+            if ($sync.Ok) {
+                if ($DryRun) { $notes.Add("$($s.File.Name) would be retimed ($summary)"); continue }
+                Write-DlSubtitleFile -Target $s.File.FullName -Cues $s.Cues -Sync $sync -KeepOriginal
+                $notes.Add("$($s.File.Name) retimed ($summary)")
+                continue
+            }
+            $bad++
+            $notes.Add("$($s.File.Name) unverified ($summary)")
+        }
+        if (-not $bad) {
+            $status = if ($DryRun -and $notes -match 'would be retimed') { 'dry-run' } elseif ($notes -match 'retimed') { 'retimed' } else { 'in-sync' }
+            return @{ Status = $status; Detail = ($notes -join ' | ') }
+        }
+        if ($embedded.Count) { return @{ Status = 'has-subs'; Detail = "embedded $($embedded[0].Codec); " + ($notes -join ' | ') } }
+        Write-Log "  existing subtitle unverified, fetching a replacement" 'WARN'
+    }
+    return Add-DlSubtitle -Video $Video -Info $info -Windows $windows -Target $target
+}
+
+# --- main -------------------------------------------------------------------------------
+
+$ffmpeg = Find-DlFfmpegTool ffmpeg
+$ffprobe = Find-DlFfmpegTool ffprobe
+if (-not $ffmpeg -or -not $ffprobe) {
+    Write-Log 'ffmpeg and ffprobe are needed to check subtitle timing. Install ffmpeg and put it on PATH.' 'ERROR'
+    exit 2
+}
+if (-not (Test-Path -LiteralPath $Path)) { Write-Log "Not found: $Path" 'ERROR'; exit 2 }
+
+$videos = @(Get-DlVideos $Path)
+if ($ImdbId -and $videos.Count -gt 1) { Write-Log '-ImdbId only makes sense for a single video.' 'ERROR'; exit 2 }
+Write-Log "$($videos.Count) video(s) under $Path"
+
+$results = New-Object System.Collections.Generic.List[object]
+$n = 0
+foreach ($v in $videos) {
+    $n++
+    Write-Log "[$n/$($videos.Count)] $($v.Name)"
+    try {
+        $r = Invoke-DlVideo -Video $v -Ffmpeg $ffmpeg -Ffprobe $ffprobe
+    } catch {
+        $r = @{ Status = 'error'; Detail = $_.Exception.Message }
+        if ($_.Exception.Message -match 'refused the download') {
+            $results.Add([pscustomobject]@{ Video = $v.FullName; Status = 'error'; Detail = $r.Detail; Subtitle = $null })
+            Write-Log "$($r.Detail) - stopping; run again later to continue." 'ERROR'
+            break
+        }
+    }
+    $level = switch ($r.Status) { 'added' { 'SUCCESS' } 'retimed' { 'SUCCESS' } 'failed' { 'WARN' } 'error' { 'ERROR' } default { 'INFO' } }
+    Write-Log "  $($r.Status): $($r.Detail)" $level
+    $results.Add([pscustomobject]@{ Video = $v.FullName; Status = $r.Status; Detail = $r.Detail; Subtitle = $r.Subtitle })
+}
+
+if ($Json) {
+    $results | ConvertTo-Json -Depth 3
+} else {
+    Write-Host ''
+    $results | Group-Object Status | Sort-Object Name | ForEach-Object { Write-Host ("{0,-9} {1}" -f $_.Name, $_.Count) }
+}
+if (@($results | Where-Object { $_.Status -in 'failed', 'error' }).Count) { exit 1 }
+exit 0
