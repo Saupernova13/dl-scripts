@@ -236,7 +236,7 @@ if ($Json) {
     $results | ConvertTo-Json -Depth 3
 } else {
     Write-Host ''
-    if ($script:DlSubsOsRefused) { Write-Log 'OpenSubtitles hit its download limit: run again in about 24 hours for the films that failed.' 'WARN' }
+    if ($script:DlSubsOsRefused -and @($results | Where-Object Status -eq 'failed').Count) { Write-Log 'OpenSubtitles hit its download limit: run again in about 24 hours for the films that failed.' 'WARN' }
     $results | Group-Object Status | Sort-Object Name | ForEach-Object { Write-Host ("{0,-9} {1}" -f $_.Name, $_.Count) }
 }
 if (@($results | Where-Object { $_.Status -in 'failed', 'error' }).Count) { exit 1 }
