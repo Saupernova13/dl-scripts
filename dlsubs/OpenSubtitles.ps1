@@ -127,6 +127,7 @@ function Get-DlSubtitleCandidates {
             Hash     = ($r.MatchedBy -eq 'moviehash')
             HI       = ($r.SubHearingImpaired -eq '1')
             LastCue  = $last
+            Source   = 'opensubtitles'
             Score    = [math]::Round($score, 2)
         }
     }
@@ -161,9 +162,10 @@ function Find-DlSubtitles {
     [pscustomobject]@{ ImdbId = $imdb; Title = $ty.Title; Year = $ty.Year; Candidates = $candidates }
 }
 
-# Downloads one subtitle (served gzipped) and returns its text.
+# Downloads one subtitle and returns its text. OpenSubtitles serves it gzipped.
 function Get-DlSubtitleText {
     param([Parameter(Mandatory)][object]$Candidate)
+    if ($Candidate.Source -eq 'yify') { return Get-DlYifySubtitleText $Candidate }
     Wait-DlSubsRateLimit
     $tmp = [IO.Path]::GetTempFileName()
     try {

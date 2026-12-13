@@ -4,7 +4,7 @@
 #                [-Language eng] [-MaxTries 5] [-Json]
 #
 # Default: every video under -Path with no subtitles in -Language gets one from
-# OpenSubtitles, aligned to the video's own audio and written as <video>.<lang>.srt.
+# OpenSubtitles (or YIFY Subtitles), aligned to the video's own audio and written as <video>.<lang>.srt.
 # Nothing is written unless the timing is confirmed across the whole film.
 #
 # -Check  also verifies the external subtitles that are already there: fixes their timing
@@ -26,6 +26,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Srt.ps1')
 . (Join-Path $PSScriptRoot 'OpenSubtitles.ps1')
+. (Join-Path $PSScriptRoot 'YifySubs.ps1')
 . (Join-Path $PSScriptRoot 'Sync.ps1')
 
 $script:VideoExtensions = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.ts', '.webm')
@@ -78,31 +79,70 @@ function Write-DlSubtitleFile {
     [IO.File]::WriteAllText($Target, $text, (New-Object Text.UTF8Encoding($false)))
 }
 
-# Tries the ranked candidates until one is confirmed in sync, then writes it.
+# One candidate: download, check it reads, check its sync. Returns the added-result or $null
+# (the reason goes into $Tried). A YIFY site or network failure is fail-soft.
+function Invoke-DlCandidate {
+    param([object]$Candidate, [object]$Audio, [string]$Target, [System.Collections.Generic.List[string]]$Tried)
+    $name = if ($Candidate.Source -eq 'yify') { "yify $($Candidate.Name)" } else { $Candidate.Name }
+    try {
+        $text = Get-DlSubtitleText $Candidate
+    } catch {
+        if ($Candidate.Source -ne 'yify') { throw }
+        Write-Log "  YIFY Subtitles download failed: $($_.Exception.Message)" 'WARN'
+        $Tried.Add("${name}: $($_.Exception.Message)")
+        return $null
+    }
+    $cues = @(Get-DlCleanCues @(ConvertFrom-DlSrt $text))
+    if ($cues.Count -lt 20) { $Tried.Add("${name}: unreadable"); return $null }
+    $sync = Measure-DlSubtitleSyncAuto -Cues $cues -Audio $Audio
+    $summary = Format-DlSyncSummary $sync
+    if (-not $sync.Ok) {
+        Write-Log "  rejected ${name}: $summary" 'DEBUG'
+        $Tried.Add("${name}: $summary")
+        return $null
+    }
+    Write-DlSubtitleFile -Target $Target -Cues $cues -Sync $sync -KeepOriginal
+    return @{ Status = 'added'; Detail = "$name ($summary)"; Subtitle = $Target }
+}
+
+# YIFY candidates for the film, or none when the site fails.
+function Get-DlYifyFallback {
+    param([string]$ImdbNumber, [string]$VideoName, [System.Collections.Generic.List[string]]$Tried)
+    if (-not $ImdbNumber) { return @() }
+    try {
+        return @(Get-DlYifyCandidates -ImdbId $ImdbNumber -VideoName $VideoName -Language $Language)
+    } catch {
+        Write-Log "  YIFY Subtitles unavailable: $($_.Exception.Message)" 'WARN'
+        if ($Tried) { $Tried.Add("yify: $($_.Exception.Message)") }
+        return @()
+    }
+}
+
+# Tries the ranked candidates (OpenSubtitles, then YIFY Subtitles) until one is confirmed in
+# sync, then writes it.
 function Add-DlSubtitle {
     param([IO.FileInfo]$Video, [object]$Info, [object]$Audio, [string]$Target)
     $found = Find-DlSubtitles -Path $Video.FullName -Language $Language -ImdbId $ImdbId -Duration $Info.Duration -Fps $Info.Fps
     $label = if ($found.ImdbId) { "tt$($found.ImdbId.PadLeft(7, '0'))" } else { 'no IMDb match' }
-    Write-Log "  $($found.Candidates.Count) candidate(s), $label"
-    if (-not $found.Candidates.Count) { return @{ Status = 'failed'; Detail = "no subtitles found ($label)" } }
-    if ($DryRun) {
-        $found.Candidates | Select-Object -First $MaxTries | ForEach-Object { Write-Log "  would try: $($_.Name) (score $($_.Score))" }
-        return @{ Status = 'dry-run'; Detail = "$($found.Candidates.Count) candidates" }
-    }
+    Write-Log "  $(@($found.Candidates).Count) candidate(s), $label"
     $tried = New-Object System.Collections.Generic.List[string]
-    foreach ($c in ($found.Candidates | Select-Object -First $MaxTries)) {
-        $cues = @(Get-DlCleanCues @(ConvertFrom-DlSrt (Get-DlSubtitleText $c)))
-        if ($cues.Count -lt 20) { $tried.Add("$($c.Name): unreadable"); continue }
-        $sync = Measure-DlSubtitleSyncAuto -Cues $cues -Audio $Audio
-        $summary = Format-DlSyncSummary $sync
-        if (-not $sync.Ok) {
-            Write-Log "  rejected $($c.Name): $summary" 'DEBUG'
-            $tried.Add("$($c.Name): $summary")
-            continue
-        }
-        Write-DlSubtitleFile -Target $Target -Cues $cues -Sync $sync -KeepOriginal
-        return @{ Status = 'added'; Detail = "$($c.Name) ($summary)"; Subtitle = $Target }
+    $os = @($found.Candidates | Select-Object -First $MaxTries)
+    if ($DryRun) {
+        $yify = @(Get-DlYifyFallback $found.ImdbId $Video.BaseName $null | Select-Object -First $MaxTries)
+        if (-not $os.Count -and -not @($yify).Count) { return @{ Status = 'failed'; Detail = "no subtitles found ($label)" } }
+        foreach ($c in @($os) + @($yify)) { Write-Log "  would try: $($c.Source) $($c.Name) (score $($c.Score))" }
+        return @{ Status = 'dry-run'; Detail = "$($os.Count) OpenSubtitles + $(@($yify).Count) YIFY candidates" }
     }
+    foreach ($c in $os) {
+        $r = Invoke-DlCandidate $c $Audio $Target $tried
+        if ($r) { return $r }
+    }
+    $yify = @(Get-DlYifyFallback $found.ImdbId $Video.BaseName $tried | Select-Object -First $MaxTries)
+    foreach ($c in $yify) {
+        $r = Invoke-DlCandidate $c $Audio $Target $tried
+        if ($r) { return $r }
+    }
+    if (-not $os.Count -and -not @($yify).Count -and -not $tried.Count) { return @{ Status = 'failed'; Detail = "no subtitles found ($label)" } }
     return @{ Status = 'failed'; Detail = "none of $($tried.Count) in sync: " + ($tried -join ' | ') }
 }
 
