@@ -35,10 +35,27 @@ Describe 'Get-DlTitleYear' {
         @{ name = 'Love,.Rosie.2014.1080p.BluRay.x264.YIFY'; title = 'Love, Rosie'; year = 2014 }
         @{ name = '2001 A Space Odyssey (1968)'; title = '2001 A Space Odyssey'; year = 1968 }
         @{ name = 'Danganronpa The Stage'; title = 'Danganronpa The Stage'; year = 0 }
+        @{ name = 'Red.Riding.The.Year.Of.Our.Lord.1983.2009.1080p.BluRay.x264.AAC5.1-[YTS.MX]'; title = 'Red Riding The Year Of Our Lord 1983'; year = 2009 }
+        @{ name = 'Blade Runner 2049 (2017) [2160p]'; title = 'Blade Runner 2049'; year = 2017 }
     ) {
         $r = Get-DlTitleYear $name
         $r.Title | Should -Be $title
         $r.Year | Should -Be $year
+    }
+}
+
+Describe 'Find-DlImdbId' {
+    It 'rejects a film of the right year with another title' {
+        Mock Invoke-DlSubsSearch { New-Result @{ MovieKind = 'movie'; MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' } }
+        Find-DlImdbId -Title '3 Little Pigs' -Year 1999 | Should -BeNullOrEmpty
+    }
+
+    It 'returns the id of the exact title' {
+        Mock Invoke-DlSubsSearch {
+            New-Result @{ MovieKind = 'movie'; MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' }
+            New-Result @{ MovieKind = 'movie'; MovieName = 'Three Kings'; MovieYear = '1999'; IDMovieImdb = '120188' }
+        }
+        Find-DlImdbId -Title 'Three Kings' -Year 1999 | Should -Be '120188'
     }
 }
 

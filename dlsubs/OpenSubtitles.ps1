@@ -50,7 +50,7 @@ function Invoke-DlSubsSearch {
 # "Movie.Name.1999.1080p.BluRay" and the like.
 function Get-DlTitleYear {
     param([Parameter(Mandatory)][string]$Name)
-    $m = [regex]::Match($Name, '^(?<t>.+?)[\s._\-(\[]+(?<y>(?:19|20)\d\d)(?!\d)')
+    $m = [regex]::Match($Name, '^(?<t>.+)[\s._\-(\[]+(?<y>(?:19|20)\d\d)(?!\d)')
     if (-not $m.Success) {
         return [pscustomobject]@{ Title = (($Name -replace '[._]', ' ') -replace '\s+', ' ').Trim(); Year = 0 }
     }
@@ -66,7 +66,13 @@ function Find-DlImdbId {
     $hits = @($hits | Where-Object { $_.MovieKind -eq 'movie' -and (-not $Year -or [math]::Abs([int]$_.MovieYear - $Year) -le 1) })
     if (-not $hits) { return $null }
     $want = ConvertTo-DlTitleKey $Title
-    $best = $hits | Group-Object IDMovieImdb | Sort-Object @(
+    # A film of the right year but another title (3 Little Pigs -> Stuart Little) is no match.
+    $groups = @($hits | Group-Object IDMovieImdb | Where-Object {
+        $key = ConvertTo-DlTitleKey $_.Group[0].MovieName
+        $key -eq $want -or ($key.Length -ge 4 -and $want.Length -ge 4 -and ($key.StartsWith($want) -or $want.StartsWith($key)))
+    })
+    if (-not $groups) { return $null }
+    $best = $groups | Sort-Object @(
         @{ Expression = { if ((ConvertTo-DlTitleKey $_.Group[0].MovieName) -eq $want) { 1 } else { 0 } }; Descending = $true },
         @{ Expression = { if ([int]$_.Group[0].MovieYear -eq $Year) { 1 } else { 0 } }; Descending = $true },
         @{ Expression = 'Count'; Descending = $true }
