@@ -1,6 +1,6 @@
 # dl-scripts
 
-Five PowerShell scripts that search for media, download it, and put it where it
+Six PowerShell scripts that search for media, download it, and put it where it
 belongs.
 
 Runs on **Windows and Linux**, including the **Steam Deck**.
@@ -10,6 +10,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | [dlanime](dlanime/) | Anime series and films | nyaa.si | qBittorrent |
 | [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
 | [dlmovie](dlmovie/) | Movies | YTS | qBittorrent |
+| [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles | ffmpeg |
 | [dltv](dltv/) | TV shows, incl. Asian drama | The Pirate Bay, KissKH | qBittorrent, or curl in a background job |
 | [dlrom](dlrom/) | Console ROMs | retrogametalk.com/repo, NSWTL Telegram bots | Motrix, AB, aria2c, curl, BITS, or PowerShell; qBittorrent for Telegram torrents |
 

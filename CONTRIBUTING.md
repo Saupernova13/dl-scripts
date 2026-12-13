@@ -60,7 +60,7 @@ over is issue #3).
 
 ## Testing changes
 
-`dlrom` and `dltv` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
+`dlrom`, `dltv` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
 
 1. Run the tests for the tool you touched, and both when you touch `lib/` (needs Pester 5+:
    `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck`):
@@ -69,6 +69,8 @@ over is issue #3).
    .\dlrom\tests\Invoke-Tests.ps1 -Live    # also hits retrogametalk.com, ~90s
    .\dltv\tests\Invoke-Tests.ps1           # offline, ~2s
    .\dltv\tests\Invoke-Tests.ps1 -Live     # also hits kisskh.co, ~5s
+   .\dlsubs\tests\Invoke-Tests.ps1         # offline, ~15s
+   .\dlsubs\tests\Invoke-Tests.ps1 -Live   # also hits rest.opensubtitles.org
    ```
    The `dltv` offline suite pins the KissKH request signing and subtitle decryption with
    known answers, and runs matching and episode selection against `dltv/tests/fixtures/`.
