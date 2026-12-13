@@ -49,8 +49,10 @@ Exit code 0 when every film ended with subtitles, 1 when any failed, 2 on bad in
 - ffmpeg and ffprobe, on `PATH` or bundled with Jellyfin (`%ProgramFiles%\Jellyfin\Server`).
 - Internet access to `rest.opensubtitles.org` and `dl.opensubtitles.org`.
 
-OpenSubtitles limits anonymous downloads. If it refuses one, dlsubs stops and says so;
-run it again later and it carries on with the films still missing subtitles.
+OpenSubtitles limits anonymous downloads (about 200 a day per IP). When it refuses one, dlsubs
+stops downloading from it for the rest of the run and carries on with the other source;
+films that then fail say so, and a later run (after about 24 hours) picks them up.
+
 
 ## Tests
 

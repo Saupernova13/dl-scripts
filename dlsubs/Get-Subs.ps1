@@ -31,6 +31,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:VideoExtensions = @('.mkv', '.mp4', '.m4v', '.avi', '.mov', '.wmv', '.ts', '.webm')
 $script:SubExtensions = @('.srt', '.ass', '.ssa', '.vtt')
+$script:DlSubsOsRefused = $false
 
 function Write-Log {
     param([string]$Message, [string]$Level = 'INFO')
@@ -84,10 +85,17 @@ function Write-DlSubtitleFile {
 function Invoke-DlCandidate {
     param([object]$Candidate, [object]$Audio, [string]$Target, [System.Collections.Generic.List[string]]$Tried)
     $name = if ($Candidate.Source -eq 'yify') { "yify $($Candidate.Name)" } else { $Candidate.Name }
+    if ($Candidate.Source -ne 'yify' -and $script:DlSubsOsRefused) { return $null }
     try {
         $text = Get-DlSubtitleText $Candidate
     } catch {
-        if ($Candidate.Source -ne 'yify') { throw }
+        if ($Candidate.Source -ne 'yify') {
+            if ($_.Exception.Message -notmatch 'refused the download') { throw }
+            # Searching is not limited, downloads are; every further try only risks an IP block.
+            $script:DlSubsOsRefused = $true
+            Write-Log 'OpenSubtitles download limit reached: no more downloads from it this run (it lifts after about 24 hours)' 'WARN'
+            return $null
+        }
         Write-Log "  YIFY Subtitles download failed: $($_.Exception.Message)" 'WARN'
         $Tried.Add("${name}: $($_.Exception.Message)")
         return $null
@@ -143,7 +151,9 @@ function Add-DlSubtitle {
         if ($r) { return $r }
     }
     if (-not $os.Count -and -not @($yify).Count -and -not $tried.Count) { return @{ Status = 'failed'; Detail = "no subtitles found ($label)" } }
-    return @{ Status = 'failed'; Detail = "none of $($tried.Count) in sync: " + ($tried -join ' | ') }
+    $detail = "none of $($tried.Count) in sync: " + ($tried -join ' | ')
+    if ($script:DlSubsOsRefused -and $os.Count) { $detail += '; OpenSubtitles skipped (download limit), run again later' }
+    return @{ Status = 'failed'; Detail = $detail }
 }
 
 function Invoke-DlVideo {
@@ -211,11 +221,6 @@ foreach ($v in $videos) {
         $r = Invoke-DlVideo -Video $v -Ffmpeg $ffmpeg -Ffprobe $ffprobe
     } catch {
         $r = @{ Status = 'error'; Detail = $_.Exception.Message }
-        if ($_.Exception.Message -match 'refused the download') {
-            $results.Add([pscustomobject]@{ Video = $v.FullName; Status = 'error'; Detail = $r.Detail; Subtitle = $null })
-            Write-Log "$($r.Detail) - stopping; run again later to continue." 'ERROR'
-            break
-        }
     }
     $level = switch ($r.Status) { 'added' { 'SUCCESS' } 'retimed' { 'SUCCESS' } 'failed' { 'WARN' } 'error' { 'ERROR' } default { 'INFO' } }
     Write-Log "  $($r.Status): $($r.Detail)" $level
@@ -226,6 +231,7 @@ if ($Json) {
     $results | ConvertTo-Json -Depth 3
 } else {
     Write-Host ''
+    if ($script:DlSubsOsRefused) { Write-Log 'OpenSubtitles hit its download limit: run again in about 24 hours for the films that failed.' 'WARN' }
     $results | Group-Object Status | Sort-Object Name | ForEach-Object { Write-Host ("{0,-9} {1}" -f $_.Name, $_.Count) }
 }
 if (@($results | Where-Object { $_.Status -in 'failed', 'error' }).Count) { exit 1 }
