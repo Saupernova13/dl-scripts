@@ -13,6 +13,7 @@ $script:DlSubsScales = @(1.0, (25 / 23.976), (23.976 / 25), (24 / 23.976), (23.9
 $script:DlSubsMinZ = 7.0
 $script:DlSubsSupportShare = 0.75
 $script:DlSubsMaxResidual = 0.3
+$script:DlSubsLongWindow = 600
 
 function Find-DlFfmpegTool {
     param([Parameter(Mandatory)][ValidateSet('ffmpeg', 'ffprobe')][string]$Name)
@@ -115,6 +116,21 @@ function Measure-DlSubtitleSync {
         # Already right: no meaningful shift or stretch needed.
         InSync      = [bool]($ok -and [math]::Abs($r.Offset) -le 0.25 -and [math]::Abs($r.Scale - 1) -le 0.0003)
     }
+}
+
+# Films with little clear dialogue (engines, music) can show a strong overall match that too few
+# 3-minute windows confirm on their own; 10-minute windows then settle it. A wrong film's
+# subtitle scores far below DlSubsMinZ, so it never costs the extra decode.
+# $Audio: @{ Info; Ffmpeg; Short; Long = $null }; Long is decoded at most once per video.
+function Measure-DlSubtitleSyncAuto {
+    param([Parameter(Mandatory)][object[]]$Cues, [Parameter(Mandatory)][object]$Audio)
+    $s = Measure-DlSubtitleSync -Cues $Cues -Windows $Audio.Short
+    if ($s.Ok -or $s.Z -lt $script:DlSubsMinZ) { return $s }
+    if (-not $Audio.Long) {
+        $Audio.Long = Get-DlSpeechWindows -Info $Audio.Info -Ffmpeg $Audio.Ffmpeg -Length $script:DlSubsLongWindow
+    }
+    if (-not $Audio.Long) { return $s }
+    return Measure-DlSubtitleSync -Cues $Cues -Windows $Audio.Long
 }
 
 function Format-DlSyncSummary {

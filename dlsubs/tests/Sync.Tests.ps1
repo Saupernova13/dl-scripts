@@ -42,6 +42,38 @@ BeforeAll {
     }
 }
 
+Describe 'Measure-DlSubtitleSyncAuto' {
+    BeforeEach {
+        Mock Measure-DlSubtitleSync {
+            if ($Windows.Tag -eq 'short') { [pscustomobject]@{ Ok = $script:shortOk; Z = $script:shortZ } }
+            else { [pscustomobject]@{ Ok = $true; Z = 9; From = 'long' } }
+        }
+        Mock Get-DlSpeechWindows { [pscustomobject]@{ Tag = 'long' } }
+        $script:shortOk = $false
+        $cue = @([pscustomobject]@{ Start = 1; End = 2; Text = 'x' })
+        $audio = [pscustomobject]@{ Info = 'i'; Ffmpeg = 'f'; Short = [pscustomobject]@{ Tag = 'short' }; Long = $null }
+    }
+
+    It 'decodes the 600 s windows once when a strong match lacks support' {
+        $script:shortZ = 9
+        (Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio).From | Should -Be 'long'
+        Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio | Out-Null
+        Should -Invoke Get-DlSpeechWindows -Times 1 -Exactly -ParameterFilter { $Length -eq 600 }
+    }
+
+    It 'never decodes more for a weak match' {
+        $script:shortZ = 4
+        (Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio).Ok | Should -BeFalse
+        Should -Invoke Get-DlSpeechWindows -Times 0 -Exactly
+    }
+
+    It 'never decodes more when the short check passes' {
+        $script:shortZ = 9; $script:shortOk = $true
+        (Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio).Ok | Should -BeTrue
+        Should -Invoke Get-DlSpeechWindows -Times 0 -Exactly
+    }
+}
+
 Describe 'Measure-DlSubtitleSync' {
     It 'recovers a plain shift of <offset> s' -ForEach @(@{ offset = 2.4 }, @{ offset = -37.5 }, @{ offset = 0 }) {
         $cues = New-Cues 1

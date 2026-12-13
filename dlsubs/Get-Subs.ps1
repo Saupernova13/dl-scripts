@@ -80,7 +80,7 @@ function Write-DlSubtitleFile {
 
 # Tries the ranked candidates until one is confirmed in sync, then writes it.
 function Add-DlSubtitle {
-    param([IO.FileInfo]$Video, [object]$Info, [object]$Windows, [string]$Target)
+    param([IO.FileInfo]$Video, [object]$Info, [object]$Audio, [string]$Target)
     $found = Find-DlSubtitles -Path $Video.FullName -Language $Language -ImdbId $ImdbId -Duration $Info.Duration -Fps $Info.Fps
     $label = if ($found.ImdbId) { "tt$($found.ImdbId.PadLeft(7, '0'))" } else { 'no IMDb match' }
     Write-Log "  $($found.Candidates.Count) candidate(s), $label"
@@ -93,7 +93,7 @@ function Add-DlSubtitle {
     foreach ($c in ($found.Candidates | Select-Object -First $MaxTries)) {
         $cues = @(Get-DlCleanCues @(ConvertFrom-DlSrt (Get-DlSubtitleText $c)))
         if ($cues.Count -lt 20) { $tried.Add("$($c.Name): unreadable"); continue }
-        $sync = Measure-DlSubtitleSync -Cues $cues -Windows $Windows
+        $sync = Measure-DlSubtitleSyncAuto -Cues $cues -Audio $Audio
         $summary = Format-DlSyncSummary $sync
         if (-not $sync.Ok) {
             Write-Log "  rejected $($c.Name): $summary" 'DEBUG'
@@ -117,14 +117,16 @@ function Invoke-DlVideo {
     if (-not $Force -and $embedded.Count -and -not $sidecars.Count) { return @{ Status = 'has-subs'; Detail = "embedded $($embedded[0].Codec)" } }
     if (-not $Force -and $sidecars.Count -and -not $Check) { return @{ Status = 'has-subs'; Detail = $sidecars[0].File.Name } }
 
-    $windows = Get-DlSpeechWindows -Info $info -Ffmpeg $Ffmpeg
-    if (-not $windows) { return @{ Status = 'error'; Detail = 'no usable audio' } }
+    $short = Get-DlSpeechWindows -Info $info -Ffmpeg $Ffmpeg
+    if (-not $short) { return @{ Status = 'error'; Detail = 'no usable audio' } }
+
+    $audio = [pscustomobject]@{ Info = $info; Ffmpeg = $Ffmpeg; Short = $short; Long = $null }
 
     if ($Check -and -not $Force -and $sidecars.Count) {
         $notes = New-Object System.Collections.Generic.List[string]
         $bad = 0
         foreach ($s in $sidecars) {
-            $sync = Measure-DlSubtitleSync -Cues $s.Cues -Windows $windows
+            $sync = Measure-DlSubtitleSyncAuto -Cues $s.Cues -Audio $audio
             $summary = Format-DlSyncSummary $sync
             if ($sync.InSync) { $notes.Add("$($s.File.Name) in sync ($summary)"); continue }
             if ($sync.Ok) {
@@ -143,7 +145,7 @@ function Invoke-DlVideo {
         if ($embedded.Count) { return @{ Status = 'has-subs'; Detail = "embedded $($embedded[0].Codec); " + ($notes -join ' | ') } }
         Write-Log "  existing subtitle unverified, fetching a replacement" 'WARN'
     }
-    return Add-DlSubtitle -Video $Video -Info $info -Windows $windows -Target $target
+    return Add-DlSubtitle -Video $Video -Info $info -Audio $audio -Target $target
 }
 
 # --- main -------------------------------------------------------------------------------
