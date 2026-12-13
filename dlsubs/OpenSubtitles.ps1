@@ -14,7 +14,7 @@ function Get-DlMovieHash {
     $fs = [IO.File]::OpenRead($Path)
     try {
         $len = $fs.Length
-        $chunk = [int][math]::Min(65536, $len)
+        $chunk = [int][math]::Min([int64]65536, $len)
         $mod = [decimal]18446744073709551616
         $hash = [decimal]$len
         $buf = New-Object byte[] 65536
