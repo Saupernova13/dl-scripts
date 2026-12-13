@@ -3,7 +3,9 @@ REM Quick game downloader for appnetica.com
 REM Usage: dlgame "Game Name" [destination] [--dry-run] [--interactive] [--max-results N]
 REM Default destination: from config (%LOCALAPPDATA%\dlScripts\config.json)
 
-setlocal EnableDelayedExpansion
+REM No delayed expansion: it would strip ! from titles. The title is quoted on the
+REM powershell line itself, so & in it cannot split the command.
+setlocal
 
 set "SCRIPT=%~dp0dlgame\Add-Game.ps1"
 if not exist "%SCRIPT%" (
@@ -21,9 +23,9 @@ if defined DL_ARGS_ERROR exit /b 1
 if defined DL_ARGS_HELP ( call :usage & exit /b 0 )
 if not defined DL_POS1 ( call :usage & exit /b 1 )
 
-set "PS_ARGS=-Query "%DL_POS1%""
-if defined DL_POS2 set "PS_ARGS=!PS_ARGS! -Destination "%DL_POS2%""
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" !PS_ARGS!!DL_FLAGS!
+set "PS_DEST="
+if defined DL_POS2 set "PS_DEST= -Destination "%DL_POS2%""
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Query "%DL_POS1%"%PS_DEST%%DL_FLAGS%
 exit /b %ERRORLEVEL%
 
 :usage
