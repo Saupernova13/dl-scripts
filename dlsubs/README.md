@@ -27,7 +27,10 @@ Exit code 0 when every film ended with subtitles, 1 when any failed, 2 on bad in
 2. **Find candidates** on [OpenSubtitles](https://www.opensubtitles.org) through its open
    REST search (no account or key). First by the file's own hash, which finds subtitles
    made for that exact release, then by IMDb id. The IMDb id comes from a hash match, from
-   `--imdb`, or from a title search using the name and year in the folder name.
+   `--imdb`, or from a title search using the name and year in the folder name (the last
+   year in the name; a title search that finds only other films gives no id).
+   If none of those is confirmed in step 4, [YIFY Subtitles](https://yts-subs.com) is
+   tried by IMDb id: it has many newer films the open API lacks.
 3. **Rank** them: hash match, then release name (`1080p.BluRay.x264-[YTS.MX]`), frame rate
    and popularity. Multi-CD sets, forced-only, machine-translated subtitles and ones whose
    length does not fit the film are dropped.
@@ -40,6 +43,9 @@ Exit code 0 when every film ended with subtitles, 1 when any failed, 2 on bad in
    - The best shift and speed must be confirmed by most windows on their own, from the
      start of the film to the end. A subtitle for another film, or for a different cut,
      fails here.
+   - Films with little clear dialogue (engines, music) can match strongly overall yet too
+     few of the 3-minute windows confirm it. Then the film is decoded again with 10-minute
+     windows (once per film) and judged on those. A wrong film's subtitle never gets there.
    - A final pass re-centres on the first 1.5 s of each cue, where speech starts.
 5. **Write** `<video name>.<lang>.srt` (UTF-8), with the timing corrected and adverts
    removed. Nothing is written unless step 4 passed.
@@ -47,11 +53,12 @@ Exit code 0 when every film ended with subtitles, 1 when any failed, 2 on bad in
 ## Requirements
 
 - ffmpeg and ffprobe, on `PATH` or bundled with Jellyfin (`%ProgramFiles%\Jellyfin\Server`).
-- Internet access to `rest.opensubtitles.org` and `dl.opensubtitles.org`.
+- Internet access to `rest.opensubtitles.org`, `dl.opensubtitles.org` and `yts-subs.com`.
 
 OpenSubtitles limits anonymous downloads (about 200 a day per IP). When it refuses one, dlsubs
-stops downloading from it for the rest of the run and carries on with the other source;
-films that then fail say so, and a later run (after about 24 hours) picks them up.
+stops downloading from it for the rest of the run (searching still works) and carries on
+with YIFY Subtitles; films that then fail say so, and a later run (after about 24 hours)
+picks them up.
 
 
 ## Tests
