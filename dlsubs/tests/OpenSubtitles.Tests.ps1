@@ -52,6 +52,25 @@ Describe 'Invoke-DlSubsSearch' {
     }
 }
 
+Describe 'Get-DlSubtitleText' {
+    BeforeAll {
+        if (-not ('DlSubsTest.Http404' -as [type])) {
+            Add-Type 'namespace DlSubsTest { public class Http404 : System.Net.WebResponse { public int StatusCode { get { return 404; } } } }'
+        }
+    }
+
+    It 'reports an HTTP error answer as a refusal, so the batch stops' {
+        Mock Invoke-WebRequest { throw (New-Object Net.WebException('404', $null, 'ProtocolError', (New-Object DlSubsTest.Http404))) }
+        { Get-DlSubtitleText ([pscustomobject]@{ Url = 'https://example.invalid/1.gz' }) } |
+            Should -Throw '*refused the download: HTTP 404*'
+    }
+
+    It 'passes a network failure through unchanged' {
+        Mock Invoke-WebRequest { throw (New-Object Net.WebException('timed out')) }
+        { Get-DlSubtitleText ([pscustomobject]@{ Url = 'https://example.invalid/1.gz' }) } | Should -Throw 'timed out'
+    }
+}
+
 Describe 'Get-DlSubtitleCandidates' {
     It 'drops what cannot be the whole film and puts the hash match first' {
         $results = @(

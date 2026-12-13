@@ -167,7 +167,14 @@ function Get-DlSubtitleText {
     Wait-DlSubsRateLimit
     $tmp = [IO.Path]::GetTempFileName()
     try {
-        Invoke-WebRequest -Uri $Candidate.Url -UserAgent $script:DlSubsUserAgent -OutFile $tmp -TimeoutSec 60 -UseBasicParsing
+        try {
+            Invoke-WebRequest -Uri $Candidate.Url -UserAgent $script:DlSubsUserAgent -OutFile $tmp -TimeoutSec 60 -UseBasicParsing
+        } catch [Net.WebException] {
+            # Over the daily download limit the site answers 404 with an HTML warning, and keeps
+            # counting further attempts towards an IP block, so the batch must stop here.
+            if (-not $_.Exception.Response) { throw }
+            throw "OpenSubtitles refused the download: HTTP $([int]$_.Exception.Response.StatusCode) (usually the daily download limit; it lifts after about 24 hours)"
+        }
         $bytes = [IO.File]::ReadAllBytes($tmp)
     } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
     if ($bytes.Length -lt 2 -or $bytes[0] -ne 0x1f -or $bytes[1] -ne 0x8b) {
