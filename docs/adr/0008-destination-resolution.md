@@ -15,7 +15,8 @@ had two more.
 
 ## Decision
 
-`Resolve-DlDestination -Media <type> [-Override <path>]` in Core is the only resolver:
+`Resolve-DlDestination -Media <type> [-Override <path>]` in `Tools/Shared/Destination.ps1` is the only
+resolver, over a drive registry client:
 
 1. `--dest`
 2. `destinations.<type>` in config

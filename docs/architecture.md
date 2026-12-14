@@ -23,9 +23,11 @@ bin/dl                    Linux shim on PATH
 src/DlScripts/
   DlScripts.psd1          module manifest
   DlScripts.psm1          loads Core, Clients, Tools, Cli in that order; exports Invoke-DlCli only
-  Core/                   knows no website and no tool
+  Core/                   talks to no external service and knows no tool
   Clients/                one file (or folder) per external service
-  Tools/                  one file (or folder) per tool
+  Tools/                  one file (or folder) per command
+    Shared/               helpers several commands use (destination choice, torrent hand-off)
+    Builtin/              jobs, status, resume, config, credential
   Cli/                    argument parsing, help, dispatch, rendering
   Native/                 C# sources compiled on first use
 tests/
@@ -51,13 +53,16 @@ A file calls functions from its own layer or a layer to its right, never to its 
 
 | Layer | Knows about | Never touches |
 |---|---|---|
-| **Core** | files, processes, HTTP, JSON, text, config, jobs | any website, any tool |
-| **Clients** | one service's URLs, HTML, JSON and quirks | destinations, jobs, config files, other services |
+| **Core** | files, processes, HTTP, JSON, text, config, jobs | any external service, any command |
+| **Clients** | one service's URLs, HTML, JSON and quirks | config, jobs, destinations, other services |
 | **Tools** | which clients to call, ranking, folders, job payloads | URLs, HTML, raw HTTP |
 | **Cli** | arguments, help, rendering, exit codes | business logic |
 
+External services include the user's own: qBittorrent and the drive registry are clients like any
+website. Clients take what they need (a base URL, a credential) as parameters.
+
 `tests/Architecture.Tests.ps1` parses every file and fails when a function calls one defined in a
-layer to its left.
+layer to its left, or when a client calls config, job or destination functions.
 
 ## Core components
 
@@ -70,12 +75,13 @@ layer to its left.
 | Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
 | Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, resumable streamed downloads, retries |
 | Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
-| Destination | `Core/Destination.ps1` | Where a media type is saved: flag, config, drive registry, home |
 | Jobs | `Core/Jobs.ps1` | The job store, the worker runner and orphan detection |
 | Results | `Core/Results.ps1` | Result objects and their status vocabulary |
 | Registry | `Core/Registry.ps1` | `Register-DlCommand`: how commands, workers and config defaults plug in |
 | Bencode | `Core/Bencode.ps1` | Decoding `.torrent` files |
 
+Destination choice is not Core, because it asks the drive registry: it is
+`Tools/Shared/Destination.ps1`, over `Clients/DriveRegistry.ps1`.
 ## How a command plugs in
 
 Every command file ends with one registration:
@@ -149,8 +155,9 @@ tool's own knobs sit under its name. Secrets are never in this file
 
 ## Destinations
 
-`Resolve-DlDestination -Media <type>` picks, in order: `--dest`, `destinations.<type>` in config, the
-drive registry's `/resolve?media=<type>`, then a folder under home with a warning. Whatever it picks
+`Resolve-DlDestination -Media <type>` in `Tools/Shared/Destination.ps1` picks, in order: `--dest`,
+`destinations.<type>` in config, the drive registry's `/resolve?media=<type>`, then a folder under
+home with a warning. Whatever it picks
 must be on a connected drive and is created if missing ([ADR 0008](adr/0008-destination-resolution.md)).
 Media types are the drive registry's: `tv`, `movie`, `anime_series`, `anime_movie`, `book`, `manga`,
 `comic`, `game_pc`, `rom`.
