@@ -175,6 +175,17 @@ function Invoke-DlJobWorkerFunction {
     }
 }
 
+function Assert-DlJobNotRunning {
+    # A manual resume or a mistaken watchdog resume must never double-run a job with a live worker.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $active = $script:DL_JOB_ACTIVE_STATUSES -contains $Job.status
+    if ($active -and $Job.pid -gt 0 -and $Job.pid -ne $PID -and (Get-DlJobEffectiveStatus -Job $Job) -ne 'orphaned') {
+        throw "Job $($Job.id) is already running in process $($Job.pid)."
+    }
+}
+
 function Invoke-DlJobWorker {
     <#
     .SYNOPSIS
@@ -191,6 +202,7 @@ function Invoke-DlJobWorker {
         Write-DlLog -Level INFO -Message "Job $Id is already completed."
         return $job
     }
+    Assert-DlJobNotRunning -Job $job
     Set-DlLogOption -FilePath (Get-DlJobLogPath -Id $Id)
     $job.pid = $PID
     $job.startedAt = Format-DlTimestamp -Date (Get-DlUtcNow)

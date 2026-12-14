@@ -162,6 +162,33 @@ Describe 'Job store' {
             [System.IO.File]::ReadAllText($log) | Should -Match "\[INFO\] working on $($job.id)"
         }
 
+        It 'refuses a job whose worker is alive in another process' {
+            $id = InModuleScope DlScripts {
+                $job = New-DlJob -Tool 'jobtest-ok' -Title 't' -Destination 'd' -Unit items
+                $job.status = 'running'
+                $job.pid = $PID + 1
+                $job.startedAt = Format-DlTimestamp -Date ([datetime]::UtcNow.AddMinutes(-10))
+                Save-DlJob -Job $job
+                $job.id
+            }
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { [datetime]::UtcNow.AddMinutes(-11) }
+            { InModuleScope DlScripts -Parameters @{ Id = $id } { Invoke-DlJobWorker -Id $Id } } |
+                Should -Throw "Job $id is already running in process $($PID + 1)."
+            InModuleScope DlScripts -Parameters @{ Id = $id } { (Get-DlJobRecord -Id $Id).status } | Should -Be 'running'
+        }
+
+        It 'takes over a running job whose worker is dead' {
+            $id = InModuleScope DlScripts {
+                $job = New-DlJob -Tool 'jobtest-ok' -Title 't' -Destination 'd' -Unit items
+                $job.status = 'running'
+                $job.pid = $PID + 1
+                Save-DlJob -Job $job
+                $job.id
+            }
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Invoke-DlJobWorker -Id $Id | Out-Null; (Get-DlJobRecord -Id $Id).status } | Should -Be 'completed'
+        }
+
         It 'marks the job failed when the worker says so' {
             $job = & $script:Run 'jobtest-failed'
             $job.status | Should -Be 'failed'
