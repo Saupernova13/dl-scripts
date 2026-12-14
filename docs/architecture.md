@@ -41,6 +41,7 @@ tests/
 docs/
   architecture.md         this file
   job-store.md            the job file contract (read by the sys-mon watchdog)
+  sources/               upkeep notes per source site (sources/kisskh.md)
   adr/                    decision records
 ```
 
@@ -78,6 +79,8 @@ layer to its left, or when a client calls config, job or destination functions.
 | Archive | `Core/Archive.ps1` | Zip listing and unpacking that never writes outside the destination, and a zip writer that goes through a `.part` file |
 | Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, retries |
 | HttpDownload | `Core/HttpDownload.ps1` | Resumable streamed downloads on the HTTP engine |
+| HttpLength | `Core/HttpLength.ps1` | The length of a remote file without downloading it (HEAD, then a one-byte Range) |
+| Hls | `Core/Hls.ps1`, `Core/HlsDownload.ps1` | HLS as a protocol: master and media playlists, byte ranges, AES-128 segments, saving a stream through a `.part` file on the HTTP engine, the ffmpeg remux to `.mp4` |
 | Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
 | JobStore | `Core/JobStore.ps1` | Job files: paths, read, atomic save, create, list, orphan detection, retention, log tail |
 | JobRunner | `Core/JobRunner.ps1` | Progress, speed and ETA, completion, starting and running a worker |
@@ -94,7 +97,9 @@ Destination choice is not Core, because it asks the drive registry: it is
 |---|---|---|
 | DriveRegistry | `Clients/DriveRegistry.ps1` | The user's drive registry: which folder a media type goes to |
 | GetComics | `Clients/GetComics.ps1` | getcomics.org search, post pages and download links |
+| KissKH | `Clients/KissKH.ps1`, `Clients/KissKHSubtitle.ps1` | kisskh search, dramas and episodes, the signed stream request (the request-signing constants are the block at the top), subtitle tracks and their decryption. Upkeep: [`sources/kisskh.md`](sources/kisskh.md) |
 | LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
+| PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
 | Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category and sort (shared by the torrent tools) |
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
@@ -228,7 +233,7 @@ last one lands.
 | book | yes |
 | comics | yes |
 | manga | yes |
-| tv | no |
+| tv | yes |
 | movie | no |
 | anime | no |
 | game | no |

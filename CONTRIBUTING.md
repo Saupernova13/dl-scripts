@@ -54,11 +54,12 @@ order, and PS Vita build markers.
 If you are about to write a second copy of a table or a regex, put it there
 instead. Every table in that file began as two or three copies that drifted apart.
 
-`dltv` follows the same shape: `Add-TV.ps1` orchestrates and loads `KissKH.ps1` (the
-KissKH client and every site constant), `Download.ps1` (curl, HLS, the worker loop) and
-`Jobs.ps1`. A tool that hands work to a background worker launches it through
-`lib/Detach.ps1`, not a copy of the spawn code (`dlrom` still carries its own; moving it
-over is issue #3).
+`dl tv` is an example of the module layout: `Clients/PirateBay.ps1` and `Clients/KissKH.ps1`
+(the KissKH client and every site constant), `Core/Hls.ps1` and `Core/HlsDownload.ps1` (HLS on the
+HTTP engine) and `Tools/Tv/` (scoring, filing, matching, the command and the worker). A tool that
+hands work to a background worker returns `started` and registers a worker with
+`Register-DlCommand`; `lib/Detach.ps1` is only for `dlrom`, which still carries its own spawn code
+(moving it over is issue #3).
 
 ## Conventions
 
@@ -81,15 +82,16 @@ over is issue #3).
 
 ## Testing changes
 
-`dlrom`, `dltv` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
+`dlrom` and `dlsubs` have their own [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
 
 1. Run the tests for the tool you touched, and both when you touch `lib/` (needs Pester 5+:
    `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck`):
    ```powershell
    .\dlrom\tests\Invoke-Tests.ps1          # offline, ~2s - run this every time
    .\dlrom\tests\Invoke-Tests.ps1 -Live    # also hits retrogametalk.com, ~90s
-   .\dltv\tests\Invoke-Tests.ps1           # offline, ~2s
-   .\dltv\tests\Invoke-Tests.ps1 -Live     # also hits kisskh.co, ~5s
+   .\tests\Invoke-Tests.ps1 -Path tests\Tools\Tv        # dl tv, offline
+   .\tests\Invoke-Tests.ps1 -Path tests\Clients\KissKH.Tests.ps1   # the KissKH client, offline
+   .\tests\Invoke-Tests.ps1 -Live -Path tests\Clients\KissKH.Live.Tests.ps1   # also hits kisskh.co
    .\tests\Invoke-Tests.ps1 -Path tests\Tools\Book       # dl book, offline, ~5s
    .\tests\Invoke-Tests.ps1 -Path tests\Clients\LibGen.Tests.ps1   # the LibGen client, offline
    .\tests\Invoke-Tests.ps1 -Live -Path tests\Clients\LibGen.Live.Tests.ps1   # also hits libgen.la
@@ -100,8 +102,8 @@ over is issue #3).
    .\dlsubs\tests\Invoke-Tests.ps1         # offline, ~15s
    .\dlsubs\tests\Invoke-Tests.ps1 -Live   # also hits rest.opensubtitles.org
    ```
-   The `dltv` offline suite pins the KissKH request signing and subtitle decryption with
-   known answers, and runs matching and episode selection against `dltv/tests/fixtures/`.
+   The KissKH client suite pins the request signing and subtitle decryption with
+   known answers, and the tv suite runs matching and episode selection against `tests/fixtures/kisskh/`.
    Run its `Live` suite whenever KissKH downloads start failing.
 
    The offline suite mocks exactly one thing: `Invoke-WebRequest`. Everything else
@@ -114,9 +116,9 @@ over is issue #3).
    shipping anything that touches `RetroGameTalk.ps1`, and whenever `dlrom` starts
    finding nothing.
 
-2. Parse-check every script you touched (the tests only cover `dlrom` and `dltv`):
+2. Parse-check every script you touched (the tests only cover `dlrom`):
    ```powershell
-   Get-ChildItem .\dlrom\*.ps1, .\dltv\*.ps1, .\lib\*.ps1 | ForEach-Object {
+   Get-ChildItem .\dlrom\*.ps1, .\lib\*.ps1 | ForEach-Object {
        $e = $null
        [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null
        if ($e) { "$($_.Name):"; $e }
@@ -124,7 +126,7 @@ over is issue #3).
    ```
 3. Run the tool end-to-end against a real query, and once with `--verbose` to confirm the detailed path.
 4. For `dlrom`, `--links-only` is a quick way to exercise search + link reveal without downloading.
-   For `dltv`'s KissKH path, `--asian --episodes N` downloads a single episode end to end.
+   For `dl tv`'s KissKH path, `dl tv "<short drama>" --asian --episodes 1` downloads a single episode end to end.
 
 ## Scope and legality
 
