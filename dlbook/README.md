@@ -31,7 +31,7 @@ HDD), falling back to `book.destination`. Files are filed as:
 ```
 
 Kavita serves the shelves (one library each for `Novels` and `Textbooks`) and ignores files loose in a
-library root, hence the author folders. Its folder watching picks up a new book within a minute or so.
+library root, hence the author folders. Its folder watching picks up a new book about 6 minutes later.
 
 A book already on the shelf is not downloaded again.
 
