@@ -1,0 +1,134 @@
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
+    Import-DlModuleForTest
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    function script:New-Item2 {
+        param([string]$Id, [string]$Number, [string]$Label, [string]$Status = 'pending')
+        [pscustomobject]@{ id = $Id; label = $Label; number = $Number; special = (-not $Number); status = $Status; error = '' }
+    }
+    function script:New-MangaJob {
+        param([object[]]$Items, [string]$Folder)
+        $series = [pscustomobject]@{ Id = 'S1'; Title = 'Omniscient Reader'; Url = 'https://weebcentral.com/series/S1'; Authors = @('UMI'); Tags = @('Action'); Type = 'Manhwa'; Status = 'Ongoing'; Year = 2020; Description = 'A reader.' }
+        InModuleScope DlScripts -Parameters @{ Items = $Items; Folder = $Folder; Series = $series } {
+            New-DlJob -Tool 'manga' -Title 'Omniscient Reader' -Destination $Folder -Unit items -Total @($Items).Count `
+                -State @{ series = $Series; seriesName = 'Omniscient Reader'; shelf = 'Manhwa'; items = $Items }
+        }
+    }
+    function script:Invoke-Worker {
+        param([string]$Id)
+        InModuleScope DlScripts -Parameters @{ Id = $Id } {
+            $job = Get-DlJobRecord -Id $Id
+            $outcome = Invoke-DlMangaJob -Job $job
+            @{ Job = $job; Outcome = $outcome }
+        }
+    }
+}
+
+Describe 'Invoke-DlMangaJob' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Folder = Join-Path $script:Root 'Omniscient Reader'
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Write-DlLog { }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        $script:Bad = @{ Fail = $true }
+        Mock -ModuleName DlScripts Get-WeebCentralImageUrl {
+            if ($ChapterId -eq 'idbad' -and $script:Bad.Fail) { return @('https://x.test/bad.png') }
+            if ($ChapterId -eq 'idnone') { return @() }
+            @("https://x.test/$ChapterId-001.png", "https://x.test/$ChapterId-002.jpg?v=1", "https://x.test/$ChapterId-003")
+        }
+        Mock -ModuleName DlScripts Get-WeebCentralImageBytes {
+            if ($Uri -like '*bad.png') { throw 'HTTP 500' }
+            , ([byte[]](1, 2, 3, 4))
+        }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'skips done and on-disk chapters, records a failure, writes specials and carries on' {
+        New-Item -ItemType Directory -Path $script:Folder -Force | Out-Null
+        $existing = Join-Path $script:Folder 'Omniscient Reader Ch.001.cbz'
+        [System.IO.File]::WriteAllBytes($existing, [byte[]](9, 9, 9))
+        $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'idbad' '2' 'Chapter 2'), (New-Item2 'id3' '3' 'Chapter 3'), (New-Item2 'idsp' '' 'Side Story'), (New-Item2 'id0' '0' 'Chapter 0' 'done'))
+        $job = New-MangaJob $items $script:Folder
+        $run = Invoke-Worker $job.id
+
+        $run.Outcome.Status | Should -Be 'failed'
+        $run.Outcome.Message | Should -Be '1 of 5 chapters failed: Chapter 2'
+        [System.IO.File]::ReadAllBytes($existing).Length | Should -Be 3
+        Test-Path -LiteralPath (Join-Path $script:Folder 'Omniscient Reader Ch.003.cbz') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:Folder 'Omniscient Reader Ch.002.cbz') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Folder 'Omniscient Reader Ch.000.cbz') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path (Join-Path $script:Folder 'Specials') 'Omniscient Reader - Side Story.cbz') | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:Folder -Recurse -Filter '*.part').Count | Should -Be 0
+        @($run.Job.state.items | ForEach-Object { $_.status }) | Should -Be @('done', 'failed', 'done', 'done', 'done')
+        $run.Job.state.items[1].error | Should -BeLike 'Page 1 of Chapter 2 failed*HTTP 500*'
+        $run.Job.progress.done | Should -Be 4
+        $run.Job.progress.total | Should -Be 5
+        $run.Job.progress.current | Should -Be ''
+        $saved = InModuleScope DlScripts -Parameters @{ Id = $job.id } { Get-DlJobRecord -Id $Id }
+        $saved.state.items[1].status | Should -Be 'failed'
+        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 3 -Exactly
+    }
+
+    It 'writes ComicInfo.xml first, then the pages in order, named by their extension' {
+        $job = New-MangaJob @(, (New-Item2 'id7' '7' 'Chapter 7')) $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
+        $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $script:Folder 'Omniscient Reader Ch.007.cbz'))
+        try {
+            @($zip.Entries.FullName) | Should -Be @('ComicInfo.xml', '001.png', '002.jpg', '003.jpg')
+            $reader = New-Object System.IO.StreamReader($zip.Entries[0].Open())
+            $xml = [xml]$reader.ReadToEnd()
+            $reader.Dispose()
+            $xml.ComicInfo.Series | Should -Be 'Omniscient Reader'
+            $xml.ComicInfo.Number | Should -Be '7'
+            $xml.ComicInfo.PageCount | Should -Be '3'
+            $xml.ComicInfo.Manga | Should -Be 'No'
+        } finally { $zip.Dispose() }
+    }
+
+    It 'pauses between downloaded chapters only, through the delay helper' {
+        New-Item -ItemType Directory -Path $script:Folder -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $script:Folder 'Omniscient Reader Ch.001.cbz'), [byte[]](1))
+        $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'id2' '2' 'Chapter 2'), (New-Item2 'id3' '3' 'Chapter 3'))
+        $run = Invoke-Worker (New-MangaJob $items $script:Folder).id
+        $run.Outcome.Status | Should -Be 'completed'
+        Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 1 -Exactly -ParameterFilter { $Seconds -eq 0.5 }
+    }
+
+    It 'does not pause when manga.chapterDelayMs is 0' {
+        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), '{"manga":{"chapterDelayMs":0}}')
+        InModuleScope DlScripts { Clear-DlConfigCache }
+        $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'id2' '2' 'Chapter 2'))
+        Invoke-Worker (New-MangaJob $items $script:Folder).id | Out-Null
+        Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 0 -Exactly
+    }
+
+    It 'fails a chapter that has no page images' {
+        $run = Invoke-Worker (New-MangaJob @(, (New-Item2 'idnone' '5' 'Chapter 5')) $script:Folder).id
+        $run.Outcome.Status | Should -Be 'failed'
+        $run.Job.state.items[0].error | Should -BeLike 'No page images for Chapter 5*'
+    }
+
+    It 'resumes: done chapters are not fetched again and a failed one is retried to completion' {
+        $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'idbad' '2' 'Chapter 2'))
+        $job = New-MangaJob $items $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'failed'
+        $script:Bad.Fail = $false
+        $second = Invoke-Worker $job.id
+        $second.Outcome.Status | Should -Be 'completed'
+        $second.Outcome.Message | Should -Be "2 chapters in $($script:Folder)"
+        $second.Job.progress.done | Should -Be 2
+        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 1 -Exactly -ParameterFilter { $ChapterId -eq 'id1' }
+        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 2 -Exactly -ParameterFilter { $ChapterId -eq 'idbad' }
+        Test-Path -LiteralPath (Join-Path $script:Folder 'Omniscient Reader Ch.002.cbz') | Should -BeTrue
+    }
+
+    It 'runs end to end through the job runner, which records the outcome' {
+        $job = New-MangaJob @(, (New-Item2 'id1' '1' 'Chapter 1')) $script:Folder
+        $record = InModuleScope DlScripts -Parameters @{ Id = $job.id } { Invoke-DlJobWorker -Id $Id }
+        $record.status | Should -Be 'completed'
+        $record.pid | Should -Be $PID
+        $record.message | Should -Be "1 chapters in $($script:Folder)"
+    }
+}
