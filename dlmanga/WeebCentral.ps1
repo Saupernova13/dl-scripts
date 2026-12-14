@@ -245,7 +245,7 @@ function ConvertTo-MangaXmlText {
 }
 
 # ComicInfo 2.0, elements in the schema's order. Manga is YesAndRightToLeft only on the
-# Manga shelf: webtoons read top to bottom.
+# Manga shelf: manhwa and webtoons read top to bottom.
 function New-MangaComicInfo {
     param($Series, $Chapter, [string]$Shelf, [int]$PageCount)
     $e = { param($n, $v) if ($v) { "  <$n>$(ConvertTo-MangaXmlText ([string]$v))</$n>" } }
@@ -362,12 +362,13 @@ function Invoke-DlmangaWorker {
 
 # --- Decisions (pure) ---------------------------------------------------------
 
-# --shelf wins; else Weeb Central Type Manga -> Manga, any other type -> Webtoons; no match -> Manga.
+# --shelf wins; else Weeb Central Type Manga -> Manga, Manhwa -> Manhwa, any other type (Manhua, OEL)
+# -> Webtoons; no match -> Manga.
 function Get-MangaShelf {
     param([string]$Override, $Series)
-    if ($Override) { return $(if ($Override -ieq 'webtoons') { 'Webtoons' } else { 'Manga' }) }
+    if ($Override) { return $(switch ($Override) { 'webtoons' { 'Webtoons' } 'manhwa' { 'Manhwa' } default { 'Manga' } }) }
     if (-not $Series) { return 'Manga' }
-    return $(if ($Series.Type -ieq 'Manga') { 'Manga' } else { 'Webtoons' })
+    return $(switch ($Series.Type) { 'Manga' { 'Manga' } 'Manhwa' { 'Manhwa' } default { 'Webtoons' } })
 }
 
 # chapters | torrent | none | need-weebcentral | need-nyaa. HasNyaa means a usable torrent
@@ -376,7 +377,7 @@ function Get-MangaMode {
     param([switch]$ForceChapters, [switch]$ForceVolumes, [string]$Shelf, [bool]$HasWeebCentral, [bool]$HasNyaa)
     if ($ForceChapters) { return $(if ($HasWeebCentral) { 'chapters' } else { 'need-weebcentral' }) }
     if ($ForceVolumes)  { return $(if ($HasNyaa) { 'torrent' } else { 'need-nyaa' }) }
-    if ($Shelf -eq 'Webtoons' -and $HasWeebCentral) { return 'chapters' }
+    if ($Shelf -ne 'Manga' -and $HasWeebCentral) { return 'chapters' }
     if ($HasNyaa) { return 'torrent' }
     if ($HasWeebCentral) { return 'chapters' }
     return 'none'

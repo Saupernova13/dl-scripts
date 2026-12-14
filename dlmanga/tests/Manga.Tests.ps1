@@ -255,12 +255,14 @@ Describe 'Get-NyaaCandidates and Select-NyaaPick' {
 
 Describe 'decisions' {
     It 'picks the shelf: override, then type, then Manga' {
-        Get-MangaShelf -Series $script:Series | Should -Be 'Webtoons'
+        Get-MangaShelf -Series $script:Series | Should -Be 'Manhwa'
         Get-MangaShelf -Series ([PSCustomObject]@{ Type = 'Manga' }) | Should -Be 'Manga'
         Get-MangaShelf -Series ([PSCustomObject]@{ Type = 'Manhua' }) | Should -Be 'Webtoons'
         Get-MangaShelf -Series $null | Should -Be 'Manga'
         Get-MangaShelf -Override 'manga' -Series $script:Series | Should -Be 'Manga'
         Get-MangaShelf -Override 'WEBTOONS' -Series ([PSCustomObject]@{ Type = 'Manga' }) | Should -Be 'Webtoons'
+        Get-MangaShelf -Override 'manhwa' -Series ([PSCustomObject]@{ Type = 'Manga' }) | Should -Be 'Manhwa'
+        Get-MangaShelf -Series ([PSCustomObject]@{ Type = 'OEL' }) | Should -Be 'Webtoons'
     }
     It 'decides the mode' -ForEach @(
         @{ fc = $true;  fv = $false; shelf = 'Manga';    wc = $true;  ny = $true;  want = 'chapters' }
@@ -268,6 +270,7 @@ Describe 'decisions' {
         @{ fc = $false; fv = $true;  shelf = 'Webtoons'; wc = $true;  ny = $true;  want = 'torrent' }
         @{ fc = $false; fv = $true;  shelf = 'Manga';    wc = $true;  ny = $false; want = 'need-nyaa' }
         @{ fc = $false; fv = $false; shelf = 'Webtoons'; wc = $true;  ny = $true;  want = 'chapters' }
+        @{ fc = $false; fv = $false; shelf = 'Manhwa';   wc = $true;  ny = $true;  want = 'chapters' }
         @{ fc = $false; fv = $false; shelf = 'Webtoons'; wc = $false; ny = $true;  want = 'torrent' }
         @{ fc = $false; fv = $false; shelf = 'Manga';    wc = $true;  ny = $true;  want = 'torrent' }
         @{ fc = $false; fv = $false; shelf = 'Manga';    wc = $true;  ny = $false; want = 'chapters' }

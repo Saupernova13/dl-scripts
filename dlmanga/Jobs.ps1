@@ -64,7 +64,7 @@ function New-DlmangaJob {
     param(
         [string]$Title,
         [string]$SeriesName,        # folder-safe name used in file names
-        [string]$Shelf,             # Manga | Webtoons
+        [string]$Shelf,             # Manga | Manhwa | Webtoons
         [string]$Destination,       # series folder the .cbz files land in
         $Series,
         [object[]]$Chapters,

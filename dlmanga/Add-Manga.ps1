@@ -29,7 +29,7 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$To = "",
 
-    # manga | webtoons: override the shelf picked from the Weeb Central type.
+    # manga | manhwa | webtoons: override the shelf picked from the Weeb Central type.
     [Parameter(Mandatory=$false)]
     [string]$Shelf = "",
 
@@ -123,8 +123,8 @@ foreach ($pair in @(@('--from', $From), @('--to', $To))) {
     }
     if ($pair[0] -eq '--from') { $fromNum = $n } else { $toNum = $n }
 }
-if ($Shelf -and $Shelf -inotin @('manga', 'webtoons')) {
-    Write-Log "--shelf must be manga or webtoons, got '$Shelf'" 'ERROR'
+if ($Shelf -and $Shelf -inotin @('manga', 'manhwa', 'webtoons')) {
+    Write-Log "--shelf must be manga, manhwa or webtoons, got '$Shelf'" 'ERROR'
     exit 1
 }
 $forceChapters = ($Chapters -or $null -ne $fromNum -or $null -ne $toNum)
@@ -167,7 +167,7 @@ try {
     # --- nyaa: only asked when the answer could use it ------------------------
     $candidates = @()
     $pick = $null
-    $needNyaa = $List -or $Volumes -or (-not $forceChapters -and -not ($shelf -eq 'Webtoons' -and $series))
+    $needNyaa = $List -or $Volumes -or (-not $forceChapters -and -not ($shelf -ne 'Manga' -and $series))
     if ($needNyaa) {
         Write-Log "Searching nyaa.si for: $Query" "INFO"
         try { $candidates = @(Get-NyaaCandidates -Query $Query) }
