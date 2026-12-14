@@ -135,7 +135,7 @@ stdout carries the result and nothing else. stderr carries logs and progress
 | `failed` | an error stopped the command | `error` | 1 |
 
 Bad arguments exit 3 with usage on stderr. Every result also has `tool`, `title` and `message`.
-With `--json` the result is one JSON document; otherwise it is a short human summary.
+With `--json` the result is one JSON document on one line; otherwise it is a short human summary.
 
 ## Jobs
 

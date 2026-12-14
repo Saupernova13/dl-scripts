@@ -80,7 +80,15 @@ Describe 'ConvertTo-DlJson' {
         $parsed.items[0].a.b | Should -Be 1
     }
 
+    It 'is a single line' {
+        $json = InModuleScope DlScripts {
+            ConvertTo-DlJson -Result (New-DlResult -Tool 't' -Status listed -Title 'x' -Data @{ items = @([pscustomobject]@{ a = 1 }, [pscustomobject]@{ a = 2 }) })
+        }
+        $json | Should -Not -Match "[\r\n]"
+        $json | Should -Match '^\{.*\}$'
+    }
+
     It 'prints an empty list as []' {
-        (InModuleScope DlScripts { ConvertTo-DlJson -Result (New-DlResult -Tool 't' -Status listed -Title 'x' -Data @{ items = @() }) }) | Should -Match '"items":\s*\[\s*\]'
+        (InModuleScope DlScripts { ConvertTo-DlJson -Result (New-DlResult -Tool 't' -Status listed -Title 'x' -Data @{ items = @() }) }) | Should -Match '"items":\[\]'
     }
 }

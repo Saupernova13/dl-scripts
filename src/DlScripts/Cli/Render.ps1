@@ -96,13 +96,13 @@ function Format-DlResult {
 function ConvertTo-DlJson {
     <#
     .SYNOPSIS
-    Serialises a result as one JSON document, ASCII only: every character above 0x7F is a \uXXXX escape.
+    Serialises a result as one JSON document on one line, ASCII only: every character above 0x7F is a \uXXXX escape.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)]$Result)
 
-    $json = ConvertTo-Json -InputObject $Result -Depth $script:DL_JSON_DEPTH
+    $json = ConvertTo-Json -InputObject $Result -Depth $script:DL_JSON_DEPTH -Compress
     $builder = New-Object System.Text.StringBuilder
     foreach ($character in $json.ToCharArray()) {
         if ([int]$character -gt $script:DL_ASCII_LIMIT) {
