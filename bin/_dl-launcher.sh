@@ -1,7 +1,7 @@
 # Shared body for the Linux launchers in this directory. Sourced, never executed.
 #
 # These live in bin/ because the repo root already holds DIRECTORIES named dlrom, dlgame,
-# dlmovie, dltv and dlanime. On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
+# dlmovie and dlanime. On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
 # Linux the directory would shadow a launcher of the same name. Put bin/ on PATH:
 #
 #   export PATH="$PATH:/path/to/dl-scripts/bin"
@@ -57,7 +57,7 @@ dl_lookup() {
 dl_raw_takes_value() {
     case $1 in
         -Destination|-QbitHost|-MaxResults|-Filter|-Platform|-Region|-Sort|-VitaBuild| \
-        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Quality|-Episodes|-Phone|-Code|-Password)
+        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Quality|-Phone|-Code|-Password)
             return 0 ;;
     esac
     return 1

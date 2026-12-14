@@ -12,7 +12,7 @@
 # Run this file directly to invoke the test harness.
 
 # Platform paths. dlrom loads this itself and earlier, so only pull it in when a caller
-# (dlgame/dlmovie/dltv/dlanime) reached us without it.
+# (dlgame/dlmovie/dlanime) reached us without it.
 if (-not (Get-Command -Name Get-DlConfigRoot -ErrorAction SilentlyContinue)) {
     . (Join-Path $PSScriptRoot 'Platform.ps1')
 }
@@ -110,7 +110,6 @@ function Get-FallbackMediaPath {
     param([Parameter(Mandatory=$true)][string]$MediaType)
     switch ($MediaType) {
         'movie'        { return (Join-DlPath (Get-DlHomeDir) 'Movies') }
-        'tv'           { return (Join-DlPath (Get-DlHomeDir) 'TV') }
         'anime_series' { return (Join-DlPath (Get-DlHomeDir) 'Anime' 'Series') }
         'anime_movie'  { return (Join-DlPath (Get-DlHomeDir) 'Anime' 'Movies') }
         'game_pc'      { return (Join-DlPath (Get-DlHomeDir) 'Games') }
@@ -123,7 +122,7 @@ function Get-FallbackMediaPath {
 function Resolve-MediaPath {
     param(
         [Parameter(Mandatory=$true)]
-        [ValidateSet('movie','tv','anime_series','anime_movie','game_pc','rom','book')]
+        [ValidateSet('movie','anime_series','anime_movie','game_pc','rom','book')]
         [string]$MediaType,
         # Destination to use when the service can't be reached or has no drive for this type.
         # Callers pass their configured folder; blank falls to a safe per-type home default.
@@ -206,7 +205,7 @@ function Invoke-DriveResolverTest {
         Write-Host ("  {0}: {1,-30} type={2,-6} free={3,8}GB" -f $d.letter, $name, $type, $d.freeGB) -ForegroundColor Gray
     }
 
-    foreach ($mt in 'movie','tv','anime_series','anime_movie','game_pc','rom','book') {
+    foreach ($mt in 'movie','anime_series','anime_movie','game_pc','rom','book') {
         Write-Host "`n--- $mt ---" -ForegroundColor Magenta
         $pick = Resolve-MediaPath -MediaType $mt -DryRun
         if ($pick) {
