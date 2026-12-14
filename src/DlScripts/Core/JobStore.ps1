@@ -9,6 +9,8 @@ $script:DL_JOB_ID_PATTERN = '^[0-9a-f]{12}$'
 $script:DL_JOB_FILE_PATTERN = '^[0-9a-f]{12}\.json$'
 $script:DL_JOB_PID_START_SLACK_SEC = 5
 $script:DL_JOB_SPAWN_GRACE_SEC = 120
+$script:DL_JOB_SAVE_ATTEMPTS = 5
+$script:DL_JOB_SAVE_RETRY_SEC = 0.1
 $script:DL_JOB_JSON_DEPTH = 10
 $script:DL_JOB_LOG_TAIL_LINES = 15
 $script:DL_JOB_FIELDS = @(
@@ -94,6 +96,20 @@ function Get-DlJobRecord {
     return (Read-DlJobFile -Path (Get-DlJobPath -Id $Id))
 }
 
+function Publish-DlJobFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Temp,
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    if (Test-Path -LiteralPath $Path) {
+        [System.IO.File]::Replace($Temp, $Path, [NullString]::Value)
+    } else {
+        [System.IO.File]::Move($Temp, $Path)
+    }
+}
+
 function Save-DlJob {
     <#
     .SYNOPSIS
@@ -107,10 +123,17 @@ function Save-DlJob {
     $path = Get-DlJobPath -Id $Job.id
     $temp = "$path.tmp"
     Write-DlTextFile -Path $temp -Content $json
-    if (Test-Path -LiteralPath $path) {
-        [System.IO.File]::Replace($temp, $path, [NullString]::Value)
-    } else {
-        [System.IO.File]::Move($temp, $path)
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Publish-DlJobFile -Temp $temp -Path $path
+            return
+        } catch [System.IO.IOException] {
+            # A reader (the watchdog, dl status) can hold the file for a moment.
+            if ($attempt -ge $script:DL_JOB_SAVE_ATTEMPTS) {
+                throw
+            }
+            Wait-DlDelay -Seconds $script:DL_JOB_SAVE_RETRY_SEC
+        }
     }
 }
 

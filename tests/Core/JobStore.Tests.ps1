@@ -67,6 +67,40 @@ Describe 'Job store' {
             $stored.updatedAt | Should -Not -Be $stored.createdAt
         }
 
+        It 'retries a replace a reader is blocking, then succeeds' {
+            $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
+            $calls = @{ Publish = 0 }
+            Mock -ModuleName DlScripts Wait-DlDelay { }
+            Mock -ModuleName DlScripts Publish-DlJobFile {
+                $calls.Publish++
+                if ($calls.Publish -le 2) { throw (New-Object System.IO.IOException -ArgumentList 'in use') }
+                [System.IO.File]::Replace($Temp, $Path, [NullString]::Value)
+            }
+            InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job }
+            $calls.Publish | Should -Be 3
+            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 2 -Exactly -ParameterFilter { $Seconds -eq 0.1 }
+            InModuleScope DlScripts -Parameters @{ Id = $job.id } { (Get-DlJobRecord -Id $Id).title } | Should -Be 'after'
+        }
+
+        It 'gives up after 5 attempts' {
+            $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
+            Mock -ModuleName DlScripts Wait-DlDelay { }
+            Mock -ModuleName DlScripts Publish-DlJobFile { throw (New-Object System.IO.IOException -ArgumentList 'in use') }
+            { InModuleScope DlScripts -Parameters @{ Job = $job } { Save-DlJob -Job $Job } } | Should -Throw '*in use*'
+            Should -Invoke -ModuleName DlScripts Publish-DlJobFile -Times 5 -Exactly
+            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 4 -Exactly
+        }
+
+        It 'retries when a real reader holds the file' -Skip:(-not $IsWindows -and $PSVersionTable.PSVersion.Major -ge 6) {
+            $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
+            $path = Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$($job.id).json"
+            $held = @{ Stream = [System.IO.File]::Open($path, 'Open', 'Read', 'None') }
+            Mock -ModuleName DlScripts Wait-DlDelay { $held.Stream.Dispose() }
+            InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job }
+            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 1 -Exactly
+            (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).title | Should -Be 'after'
+        }
+
         It 'keeps the previous file when writing the new one fails' {
             $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
             Mock -ModuleName DlScripts Write-DlTextFile { throw 'disk full' }
