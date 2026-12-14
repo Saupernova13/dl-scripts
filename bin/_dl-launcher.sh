@@ -1,7 +1,7 @@
 # Shared body for the Linux launchers in this directory. Sourced, never executed.
 #
 # These live in bin/ because the repo root already holds DIRECTORIES named dlrom, dlgame,
-# dlmovie and dlanime. On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
+# and dlanime. On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
 # Linux the directory would shadow a launcher of the same name. Put bin/ on PATH:
 #
 #   export PATH="$PATH:/path/to/dl-scripts/bin"
@@ -53,11 +53,11 @@ dl_lookup() {
 }
 
 # Native PowerShell flags that consume the word after them. Without this list that word looks
-# like a bare argument, and `dlmovie Name -MaxResults 5` treats 5 as the destination.
+# like a bare argument, and `dlgame Name -MaxResults 5` treats 5 as the destination.
 dl_raw_takes_value() {
     case $1 in
         -Destination|-QbitHost|-MaxResults|-Filter|-Platform|-Region|-Sort|-VitaBuild| \
-        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Quality|-Phone|-Code|-Password)
+        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Phone|-Code|-Password)
             return 0 ;;
     esac
     return 1

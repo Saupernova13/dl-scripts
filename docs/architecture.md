@@ -100,6 +100,7 @@ Destination choice is not Core, because it asks the drive registry: it is
 | KissKH | `Clients/KissKH.ps1`, `Clients/KissKHSubtitle.ps1` | kisskh search, dramas and episodes, the signed stream request (the request-signing constants are the block at the top), subtitle tracks and their decryption. Upkeep: [`sources/kisskh.md`](sources/kisskh.md) |
 | LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
 | PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
+| Yts | `Clients/Yts.ps1` | YTS list_movies search: movies with their torrents and a magnet link for each; the base URL is a parameter (`movie.ytsBaseUrl`) |
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
 | Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category and sort (shared by the torrent tools) |
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
@@ -234,7 +235,7 @@ last one lands.
 | comics | yes |
 | manga | yes |
 | tv | yes |
-| movie | no |
+| movie | yes |
 | anime | no |
 | game | no |
 | subs | no |
