@@ -1,4 +1,4 @@
-// Audio-to-subtitle alignment for dlsubs. Compiled at run time by Sync.ps1 (Add-Type),
+// Audio-to-subtitle alignment for dl subs. Compiled on first use by Sync.ps1 (Add-Type),
 // so it stays C# 5: Windows PowerShell 5.1 compiles with the old in-box compiler.
 //
 // Method: ffmpeg decodes a few short windows spread over the film. Each 10 ms frame gets a

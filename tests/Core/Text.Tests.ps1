@@ -92,3 +92,10 @@ Describe 'Get-DlClosestMatch' {
         (InModuleScope DlScripts { Get-DlClosestMatch -Text 'zzzzzz' -Candidates @('manga', 'tv') }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-DlReleaseToken' {
+    It 'splits a release name into lowercase words without years or filler' {
+        $tokens = InModuleScope DlScripts { Get-DlReleaseToken -Name 'The.Film.1988.1080p.BluRay.x264-[YTS.MX].eng.srt' }
+        $tokens | Should -Be @('film', '1080p', 'bluray', 'x264', 'yts', 'mx')
+    }
+}

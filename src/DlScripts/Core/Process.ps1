@@ -9,6 +9,10 @@ $script:DL_NATIVE_TOOLS = @{
         Folder = 'ffmpeg\bin'
         Hint   = 'Install ffmpeg (winget install Gyan.FFmpeg, or apt install ffmpeg) and make sure ffmpeg is on PATH.'
     }
+    'ffprobe' = @{
+        Folder = 'ffmpeg\bin'
+        Hint   = 'Install ffmpeg (winget install Gyan.FFmpeg, or apt install ffmpeg), which brings ffprobe, and make sure ffprobe is on PATH.'
+    }
 }
 $script:DL_PROGRAM_FILES_VARIABLES = @('ProgramFiles', 'ProgramFiles(x86)')
 

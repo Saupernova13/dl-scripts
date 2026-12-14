@@ -9,6 +9,7 @@ $script:DL_BYTES_PER_UNIT = 1024
 $script:DL_SECONDS_PER_MINUTE = 60
 $script:DL_SECONDS_PER_HOUR = 3600
 $script:DL_SIZE_PATTERN = '^\s*(\d[\d.,]*)\s*([kmgt]?)(?:i?b)?\s*$'
+$script:DL_RELEASE_FILLER = @('srt', 'eng', 'english', 'en', 'the', 'and', 'of')
 
 function ConvertTo-DlMatchKey {
     <#
@@ -172,4 +173,18 @@ function Get-DlClosestMatch {
         }
     }
     return $best
+}
+
+function Get-DlReleaseToken {
+    <#
+    .SYNOPSIS
+    Splits a release or file name into lowercase words for matching: years and filler words (srt, eng, the, and, of) left out.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
+
+    return @(($Name.ToLowerInvariant() -split '[^a-z0-9]+') | Where-Object {
+            $_ -and $_ -notmatch '^(19|20)\d\d$' -and $script:DL_RELEASE_FILLER -notcontains $_
+        })
 }

@@ -82,7 +82,7 @@ hands work to a background worker returns `started` and registers a worker with
 
 ## Testing changes
 
-`dlrom` and `dlsubs` have their own [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
+`dlrom` has its own [Pester](https://pester.dev) suite; the `dl` commands are covered by `tests/`. Before opening a PR:
 
 1. Run the tests for the tool you touched, and both when you touch `lib/` (needs Pester 5+:
    `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck`):
@@ -99,8 +99,8 @@ hands work to a background worker returns `started` and registers a worker with
    .\tests\Invoke-Tests.ps1 -Path tests\Clients\Nyaa.Tests.ps1   # the nyaa.si client, offline (WeebCentral.Tests.ps1 and QBittorrent.Tests.ps1 sit beside it)
    .\tests\Invoke-Tests.ps1 -Path tests\Tools\Comics     # dl comics, offline, ~5s (fixtures from getcomics.org)
    .\tests\Invoke-Tests.ps1 -Path tests\Clients\GetComics.Tests.ps1   # the GetComics client, offline
-   .\dlsubs\tests\Invoke-Tests.ps1         # offline, ~15s
-   .\dlsubs\tests\Invoke-Tests.ps1 -Live   # also hits rest.opensubtitles.org
+   .\tests\Invoke-Tests.ps1 -Path tests\Tools\Subs       # dl subs, offline (the sync engine runs on synthetic audio)
+   .\tests\Invoke-Tests.ps1 -Path tests\Clients\OpenSubtitles.Tests.ps1   # the OpenSubtitles client, offline (YifySubs.Tests.ps1 sits beside it)
    ```
    The KissKH client suite pins the request signing and subtitle decryption with
    known answers, and the tv suite runs matching and episode selection against `tests/fixtures/kisskh/`.

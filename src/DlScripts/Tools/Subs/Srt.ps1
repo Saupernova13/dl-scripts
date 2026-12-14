@@ -1,7 +1,7 @@
-# SubRip (.srt) reading, cleaning and writing for dlsubs.
+# SubRip (.srt) reading, cleaning and writing for dl subs.
 
 # Cue text that is an advert or a credit, not dialogue. Matched against a whole cue.
-$script:DlSubsAdPattern = '(?i)opensubtitles|osdb|\byts\b|yify|subscene|addic7ed|podnapisi|www\.|https?://|' +
+$script:SUBS_AD_PATTERN = '(?i)opensubtitles|osdb|\byts\b|yify|subscene|addic7ed|podnapisi|www\.|https?://|' +
     '\.(com|org|net)\b|support us|vip member|advertise your|do you want subtitles|' +
     '(subtitles?|subs|sync(ed|hronized)?|corrected|ripped|encoded|translated)( and \w+)? by\b'
 
@@ -66,7 +66,7 @@ function ConvertFrom-DlSrt {
 function Get-DlCleanCues {
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Cues)
     $Cues |
-        Where-Object { $_.Text -and $_.End -gt $_.Start -and $_.Text -notmatch $script:DlSubsAdPattern } |
+        Where-Object { $_.Text -and $_.End -gt $_.Start -and $_.Text -notmatch $script:SUBS_AD_PATTERN } |
         Sort-Object Start
 }
 

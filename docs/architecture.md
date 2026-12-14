@@ -100,7 +100,9 @@ Destination choice is not Core, because it asks the drive registry: it is
 | GetComics | `Clients/GetComics.ps1` | getcomics.org search, post pages and download links |
 | KissKH | `Clients/KissKH.ps1`, `Clients/KissKHSubtitle.ps1` | kisskh search, dramas and episodes, the signed stream request (the request-signing constants are the block at the top), subtitle tracks and their decryption. Upkeep: [`sources/kisskh.md`](sources/kisskh.md) |
 | LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
+| OpenSubtitles | `Clients/OpenSubtitles.ps1`, `Clients/OpenSubtitlesRank.ps1` | The open REST search at rest.opensubtitles.org (by file hash and IMDb id), ranking of the rows, and the gzipped download; the base URL is a parameter (`subs.openSubtitlesUrl`) |
 | PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
+| YifySubs | `Clients/YifySubs.ps1` | yts-subs.com subtitle lists by IMDb id and the zipped subtitle download; the two addresses are parameters (`subs.yifyUrl`, `subs.yifyDownloadUrl`) |
 | Yts | `Clients/Yts.ps1` | YTS list_movies search: movies with their torrents and a magnet link for each; the base URL is a parameter (`movie.ytsBaseUrl`) |
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
 | Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category, sort and trust filter (shared by the manga and anime tools) |
@@ -239,5 +241,5 @@ last one lands.
 | movie | yes |
 | anime | yes |
 | game | yes |
-| subs | no |
+| subs | yes |
 | rom | no |

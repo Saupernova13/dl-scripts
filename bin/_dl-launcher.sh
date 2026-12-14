@@ -1,6 +1,6 @@
 # Shared body for the Linux launchers in this directory. Sourced, never executed.
 #
-# These live in bin/ because the repo root already holds DIRECTORIES named dlrom and dlsubs.
+# These live in bin/ because the repo root already holds a DIRECTORY named dlrom.
 # On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
 # Linux the directory would shadow a launcher of the same name. Put bin/ on PATH:
 #
