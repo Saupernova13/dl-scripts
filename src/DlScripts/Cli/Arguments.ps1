@@ -1,8 +1,7 @@
 # Turns command-line words into a splat for a command function, using only the function's own
 # signature (ADR 0003): PascalCase parameters become --kebab-case flags.
 
-$script:DL_COMMON_PARAMETERS = @([System.Management.Automation.PSCmdlet]::CommonParameters) +
-    @([System.Management.Automation.PSCmdlet]::OptionalCommonParameters)
+$script:DL_COMMON_PARAMETERS = [System.Management.Automation.PSCmdlet]::CommonParameters + [System.Management.Automation.PSCmdlet]::OptionalCommonParameters
 $script:DL_GLOBAL_FLAGS = @{ json = 'Json'; verbose = 'Verbose'; quiet = 'Quiet'; help = 'Help'; h = 'Help'; '?' = 'Help' }
 $script:DL_INTEGER_TYPES = @([int], [long], [int16], [byte])
 
@@ -121,6 +120,43 @@ function New-DlUnknownFlagError {
     return (New-DlUsageError -Message $message)
 }
 
+function Split-DlFlagToken {
+    # '--dest=D:\x' -> Name '--dest', Value 'D:\x', Flag 'dest'. Value is $null when there is no '='.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Token)
+
+    $name = $Token
+    $value = $null
+    if ($Token -match '^(--[^=]+)=(.*)$') {
+        $name = $Matches[1]
+        $value = $Matches[2]
+    }
+    return [pscustomobject]@{ Name = $name; Value = $value; Flag = $name.TrimStart('-').ToLowerInvariant() }
+}
+
+function Read-DlValueFlag {
+    # A flag that takes a value, inline (--x=v) or as the next token. Returns the next unread index.
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]$Spec,
+        [Parameter(Mandatory)]$Flag,
+        [Parameter(Mandatory)][string[]]$Tokens,
+        [Parameter(Mandatory)][int]$Index,
+        [Parameter(Mandatory)][hashtable]$Parameters
+    )
+
+    if ($null -ne $Flag.Value) {
+        Set-DlParameterValue -Spec $Spec -Value $Flag.Value -Parameters $Parameters -FlagText $Flag.Name
+        return ($Index + 1)
+    }
+    if ($Index + 1 -ge $Tokens.Count -or $Tokens[$Index + 1] -match '^--.') {
+        throw (New-DlUsageError -Message "Option '$($Flag.Name)' needs a value.")
+    }
+    Set-DlParameterValue -Spec $Spec -Value $Tokens[$Index + 1] -Parameters $Parameters -FlagText $Flag.Name
+    return ($Index + 2)
+}
+
 function Read-DlFlag {
     # Handles the flag at Tokens[Index] and returns the index of the next unread token.
     [CmdletBinding()]
@@ -132,44 +168,22 @@ function Read-DlFlag {
         [Parameter(Mandatory)][hashtable]$Result
     )
 
-    $token = $Tokens[$Index]
-    $name = $token
-    $inline = $null
-    if ($token -match '^(--[^=]+)=(.*)$') {
-        $name = $Matches[1]
-        $inline = $Matches[2]
+    $flag = Split-DlFlagToken -Token $Tokens[$Index]
+    $spec = @($Specs | Where-Object { $_.Flags -contains $flag.Flag }) | Select-Object -First 1
+    $isGlobal = $script:DL_GLOBAL_FLAGS.ContainsKey($flag.Flag) -and -not $spec
+    if (-not $spec -and -not $isGlobal) {
+        throw (New-DlUnknownFlagError -Flag $flag.Flag -Specs $Specs)
     }
-    $flag = $name.TrimStart('-').ToLowerInvariant()
-    $spec = @($Specs | Where-Object { $_.Flags -contains $flag }) | Select-Object -First 1
-    if ($script:DL_GLOBAL_FLAGS.ContainsKey($flag) -and -not $spec) {
-        if ($null -ne $inline) {
-            throw (New-DlUsageError -Message "Option '$name' does not take a value.")
+    if ($isGlobal -or $spec.IsSwitch) {
+        if ($null -ne $flag.Value) {
+            throw (New-DlUsageError -Message "Option '$($flag.Name)' does not take a value.")
         }
-        $Result[$script:DL_GLOBAL_FLAGS[$flag]] = $true
+        if ($isGlobal) { $Result[$script:DL_GLOBAL_FLAGS[$flag.Flag]] = $true } else { $Result.Parameters[$spec.Name] = $true }
         return ($Index + 1)
     }
-    if (-not $spec) {
-        throw (New-DlUnknownFlagError -Flag $flag -Specs $Specs)
-    }
-    if ($spec.IsSwitch) {
-        if ($null -ne $inline) {
-            throw (New-DlUsageError -Message "Option '$name' does not take a value.")
-        }
-        $Result.Parameters[$spec.Name] = $true
-        return ($Index + 1)
-    }
-    if ($null -ne $inline) {
-        Set-DlParameterValue -Spec $spec -Value $inline -Parameters $Result.Parameters -FlagText $name
-        return ($Index + 1)
-    }
-    if ($Index + 1 -ge $Tokens.Count -or $Tokens[$Index + 1] -match '^--.') {
-        throw (New-DlUsageError -Message "Option '$name' needs a value.")
-    }
-    Set-DlParameterValue -Spec $spec -Value $Tokens[$Index + 1] -Parameters $Result.Parameters -FlagText $name
-    return ($Index + 2)
+    return (Read-DlValueFlag -Spec $spec -Flag $flag -Tokens $Tokens -Index $Index -Parameters $Result.Parameters)
 }
-
-function Read-DlTokens {
+function Read-DlToken {
     # Reads every flag into Result and returns the remaining words, which are positional values.
     [CmdletBinding()]
     param(
@@ -256,7 +270,7 @@ function ConvertFrom-DlArgument {
     $command = Get-DlCommand -Name $CommandName
     $specs = @(Get-DlParameterSpec -FunctionName $command.Function)
     $result = @{ Parameters = @{}; Json = $false; Verbose = $false; Quiet = $false; Help = $false }
-    $words = Read-DlTokens -Specs $specs -Tokens @($Arguments) -Result $result
+    $words = Read-DlToken -Specs $specs -Tokens @($Arguments) -Result $result
     Set-DlPositionalValue -Specs $specs -Words $words -Result $result
     if (-not $result.Help) {
         Assert-DlMandatoryParameter -Specs $specs -Parameters $result.Parameters

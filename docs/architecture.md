@@ -33,7 +33,8 @@ src/DlScripts/
 tests/
   Invoke-Tests.ps1        the one test runner
   Invoke-Lint.ps1         PSScriptAnalyzer with PSScriptAnalyzerSettings.psd1
-  TestHelpers.psm1        fixtures, fake HTTP, temp data roots
+  TestHelpers.psm1        fixtures, fake HTTP, temp data roots, CLI capture
+  FakeHttpHandler.cs      the fake HTTP handler (test helpers compile it)
   Architecture.Tests.ps1  enforces the dependency rule
   Core/ Clients/ Tools/ Cli/   mirror src
   fixtures/<area>/
@@ -70,6 +71,7 @@ layer to its left, or when a client calls config, job or destination functions.
 |---|---|---|
 | Log | `Core/Log.ps1` | `Write-DlLog`, the progress line, the job log sink. Everything goes to stderr |
 | Platform | `Core/Platform.ps1` | OS checks, config root, data root, home folders |
+| File | `Core/File.ps1` | UTF-8 without BOM reads and writes, folder creation |
 | Config | `Core/Config.ps1` | Merges defaults that tools register with the user's file. Never writes on load |
 | Credentials | `Core/Credentials.ps1` | Per-user secret store (DPAPI on Windows, a 0600 file on Linux) |
 | Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
@@ -82,14 +84,18 @@ layer to its left, or when a client calls config, job or destination functions.
 
 Destination choice is not Core, because it asks the drive registry: it is
 `Tools/Shared/Destination.ps1`, over `Clients/DriveRegistry.ps1`.
+
 ## How a command plugs in
 
-Every command file ends with one registration:
+Every command file ends with its registrations:
 
 ```powershell
+Register-DlConfigDefaults -Section 'comics' -Values @{ minSeeds = 0 }
 Register-DlCommand -Name 'comics' -Function 'Invoke-DlComics' -Summary 'Western comics from GetComics' `
-    -Worker 'Invoke-DlComicsJob' -ConfigDefaults @{ minSeeds = 0 }
+    -Worker 'Invoke-DlComicsJob'
 ```
+
+`-Hidden` keeps a command out of `dl help` (`resume` is hidden).
 
 The CLI builds its command list, help and flags from the registry, and the job runner finds a job's
 worker there. Adding a tool means adding its file; no other file changes (open/closed).
@@ -139,6 +145,8 @@ Long downloads run as detached workers. All tools share one store, `<data root>/
   replace). Readers never write: `orphaned` is derived from a dead `pid` when a job is read.
 - Every job is resumable. `dl resume <id>` reruns the tool's worker, which skips finished work.
 - Finished jobs older than `jobs.keepDays` are deleted when a new job starts.
+- A worker's output is discarded; its log is `<id>.log`, written by the worker itself. A job whose worker
+  never started (`pending`, pid 0) is not reported as orphaned: nothing says it died.
 
 ## Config
 
@@ -152,6 +160,9 @@ tool's own knobs sit under its name. Secrets are never in this file
 |---|---|---|
 | config | `%LOCALAPPDATA%\dlScripts` | `$XDG_CONFIG_HOME/dlScripts` or `~/.config/dlScripts` |
 | data (jobs, sessions, caches) | `%LOCALAPPDATA%\dlScripts` | `$XDG_DATA_HOME/dlScripts` or `~/.local/share/dlScripts` |
+
+The environment variables `DL_CONFIG_HOME` and `DL_DATA_HOME` replace the config and data roots on
+any platform. They win over everything else; tests and portable installs use them.
 
 ## Destinations
 

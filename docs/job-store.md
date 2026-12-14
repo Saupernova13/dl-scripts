@@ -52,7 +52,8 @@ UTF-8 without a byte order mark. Timestamps are ISO-8601 UTC (`2026-12-14T09:30:
   atomically (write `<id>.json.tmp`, then replace), so a reader never sees half a file.
 - **`orphaned` is derived, never stored.** A reader treats a `pending` or `running` job whose `pid`
   is dead as orphaned. A `pid` belongs to the worker only if that process started at or before
-  `startedAt` plus 5 seconds; a later start means the id was reused.
+  `startedAt` plus 5 seconds; a later start means the id was reused. A job still at `pid` 0 has no worker to be dead, so it is
+  not orphaned. Readers show the derived value as `effectiveStatus`.
 - **Resuming.** Every job is resumable. To resume, run:
 
   ```

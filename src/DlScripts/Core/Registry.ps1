@@ -101,6 +101,7 @@ function Register-DlConfigDefaults {
     .SYNOPSIS
     Registers the defaults of one config section. Defaults live in code beside the tool that owns them.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The name is the module''s public vocabulary: a section''s defaults.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Section,
@@ -118,7 +119,7 @@ function Register-DlConfigDefaults {
     $defaults[$Section] = $keys
 }
 
-function Get-DlConfigDefaults {
+function Get-DlDefaultConfig {
     <#
     .SYNOPSIS
     Returns the registered defaults: section -> key -> value.

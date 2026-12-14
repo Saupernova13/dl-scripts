@@ -121,6 +121,7 @@ function Get-DlPowerShellPath {
 function Start-DlCimProcess {
     # Win32_Process.Create starts a process that inherits none of our handles, so a caller reading
     # our output through a pipe is not held open until the worker exits. Returns 0 when CIM refuses.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: the caller checks Test-DlWindows, and a refusal falls back to ProcessStartInfo.')]
     [CmdletBinding()]
     [OutputType([int])]
     param([Parameter(Mandatory)][string]$CommandLine)

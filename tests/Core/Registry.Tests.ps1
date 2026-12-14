@@ -52,7 +52,7 @@ Describe 'Registry' {
     It 'registers config defaults and rejects a duplicate section' {
         InModuleScope DlScripts {
             Register-DlConfigDefaults -Section 'regsection' -Values @{ b = 2; a = 1 }
-            (Get-DlConfigDefaults)['regsection'].Keys | Should -Be @('a', 'b')
+            (Get-DlDefaultConfig)['regsection'].Keys | Should -Be @('a', 'b')
             { Register-DlConfigDefaults -Section 'regsection' -Values @{ a = 1 } } | Should -Throw "*already registered*"
         }
     }

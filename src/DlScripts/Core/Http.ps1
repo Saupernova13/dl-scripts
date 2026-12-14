@@ -10,6 +10,10 @@ $script:HTTP_RETRY_MAX_SEC = 30
 $script:HTTP_RETRY_AFTER_MAX_SEC = 60
 $script:HTTP_READ_BUFFER_BYTES = 256KB
 $script:HTTP_PROGRESS_INTERVAL_MS = 250
+$script:HTTP_TRANSIENT_TYPES = @(
+    [System.Net.Http.HttpRequestException], [System.IO.IOException], [System.Net.Sockets.SocketException],
+    [System.Net.WebException], [System.TimeoutException], [System.OperationCanceledException]
+)
 $script:DL_HTTP_CACHE = @{ Default = $null; NoRedirect = $null }
 
 function New-DlHttpSession {
@@ -69,20 +73,27 @@ function Wait-DlDelay {
     Start-Sleep -Milliseconds ([int][Math]::Ceiling($Seconds * 1000))
 }
 
+function Test-DlWrapperException {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Exception]$Exception)
+
+    return ($Exception -is [System.Management.Automation.RuntimeException] -or $Exception -is [System.AggregateException])
+}
+
 function Get-DlRootException {
     # Method calls and task waits wrap the real error; retry decisions need the real one.
     [CmdletBinding()]
     [OutputType([System.Exception])]
     param([Parameter(Mandatory)][System.Exception]$Exception)
 
-    while ($Exception.InnerException -and
-        ($Exception -is [System.Management.Automation.RuntimeException] -or $Exception -is [System.AggregateException])) {
+    while ($Exception.InnerException -and (Test-DlWrapperException -Exception $Exception)) {
         $Exception = $Exception.InnerException
     }
     return $Exception
 }
 
-function Get-DlRetryAfterSeconds {
+function Get-DlRetryAfterDelay {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Response)
 
@@ -111,7 +122,7 @@ function New-DlHttpStatusError {
     $message = '{0} {1} returned {2} {3}' -f $Method, $Uri, [int]$Response.StatusCode, $Response.ReasonPhrase
     $exception = New-Object System.Net.Http.HttpRequestException -ArgumentList $message
     $exception.Data['StatusCode'] = [int]$Response.StatusCode
-    $exception.Data['RetryAfter'] = Get-DlRetryAfterSeconds -Response $Response
+    $exception.Data['RetryAfter'] = Get-DlRetryAfterDelay -Response $Response
     return $exception
 }
 
@@ -120,12 +131,12 @@ function Test-DlTransientError {
     [OutputType([bool])]
     param([Parameter(Mandatory)][System.Exception]$Exception)
 
-    return ($Exception -is [System.Net.Http.HttpRequestException] -or
-        $Exception -is [System.IO.IOException] -or
-        $Exception -is [System.Net.Sockets.SocketException] -or
-        $Exception -is [System.Net.WebException] -or
-        $Exception -is [System.TimeoutException] -or
-        $Exception -is [System.OperationCanceledException])
+    foreach ($type in $script:HTTP_TRANSIENT_TYPES) {
+        if ($Exception -is $type) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Get-DlRetryDelay {

@@ -31,6 +31,7 @@ function Invoke-DlJobs {
     .DESCRIPTION
     Each job shows its id, tool, status (orphaned when its worker died), progress and title.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The command is named jobs, and Invoke-Dl<Command> is the convention.')]
     [CmdletBinding()]
     param()
 

@@ -5,6 +5,27 @@ Thanks for your interest in improving dl-scripts.
 This is a small collection of independent Windows download helpers. Contributions
 are kept lightweight.
 
+## Where new code goes
+
+New work goes in the `DlScripts` module (`src/DlScripts/`); see `docs/architecture.md`
+for the layers and the dependency rule. In short:
+
+- **Core**: shared plumbing with no knowledge of any site or tool (HTTP, files, jobs, config).
+- **Clients**: one file per site or service. They fetch and parse; they never read config,
+  touch jobs or pick destinations.
+- **Tools**: one file per command, ending with `Register-DlCommand`. Adding a tool means
+  adding its file only. `Tools/Shared` holds helpers several tools use.
+- **Cli**: argument parsing, help and rendering. Nothing else calls it.
+
+A file may only call the layers before it. `tests/Architecture.Tests.ps1` enforces this, and
+that source files are ASCII with CRLF line endings.
+
+Run one test file at a time, never the whole suite on a busy machine:
+
+```
+powershell -NoProfile -File tests/Invoke-Tests.ps1 -Path tests/Core/Http.Tests.ps1
+powershell -NoProfile -File tests/Invoke-Lint.ps1
+```
 ## Repo shape
 
 Each tool has a `.cmd` wrapper in the repo root. The wrapper parses arguments and

@@ -58,6 +58,7 @@ function Format-DlBytes {
     .SYNOPSIS
     Formats a byte count: 512 B, 12.3 KB, 45.6 MB, 1.23 GB, 2.10 TB (base 1024).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Bytes is the unit being formatted, and the name is fixed by the module design.')]
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][double]$Bytes)

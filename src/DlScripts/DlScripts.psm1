@@ -13,23 +13,24 @@ if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13') {
 
 Add-Type -AssemblyName System.Net.Http
 
-$dlCore = Join-Path $PSScriptRoot 'Core'
-$dlTools = Join-Path $PSScriptRoot 'Tools'
-$dlLoadOrder = @(Join-Path $dlCore 'Registry.ps1')
-$dlLoadOrder += @(Get-ChildItem -LiteralPath $dlCore -Filter '*.ps1' -File |
-        Where-Object { $_.Name -ne 'Registry.ps1' } |
-        Sort-Object -Property Name | ForEach-Object { $_.FullName })
-$dlLoadOrder += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Clients') -Filter '*.ps1' -File -Recurse |
-        Sort-Object -Property FullName | ForEach-Object { $_.FullName })
-foreach ($dlSub in 'Shared', 'Builtin') {
-    $dlLoadOrder += @(Get-ChildItem -LiteralPath (Join-Path $dlTools $dlSub) -Filter '*.ps1' -File -Recurse |
-            Sort-Object -Property FullName | ForEach-Object { $_.FullName })
+function Get-DlSourceFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Folder,
+        [string]$Exclude = '^$'
+    )
+
+    $files = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot $Folder) -Filter '*.ps1' -File -Recurse
+    return @($files | Sort-Object -Property FullName | Where-Object { $_.FullName -notmatch $Exclude } | ForEach-Object { $_.FullName })
 }
-$dlLoadOrder += @(Get-ChildItem -LiteralPath $dlTools -Filter '*.ps1' -File -Recurse |
-        Where-Object { $_.FullName -notmatch '[\\/]Tools[\\/](Shared|Builtin)[\\/]' } |
-        Sort-Object -Property FullName | ForEach-Object { $_.FullName })
-$dlLoadOrder += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Cli') -Filter '*.ps1' -File -Recurse |
-        Sort-Object -Property FullName | ForEach-Object { $_.FullName })
+
+$dlLoadOrder = @(Join-Path $PSScriptRoot 'Core/Registry.ps1')
+$dlLoadOrder += Get-DlSourceFile -Folder 'Core' -Exclude 'Registry\.ps1$'
+$dlLoadOrder += Get-DlSourceFile -Folder 'Clients'
+$dlLoadOrder += Get-DlSourceFile -Folder 'Tools/Shared'
+$dlLoadOrder += Get-DlSourceFile -Folder 'Tools/Builtin'
+$dlLoadOrder += Get-DlSourceFile -Folder 'Tools' -Exclude '[\\/]Tools[\\/](Shared|Builtin)[\\/]'
+$dlLoadOrder += Get-DlSourceFile -Folder 'Cli'
 
 foreach ($dlFile in $dlLoadOrder) {
     . $dlFile

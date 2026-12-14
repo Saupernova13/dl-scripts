@@ -93,7 +93,7 @@ function Get-DlConfigState {
         return $cached
     }
     $state = @{ Sections = [ordered]@{}; Sources = @{} }
-    $defaults = Get-DlConfigDefaults
+    $defaults = Get-DlDefaultConfig
     foreach ($section in $defaults.Keys) {
         $state.Sections[$section] = [ordered]@{}
         foreach ($key in $defaults[$section].Keys) {
@@ -161,7 +161,7 @@ function New-DlConfigFile {
     if ((Test-Path -LiteralPath $path) -and -not $Force) {
         throw "Config file '$path' already exists. Use -Force to overwrite it."
     }
-    $json = ConvertTo-Json -InputObject (Get-DlConfigDefaults) -Depth $script:DL_CONFIG_JSON_DEPTH
+    $json = ConvertTo-Json -InputObject (Get-DlDefaultConfig) -Depth $script:DL_CONFIG_JSON_DEPTH
     Write-DlTextFile -Path $path -Content $json
     Clear-DlConfigCache
     return $path

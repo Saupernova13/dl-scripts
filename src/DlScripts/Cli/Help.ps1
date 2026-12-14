@@ -47,7 +47,7 @@ function Get-DlHelpDescription {
     return (($Help.description | ForEach-Object { $_.Text }) -join ' ').Trim()
 }
 
-function Get-DlOptionLines {
+function Get-DlOptionLine {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Specs,
@@ -107,6 +107,6 @@ function Get-DlHelpText {
     if ($details) {
         $lines += @('', $details)
     }
-    $lines += @('', 'Options:') + (Get-DlOptionLines -Specs $specs -Help $help)
+    $lines += @('', 'Options:') + (Get-DlOptionLine -Specs $specs -Help $help)
     return ($lines -join [Environment]::NewLine)
 }

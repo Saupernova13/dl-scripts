@@ -213,8 +213,8 @@ function Get-DlJobFile {
     [CmdletBinding()]
     param()
 
-    return @(Get-ChildItem -LiteralPath (Get-DlJobDirectory) -Filter '*.json' -File |
-            Where-Object { $_.Name -match $script:DL_JOB_FILE_PATTERN })
+    $files = Get-ChildItem -LiteralPath (Get-DlJobDirectory) -Filter '*.json' -File
+    return @($files | Where-Object { $_.Name -match $script:DL_JOB_FILE_PATTERN })
 }
 
 function Get-DlJobList {
@@ -448,7 +448,7 @@ function Invoke-DlJobWorker {
     return $job
 }
 
-function Remove-DlJobFiles {
+function Remove-DlJobFile {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Id)
 
@@ -484,7 +484,7 @@ function Remove-DlExpiredJob {
         }
         $finished = if ($job.completedAt) { $job.completedAt } else { $job.updatedAt }
         if ((ConvertTo-DlUtcDate -Value $finished) -lt $cutoff) {
-            Remove-DlJobFiles -Id $file.BaseName
+            Remove-DlJobFile -Id $file.BaseName
         }
     }
 }
