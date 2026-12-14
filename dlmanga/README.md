@@ -22,7 +22,7 @@ dlmanga --status a3f9c21b8e04
 | `--chapters` | Force Weeb Central chapters (needs a Weeb Central match) |
 | `--volumes` | Force a nyaa.si volume torrent (needs a torrent with comic files and at least one seeder) |
 | `--from N`, `--to N` | Chapter range; implies `--chapters`. Specials are skipped when a range is given |
-| `--shelf manga\|webtoons` | Override the shelf |
+| `--shelf manga\|manhwa\|webtoons` | Override the shelf |
 | `--list` | Show the Weeb Central match and the top nyaa.si candidates; download nothing |
 | `--dry-run` | Decide and print what would happen; no qBittorrent request, no job, no folder |
 | `--dest PATH` | Override the library root |
@@ -35,9 +35,10 @@ dlmanga --status a3f9c21b8e04
    lowercasing and stripping punctuation: an exact match wins, otherwise the first result
    that contains every query word. No match is fine for volumes.
 2. **Shelf.** `--shelf` wins. Otherwise Weeb Central type `Manga` goes on the `Manga` shelf;
-   `Manhwa`, `Manhua` and anything else go on `Webtoons`. With no match the shelf is `Manga`.
+   `Manhwa` on `Manhwa`; `Manhua` and anything else (OEL) on `Webtoons`. With no match the shelf
+   is `Manga`.
 3. **Mode.** `--chapters`, `--from` or `--to` mean chapters. `--volumes` means torrent.
-   Otherwise: a Webtoons series with a Weeb Central match downloads as chapters; anything
+   Otherwise: a Manhwa or Webtoons series with a Weeb Central match downloads as chapters; anything
    else takes the best nyaa.si torrent with at least `minSeeds` seeders; failing that, the
    chapters. If neither source has it, the run exits 1.
 
@@ -57,7 +58,7 @@ falling back to `manga.destination`.
 <root>\<Shelf>\<Series>\<torrent's own folder>       volume torrents
 ```
 
-`<Shelf>` is `Manga` or `Webtoons`; `<Series>` is the Weeb Central title (or your query when
+`<Shelf>` is `Manga`, `Manhwa` or `Webtoons`; `<Series>` is the Weeb Central title (or your query when
 there is no match). Chapter numbers are zero-padded to three digits and keep decimals
 (`Ch.010.5`). Re-running the same command skips chapters whose `.cbz` exists and prints that
 the series is up to date when nothing is left, so it doubles as an update command.

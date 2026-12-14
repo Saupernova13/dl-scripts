@@ -1,6 +1,6 @@
 @echo off
 REM Manga, manhwa and manhua downloader: volume torrents from nyaa.si, chapters from Weeb Central
-REM Usage: dlmanga "Title" [--chapters | --volumes] [--from N] [--to N] [--shelf manga|webtoons]
+REM Usage: dlmanga "Title" [--chapters | --volumes] [--from N] [--to N] [--shelf manga|manhwa|webtoons]
 REM        dlmanga "Title" --list | --dry-run
 REM        dlmanga --jobs [--json] | dlmanga --status ID [--json]
 REM Default destination: from config (%LOCALAPPDATA%\dlScripts\config.json)
@@ -49,7 +49,7 @@ echo   --chapters       force Weeb Central chapters (one .cbz per chapter, backg
 echo   --volumes        force nyaa.si volume torrents (added to qBittorrent)
 echo   --from N         first chapter to download (implies --chapters)
 echo   --to N           last chapter to download (implies --chapters)
-echo   --shelf NAME     manga or webtoons: override the shelf picked from the Weeb Central type
+echo   --shelf NAME     manga, manhwa or webtoons: override the shelf picked from the Weeb Central type
 echo   --list           show the matches from both sources, download nothing
 echo   --dry-run        decide and print what would happen, start nothing
 echo   --dest PATH      override the destination

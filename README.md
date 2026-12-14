@@ -174,7 +174,7 @@ Kebab-case is the documented style across every command:
 | `--status ID`, `--jobs` | Inspect background jobs (`dltv`, `dlrom`, `dlmanga`) |
 | `--chapters`, `--volumes` | `dlmanga` only: force Weeb Central chapters or nyaa.si volume torrents |
 | `--from N`, `--to N` | `dlmanga` only: chapter range (implies `--chapters`) |
-| `--shelf manga\|webtoons` | `dlmanga` only: override the shelf picked from the Weeb Central type |
+| `--shelf manga\|manhwa\|webtoons` | `dlmanga` only: override the shelf picked from the Weeb Central type |
 | `--resume ID\|all` | `dlrom` only: restart a Telegram job that stalled, timed out or lost its worker |
 | `--json` | `dltv` and `dlmanga`, with `--status`/`--jobs`: progress, GB done/total, speed and ETA as JSON |
 | `--help` | Usage for that command |

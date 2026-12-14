@@ -30,7 +30,7 @@ Usage: dlmanga "Title" [destination] [flags]
   --volumes        force nyaa.si volume torrents (added to qBittorrent)
   --from N         first chapter to download (implies --chapters)
   --to N           last chapter to download (implies --chapters)
-  --shelf NAME     manga or webtoons: override the shelf picked from the Weeb Central type
+  --shelf NAME     manga, manhwa or webtoons: override the shelf picked from the Weeb Central type
   --list           show the matches from both sources, download nothing
   --dry-run        decide and print what would happen, start nothing
   --dest PATH      override the destination
