@@ -1,4 +1,4 @@
-# Zip archives on System.IO.Compression. An entry never lands outside the destination folder.
+# Zip archives on System.IO.Compression: reading and unpacking (an entry never lands outside the destination folder) and writing.
 
 $script:DL_ZIP_JUNK_PREFIX = '__MACOSX/'
 $script:DL_ZIP_JUNK_NAME = '._*'
@@ -127,4 +127,72 @@ function Expand-DlZipArchive {
         $zip.Dispose()
     }
     return $written
+}
+
+function Write-DlZipEntry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Zip,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][AllowNull()]$Bytes,
+        [Parameter(Mandatory)]$Level
+    )
+
+    if ($null -eq $Bytes) {
+        throw "Zip entry '$Name' has no data."
+    }
+    $stream = $Zip.CreateEntry($Name, $Level).Open()
+    try {
+        $stream.Write($Bytes, 0, $Bytes.Length)
+    } finally {
+        $stream.Dispose()
+    }
+}
+
+function Save-DlZipArchive {
+    <#
+    .SYNOPSIS
+    Writes a zip of in-memory entries to -Path through a .part file, so the file never appears half-written.
+    .DESCRIPTION
+    -Entries maps entry name to bytes; use [ordered] when the order matters (a .cbz wants its
+    pages in reading order). -Store skips compression, right for images that are compressed already.
+    The folder is created when missing. On any failure the .part file is removed and nothing is
+    left at -Path.
+    .PARAMETER Path
+    The zip file to write, such as a .cbz.
+    .PARAMETER Entries
+    An ordered dictionary of entry name to byte array.
+    .PARAMETER Store
+    Store the entries without compressing them.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Entries,
+        [switch]$Store
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    Initialize-DlDirectory -Path (Split-Path -Parent $Path) | Out-Null
+    $part = "$Path.part"
+    $level = if ($Store) { [System.IO.Compression.CompressionLevel]::NoCompression } else { [System.IO.Compression.CompressionLevel]::Optimal }
+    $file = $null
+    $zip = $null
+    try {
+        $file = [System.IO.File]::Open($part, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write)
+        $zip = New-Object System.IO.Compression.ZipArchive($file, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+        foreach ($name in $Entries.Keys) {
+            Write-DlZipEntry -Zip $zip -Name ([string]$name) -Bytes $Entries[$name] -Level $level
+        }
+        $zip.Dispose()
+        $zip = $null
+        $file.Dispose()
+        $file = $null
+        Move-Item -LiteralPath $part -Destination $Path -Force
+    } catch {
+        if ($zip) { $zip.Dispose() }
+        if ($file) { $file.Dispose() }
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        throw
+    }
 }
