@@ -70,7 +70,8 @@ bin/dlrom-install-autostart   # apply it automatically on Desktop Mode login
 ```
 
 ```
-dl anime "Frieren" series
+dl anime Frieren
+dl anime "Your Name" --movie
 dl book "Gods and Generals Shaara"
 dl comics "Watchmen"
 dl comics "Batman Hush" --all
@@ -139,12 +140,12 @@ attached never stops to ask a question. It fails with an explanation instead.
 what would be taken, then stop. Nothing is queued, spawned or written.
 
 ```
-dl anime "Frieren" series --list
+dl anime Frieren --list
 dlgame "Spider-Man" --dry-run
 dlrom "Crash Bandicoot" --platform ps1 --dry-run
 ```
 
-`dl anime "Frieren" series --list` shows the numbered torrents (score, tags, where each would be filed) and `--pick <n>` queues one; it has no `--dry-run`. `dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts. `dl movie "Inception" --list` works the same way (one numbered line per movie, the default marked), with `--quality` choosing the preferred resolution.
+`dl anime Frieren --list` shows the numbered torrents (score, tags, where each would be filed) and `--pick <n>` queues one; it has no `--dry-run`. `dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts. `dl movie "Inception" --list` works the same way (one numbered line per movie, the default marked), with `--quality` choosing the preferred resolution.
 
 `--list` is accepted as a synonym, so neither word can start a download by accident.
 Two places where it is worth knowing the difference:
@@ -170,6 +171,7 @@ Kebab-case is the documented style across every command:
 | `--max-results N` | Cap how many results are considered |
 | `--quality Q` | Preferred resolution, `dl movie` only (default `1080p`; `720p`, `2160p`/`4k`, `3D`) |
 | `--list`, `--pick N` | `dl tv`, `dl manga`, `dl comics`, `dl book`, `dl movie`, `dl anime`: list the numbered candidates, then download one (no `--dry-run`) |
+| `--movie` | `dl anime` only: a film, saved loose in the anime movie root (the default is a series) |
 | `--trusted-only`, `--filter TEXT` | `dl anime` only: trusted nyaa uploaders only; extra search words (replaces the automatic "dual audio") |
 | `--episodes RANGE` | `dl tv` with KissKH only: `3`, `1-4`, `5-` |
 | `--status ID`, `--jobs` | Inspect background jobs (`dlrom`; for `dl tv`, `dl comics` and `dl manga` use `dl status ID` and `dl jobs`) |
@@ -373,7 +375,7 @@ with `dl status <jobId> --json` only when the user asks. An `upToDate` result me
 
 ## Rule 2: pick the right script
 
-Decide series or film before calling `dl anime` (`dl anime "Title" series|movie`; quote the title). TV anime and OVAs are `series`.
+Decide series or film before calling `dl anime` (`dl anime Title` is a series, `dl anime Title --movie` a film). TV anime and OVAs are `series`.
 A standalone anime film is `movie`. This picks the save folder.
 
 For a book or textbook, use `dl book "Title author"`. It downloads in the foreground and

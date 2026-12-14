@@ -82,12 +82,12 @@ function Invoke-DlAnime {
     something) and scores every release: batches and season packs up, single episodes down, dual
     audio and the preferred uploaders (anime.preferredUploaders) up. A series is filed into
     <anime series root>\<Show>, reusing the show's folder when it exists, with no folder of its own
-    from the torrent; a movie goes loose into the anime movie root. --list shows the numbered
+    from the torrent; with --movie it goes loose into the anime movie root. --list shows the numbered
     torrents and downloads nothing; --pick <n> takes one.
     .PARAMETER Query
-    The title to search for; quote it when it has spaces, since the kind may follow.
-    .PARAMETER Kind
-    series (the default) or movie: picks the library root and how the torrent is filed.
+    The title to search for.
+    .PARAMETER Movie
+    A film, not a series: picks the anime movie root and files the torrent loose in it.
     .PARAMETER Filter
     Extra search words appended to the query; this replaces the automatic "dual audio".
     .PARAMETER TrustedOnly
@@ -101,8 +101,8 @@ function Invoke-DlAnime {
     #>
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory, Position = 0)][string]$Query,
-        [Parameter(Position = 1)][ValidateSet('series', 'movie')][string]$Kind = 'series',
+        [Parameter(Mandatory, Position = 0, ValueFromRemainingArguments)][string]$Query,
+        [switch]$Movie,
         [string]$Filter,
         [switch]$TrustedOnly,
         [switch]$List,
@@ -112,7 +112,8 @@ function Invoke-DlAnime {
 
     $text = $Query.Trim()
     $config = Get-DlConfig -Section 'anime'
-    $media = if ($Kind -eq 'movie') { 'anime_movie' } else { 'anime_series' }
+    $Kind = if ($Movie) { 'movie' } else { 'series' }
+    $media = if ($Movie) { 'anime_movie' } else { 'anime_series' }
     $root = Resolve-DlDestination -Media $media -Override $Dest
     $rows = @(Find-AnimeTorrent -Query $text -Filter $Filter -TrustedOnly:$TrustedOnly -AutoDualAudio ([bool]$config.autoAppendDualAudio))
     $candidates = @(Get-AnimeCandidate -Row $rows -Preferred @($config.preferredUploaders) -Max ([int]$config.maxResults))
@@ -121,7 +122,7 @@ function Invoke-DlAnime {
     }
     if ($List) {
         $items = @(Get-AnimeListItem -Candidate $candidates -Root $root -Query $text -Kind $Kind)
-        $message = "$($items.Count) torrent(s). Download one with: dl anime ""$text"" $Kind --pick <n>"
+        $message = "$($items.Count) torrent(s). Download one with: dl anime ""$text""$(if ($Movie) { ' --movie' }) --pick <n>"
         return (New-DlResult -Tool 'anime' -Status listed -Title $text -Message $message -Data @{ items = $items; destination = $root })
     }
     $number = 1

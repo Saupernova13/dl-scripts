@@ -35,23 +35,19 @@ Describe 'Invoke-DlAnime' {
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
 
-    It 'is registered, takes the query at 0 and the kind at 1, documents every parameter and has its config defaults' {
+    It 'is registered, takes the query from position 0, documents every parameter and has its config defaults' {
         (InModuleScope DlScripts { Get-DlCommand -Name 'anime' }).Function | Should -Be 'Invoke-DlAnime'
-        $positions = InModuleScope DlScripts { $p = (Get-Command Invoke-DlAnime).Parameters; foreach ($name in 'Query', 'Kind') { ($p[$name].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] }).Position } }
-        $positions[0] | Should -Be 0
-        $positions[1] | Should -Be 1
+        $positions = InModuleScope DlScripts { $p = (Get-Command Invoke-DlAnime).Parameters; $p['Query'].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] } }
+        $positions.Position | Should -Be 0
+        $positions.ValueFromRemainingArguments | Should -BeTrue
         $help = InModuleScope DlScripts { Get-Help Invoke-DlAnime -Full }
-        foreach ($name in 'Query', 'Kind', 'Filter', 'TrustedOnly', 'List', 'Pick', 'Dest') {
+        foreach ($name in 'Query', 'Movie', 'Filter', 'TrustedOnly', 'List', 'Pick', 'Dest') {
             ($help.parameters.parameter | Where-Object { $_.name -eq $name }).description | Should -Not -BeNullOrEmpty
         }
         $config = InModuleScope DlScripts { Get-DlConfig -Section 'anime' }
         $config.maxResults | Should -Be 75
         $config.autoAppendDualAudio | Should -BeTrue
         @($config.preferredUploaders) | Should -Be @('judas', 'cerebrus', 'cleo', 'animetime')
-    }
-
-    It 'rejects a kind that is not series or movie' {
-        { Invoke-Anime @{ Kind = 'ova' } } | Should -Throw
     }
 
     Context 'searching' {
@@ -108,7 +104,7 @@ Describe 'Invoke-DlAnime' {
         }
 
         It 'queues a movie loose into the movie root, leaving the layout alone' {
-            Invoke-Anime @{ Query = 'Your Name'; Kind = 'movie' } | Out-Null
+            Invoke-Anime @{ Query = 'Your Name'; Movie = $true } | Out-Null
             $script:Started.SavePath | Should -Be $script:Library
             $script:Started.ContentLayout | Should -BeNullOrEmpty
         }
@@ -141,7 +137,8 @@ Describe 'Invoke-DlAnime' {
             $result.items[0].tags | Should -Be @('BATCH/SEASON', 'PREFERRED', 'DUAL AUDIO')
             $result.items[0].path | Should -Be (Join-Path $script:Library 'Sousou no Frieren')
             $result.items[1].picked | Should -BeFalse
-            $result.message | Should -BeLike '*--pick <n>*'
+            $result.message | Should -BeLike '*dl anime "Frieren" --pick <n>'
+            (Invoke-Anime @{ List = $true; Movie = $true }).message | Should -BeLike '*dl anime "Frieren" --movie --pick <n>'
             $script:Started | Should -BeNullOrEmpty
         }
 
