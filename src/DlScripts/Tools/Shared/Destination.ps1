@@ -38,27 +38,28 @@ function Get-DlHomeFallback {
 }
 
 function Select-DlDestination {
+    # Returns @{ Path; Source } where Source names which rule chose the folder.
     [CmdletBinding()]
-    [OutputType([string])]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][string]$Media,
         [string]$Override
     )
 
     if ($Override) {
-        return $Override
+        return @{ Path = $Override; Source = '--dest' }
     }
     $configured = (Get-DlConfig -Section 'destinations')[$Media]
     if ($configured) {
-        return [string]$configured
+        return @{ Path = [string]$configured; Source = "config destinations.$Media" }
     }
     $registered = Get-DriveRegistryPath -BaseUrl (Get-DlConfig -Section 'driveRegistry').url -Media $Media
     if ($registered) {
-        return $registered
+        return @{ Path = $registered; Source = 'drive registry' }
     }
     $fallback = Get-DlHomeFallback -Media $Media
     Write-DlLog -Level WARN -Message "The drive registry gave no folder for '$Media' (it is not running, or no drive advertises it); using $fallback."
-    return $fallback
+    return @{ Path = $fallback; Source = 'home fallback' }
 }
 
 function Assert-DlDriveConnected {
@@ -77,7 +78,7 @@ function Resolve-DlDestination {
     Chooses, checks and creates the folder a download goes to.
     .DESCRIPTION
     The first of these that gives a folder wins: -Override (--dest), destinations.<media> in
-    config, the drive registry, then a folder under home with a warning. The folder must be on a
+    config, the drive registry, then a folder under home with a warning. The choice is logged at INFO. The folder must be on a
     connected drive (otherwise this throws naming the path) and is created when missing. -SubPath
     is appended to whichever was chosen.
     #>
@@ -91,11 +92,13 @@ function Resolve-DlDestination {
         [string]$SubPath
     )
 
-    $path = Select-DlDestination -Media $Media -Override $Override
+    $choice = Select-DlDestination -Media $Media -Override $Override
+    $path = $choice.Path
     if ($SubPath) {
         $path = Join-Path $path $SubPath
     }
     $path = [System.IO.Path]::GetFullPath($path)
     Assert-DlDriveConnected -Path $path
+    Write-DlLog -Level INFO -Message "Destination: $path ($($choice.Source))"
     return (Initialize-DlDirectory -Path $path)
 }

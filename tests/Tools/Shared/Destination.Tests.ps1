@@ -68,6 +68,26 @@ Describe 'Resolve-DlDestination' {
         Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like "*'$Media'*" } -Times 1 -Exactly
     }
 
+    It 'logs the folder and where it came from' {
+        $dest = Join-Path $script:Root 'chosen'
+        $configured = Join-Path $script:Root 'config-comic'
+        $picked = Join-Path $script:Root 'registry-comic'
+        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (@{ destinations = @{ comic = $configured } } | ConvertTo-Json))
+        InModuleScope DlScripts { Clear-DlConfigCache }
+        InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media comic -Override $Dest | Out-Null; Resolve-DlDestination -Media comic | Out-Null }
+        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $dest (--dest)" } -Times 1 -Exactly
+        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $configured (config destinations.comic)" } -Times 1 -Exactly
+        [System.IO.File]::Delete((Join-Path $env:DL_CONFIG_HOME 'config.json'))
+        InModuleScope DlScripts { Clear-DlConfigCache }
+        Mock -ModuleName DlScripts Get-DriveRegistryPath { $picked }
+        InModuleScope DlScripts { Resolve-DlDestination -Media comic | Out-Null }
+        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $picked (drive registry)" } -Times 1 -Exactly
+        Mock -ModuleName DlScripts Get-DriveRegistryPath { $null }
+        InModuleScope DlScripts { Resolve-DlDestination -Media comic | Out-Null }
+        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $(Join-Path $script:HomeFolder 'Comics') (home fallback)" } -Times 1 -Exactly
+    }
+
     It 'appends -SubPath to the chosen folder and creates it' {
         $base = Join-Path $script:Root 'base'
         $result = InModuleScope DlScripts -Parameters @{ Base = $base } { Resolve-DlDestination -Media tv -Override $Base -SubPath 'Show (2020)' }
