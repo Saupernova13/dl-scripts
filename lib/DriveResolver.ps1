@@ -117,7 +117,6 @@ function Get-FallbackMediaPath {
         'rom'          { return (Join-DlPath (Get-DlHomeDir) 'Emulation' 'roms') }
         'book'         { return (Join-DlPath (Get-DlHomeDir) 'Books') }
         'manga'        { return (Join-DlPath (Get-DlHomeDir) 'Manga') }
-        'comic'        { return (Join-DlPath (Get-DlHomeDir) 'Comics') }
         default        { return (Join-DlPath (Get-DlHomeDir) $MediaType) }
     }
 }
@@ -125,7 +124,7 @@ function Get-FallbackMediaPath {
 function Resolve-MediaPath {
     param(
         [Parameter(Mandatory=$true)]
-        [ValidateSet('movie','tv','anime_series','anime_movie','game_pc','rom','book','manga','comic')]
+        [ValidateSet('movie','tv','anime_series','anime_movie','game_pc','rom','book','manga')]
         [string]$MediaType,
         # Destination to use when the service can't be reached or has no drive for this type.
         # Callers pass their configured folder; blank falls to a safe per-type home default.
@@ -208,7 +207,7 @@ function Invoke-DriveResolverTest {
         Write-Host ("  {0}: {1,-30} type={2,-6} free={3,8}GB" -f $d.letter, $name, $type, $d.freeGB) -ForegroundColor Gray
     }
 
-    foreach ($mt in 'movie','tv','anime_series','anime_movie','game_pc','rom','book','manga','comic') {
+    foreach ($mt in 'movie','tv','anime_series','anime_movie','game_pc','rom','book','manga') {
         Write-Host "`n--- $mt ---" -ForegroundColor Magenta
         $pick = Resolve-MediaPath -MediaType $mt -DryRun
         if ($pick) {
