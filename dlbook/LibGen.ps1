@@ -139,10 +139,11 @@ function Get-BookTargetPath {
     if ($title -cnotmatch '[a-z]') { $title = (Get-Culture).TextInfo.ToTitleCase($title.ToLower()) }
     if (-not $title) { $title = $Book.Md5 }
     if ($title.Length -gt 120) { $title = $title.Substring(0, 120).TrimEnd() }
-    # Flat shelves: Jellyfin lists a Books library one level deep, so author folders hide the books.
+    # Author folders: Kavita ignores files that sit loose in a library root.
     $name = if ($author) { "$title - $author" } else { $title }
     if ($Book.Year -gt 0) { $name = "$name ($($Book.Year))" }
-    return (Join-DlPath $Root $shelf "$name.$($Book.Ext)")
+    if (-not $author) { $author = 'Unknown Author' }
+    return (Join-DlPath $Root $shelf $author "$name.$($Book.Ext)")
 }
 
 function Get-LibGenPage {
