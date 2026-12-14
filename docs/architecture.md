@@ -95,6 +95,7 @@ Destination choice is not Core, because it asks the drive registry: it is
 
 | Client | File | Service |
 |---|---|---|
+| Appnetica | `Clients/Appnetica.ps1` | appnetica.com login (the pb_auth cookie), search data, a game page's .torrent link and the .torrent bytes; takes the email and password as parameters |
 | DriveRegistry | `Clients/DriveRegistry.ps1` | The user's drive registry: which folder a media type goes to |
 | GetComics | `Clients/GetComics.ps1` | getcomics.org search, post pages and download links |
 | KissKH | `Clients/KissKH.ps1`, `Clients/KissKHSubtitle.ps1` | kisskh search, dramas and episodes, the signed stream request (the request-signing constants are the block at the top), subtitle tracks and their decryption. Upkeep: [`sources/kisskh.md`](sources/kisskh.md) |
@@ -104,7 +105,7 @@ Destination choice is not Core, because it asks the drive registry: it is
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
 | Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category, sort and trust filter (shared by the manga and anime tools) |
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
-| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
+| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent (a link, or a .torrent file uploaded as multipart). Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
 
 ## How a command plugs in
 
@@ -237,6 +238,6 @@ last one lands.
 | tv | yes |
 | movie | yes |
 | anime | yes |
-| game | no |
+| game | yes |
 | subs | no |
 | rom | no |

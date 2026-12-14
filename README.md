@@ -10,7 +10,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | `dl anime` ([architecture](docs/architecture.md)) | Anime series and films | nyaa.si | qBittorrent |
 | `dl book` ([architecture](docs/architecture.md)) | Books, novels and textbooks | Library Genesis | direct download (resumable), in the foreground |
 | `dl comics` ([architecture](docs/architecture.md)) | Western comic books | GetComics | direct download (resumable) in a background job |
-| [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
+| `dl game` ([architecture](docs/architecture.md)) | PC games | appnetica.com | qBittorrent |
 | `dl manga` ([architecture](docs/architecture.md)) | Manga, manhwa and manhua | nyaa.si (volumes), Weeb Central (chapters) | qBittorrent, or in-memory download into .cbz files in a background job |
 | `dl movie` ([architecture](docs/architecture.md)) | Movies | YTS | qBittorrent |
 | [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles, YIFY Subtitles | ffmpeg |
@@ -27,7 +27,7 @@ emulator folder, and adds it to Steam.
 Requires Windows PowerShell 5.1 (built in) or PowerShell 7.
 
 1. Add this repo's root folder to `PATH`.
-2. Run any script from any terminal - `dlrom`, `dlgame`, and so on resolve to the
+2. Run any script from any terminal - `dlrom`, `dlsubs`, and so on resolve to the
    `.cmd` wrappers.
 
 ### Linux and Steam Deck
@@ -42,7 +42,7 @@ curl -sL https://github.com/PowerShell/PowerShell/releases/latest/download/power
 ```
 
 Then add this repo's **`bin/`** folder to `PATH` (not the root - the root holds
-directories named `dlrom`, `dlgame` and so on, which would shadow the launchers):
+directories named `dlrom`, `dlsubs` and so on, which would shadow the launchers):
 
 ```sh
 export PATH="$PATH:/path/to/dl-scripts/bin"
@@ -75,7 +75,7 @@ dl anime "Your Name" --movie
 dl book "Gods and Generals Shaara"
 dl comics "Watchmen"
 dl comics "Batman Hush" --all
-dlgame "Spider-Man"
+dl game "Spider-Man"
 dl manga "Berserk"
 dl manga "Omniscient Reader" --from 300
 dl movie "Inception"
@@ -100,7 +100,7 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 
 | Script | Returns when | Check progress with |
 |--------|--------------|---------------------|
-| `dl anime`, `dlgame`, `dl movie` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
+| `dl anime`, `dl game`, `dl movie` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
 | `dl tv` from KissKH | a worker has started (a `started` result with the job id), or the result is `upToDate` | `dl status <jobId>` or `dl jobs` |
 | `dl manga` as torrent | the volume torrent is queued in qBittorrent (a `queued` result) | qBittorrent's web page |
 | `dl manga` as chapters | a worker has started (a `started` result with the job id), or the result is `upToDate` | `dl status <jobId>` or `dl jobs` |
@@ -141,7 +141,7 @@ what would be taken, then stop. Nothing is queued, spawned or written.
 
 ```
 dl anime Frieren --list
-dlgame "Spider-Man" --dry-run
+dl game "Spider-Man" --list
 dlrom "Crash Bandicoot" --platform ps1 --dry-run
 ```
 
@@ -170,7 +170,7 @@ Kebab-case is the documented style across every command:
 | `--dest PATH` | Override the destination |
 | `--max-results N` | Cap how many results are considered |
 | `--quality Q` | Preferred resolution, `dl movie` only (default `1080p`; `720p`, `2160p`/`4k`, `3D`) |
-| `--list`, `--pick N` | `dl tv`, `dl manga`, `dl comics`, `dl book`, `dl movie`, `dl anime`: list the numbered candidates, then download one (no `--dry-run`) |
+| `--list`, `--pick N` | `dl tv`, `dl manga`, `dl comics`, `dl book`, `dl movie`, `dl anime`, `dl game`: list the numbered candidates, then download one (no `--dry-run`) |
 | `--movie` | `dl anime` only: a film, saved loose in the anime movie root (the default is a series) |
 | `--trusted-only`, `--filter TEXT` | `dl anime` only: trusted nyaa uploaders only; extra search words (replaces the automatic "dual audio") |
 | `--episodes RANGE` | `dl tv` with KissKH only: `3`, `1-4`, `5-` |
@@ -192,7 +192,7 @@ so existing scripts and habits keep running.
 ## Requirements
 
 - **Windows** with PowerShell 5.1 or newer. This is built into Windows 10 and 11.
-- **qBittorrent** with the Web UI enabled, for `dl anime`, `dlgame`, `dl movie`,
+- **qBittorrent** with the Web UI enabled, for `dl anime`, `dl game`, `dl movie`,
   `dl tv`'s torrent path and `dl manga`'s volume path (set `qbittorrent.url` in the config; there is no login support yet, so enable "Bypass authentication for clients on localhost" in qBittorrent's Web UI options).
 - **ffmpeg**, optional, for `dl tv` to remux KissKH HLS streams to `.mp4` (without it they stay `.ts`).
 - **7-Zip**, for `dlrom` to unpack archives.
@@ -215,7 +215,7 @@ Settings live in `%LOCALAPPDATA%\dlScripts\config.json`, one section per script:
   "tv":     { "minSeeders": 5, "maxResults": 50, "kisskhFallback": true, "kisskhBaseUrl": "https://kisskh.co", "kisskhSubLangs": ["en"], "kisskhMaxEpisodeGB": 8 },
   "manga":  { "minSeeds": 5, "chapterDelayMs": 500 },
   "qbittorrent": { "url": "http://localhost:8080" },
-  "game":   { "qbitHost": "...", "destination": "...", "maxResults": 10, "useDriveMetadata": true },
+  "game":   { "maxResults": 10, "baseUrl": "https://appnetica.com" },
   "rom":    { "romsBase": "C:\\Emulation\\roms", "tempDir": "%TEMP%\\dlrom", "motrixRpcUrl": "http://localhost:16800/jsonrpc", "maxResults": 10, "pollIntervalMs": 2000, "steamSync": true, "srmExe": "", "srmRestartSteam": "auto", "srmEnableParser": true, "srmWrapperCmd": "", "abPort": 15151, "abDownloadDir": "", "abTimeoutSec": 1800, "vitaBuild": "emu", "jobKeepDays": 7 }
 }
 ```
@@ -228,8 +228,7 @@ existing sections automatically on the next run.
 runtime from the connected drives. Set it to `false` to always use the
 `destination` field instead.
 
-**Credentials:** only `dlgame` needs any. They go in a `.settings` file in the
-`dlgame/` folder, which is gitignored. `dlrom` needs no account at all.
+**Credentials:** `dl game` needs your appnetica login, stored once with `dl credential set appnetica` (prompts for the email and password; encrypted for your Windows user, or a private 0600 file on Linux). `dl credential list` shows the names stored, `dl credential remove <name>` deletes one. `dl game --list` needs no login. `dlrom` needs no account at all.
 
 ## Where files are saved
 
@@ -412,17 +411,11 @@ If a job is `failed` or `orphaned`, do not keep checking it.
 
 ```
 dl-scripts/
-├── dlgame.cmd
 ├── dlrom.cmd
 ├── lib/
 │   ├── DriveResolver.ps1    ← shared: config setup + drive-registry API client
 │   ├── Platform.ps1         ← shared: OS detection and per-platform paths
 │   └── Detach.ps1           ← shared: launch a detached background worker
-├── dlgame/
-│   ├── Add-Game.ps1
-│   ├── .settings            ← credentials (gitignored, must exist locally)
-│   ├── .settings.example
-│   └── README.md
 └── dlrom/
     ├── Constants.ps1        ← shared values (job names, extensions, regions, Vita markers)
     ├── Common.ps1           ← shared helpers (config, timestamps, region and Vita ranking)
@@ -463,18 +456,16 @@ tools are each a single file.
 ### What each wrapper accepts
 
 Positional arguments differ because the commands genuinely differ. Flags do not:
-`_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlgame`
-and `dlsubs`, and `dlrom.cmd` matches the same spellings in its own
+`_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlsubs`, and `dlrom.cmd` matches the same spellings in its own
 loop. Add a flag in one place and add it in both, or they drift.
 
-- `dlgame.cmd`: `"Query" [destination]`.
 - `dlrom.cmd`: `"Query"` plus the options listed in
   [`dlrom/README.md`](dlrom/#flags). It also takes the subcommands `--status`, `--resume`,
   `--jobs`/`--list` and `--clean`. Those are matched before `%1` is treated as a game
   name, because none of them carry one.
 - **Native PowerShell flags still pass through.** Anything starting with a single `-`
   goes straight to the `.ps1`, and the parser knows which of them take a value, so
-  `dlgame "Name" -MaxResults 5` no longer reads `5` as the destination.
+  `dlrom "Name" -MaxResults 5` no longer reads `5` as a second positional.
 - **An unknown `--flag` is an error, not a no-op.** Silently ignoring one meant a typo
   in `--dry-run` turned a preview into a real download.
 
