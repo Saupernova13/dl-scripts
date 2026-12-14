@@ -111,16 +111,24 @@ function New-DlFakeResponse {
         [byte[]]$Bytes,
         [string]$ContentType = '',
         [string]$Location = '',
-        [double]$RetryAfterSeconds = -1
+        [double]$RetryAfterSeconds = -1,
+        [switch]$Fault,
+        [switch]$Hang
     )
 
     Initialize-DlFakeHttp
     $response = New-Object DlTest.FakeResponse
     $response.Status = $Status
-    $response.Body = if ($Bytes) { $Bytes } else { [System.Text.Encoding]::UTF8.GetBytes($Text) }
+    $body = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    if ($Bytes) {
+        $body = $Bytes
+    }
+    $response.Body = [byte[]]$body
     $response.ContentType = $ContentType
     $response.Location = $Location
     $response.RetryAfterSeconds = $RetryAfterSeconds
+    $response.Fault = [bool]$Fault
+    $response.Hang = [bool]$Hang
     return $response
 }
 
