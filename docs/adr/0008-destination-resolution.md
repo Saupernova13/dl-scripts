@@ -24,7 +24,7 @@ resolver, over a drive registry client:
 4. `<home>/<Media folder>`, with a warning that the registry was unreachable
 
 Whatever it picks must be on a connected drive, or it throws an error naming the path. The folder is
-created if missing. Media types are the registry's names (`tv`, `movie`, `anime_series`,
+not created: resolving has no side effect, so `--list` leaves the disk alone, and whatever saves into it (`Add-DlTorrent`, the download helpers, the job workers) creates it. Media types are the registry's names (`tv`, `movie`, `anime_series`,
 `anime_movie`, `book`, `manga`, `comic`, `game_pc`, `rom`).
 
 ## Consequences
