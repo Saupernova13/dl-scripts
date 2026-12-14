@@ -22,6 +22,8 @@ function Add-QBittorrentTorrent {
     The qBittorrent category to file the torrent under.
     .PARAMETER Tags
     Comma-separated qBittorrent tags.
+    .PARAMETER ContentLayout
+    Original, Subfolder or NoSubfolder: whether the torrent's files get a folder of their own under -SavePath.
     #>
     [CmdletBinding()]
     param(
@@ -29,12 +31,14 @@ function Add-QBittorrentTorrent {
         [Parameter(Mandatory)][string]$Uri,
         [Parameter(Mandatory)][string]$SavePath,
         [string]$Category,
-        [string]$Tags
+        [string]$Tags,
+        [ValidateSet('Original', 'Subfolder', 'NoSubfolder')][string]$ContentLayout
     )
 
     $form = @{ urls = $Uri; savepath = $SavePath }
     if ($Category) { $form.category = $Category }
     if ($Tags) { $form.tags = $Tags }
+    if ($ContentLayout) { $form.contentLayout = $ContentLayout }
     $endpoint = $BaseUrl.TrimEnd('/') + $script:QBITTORRENT_ADD_PATH
     try {
         $body = Invoke-DlHttp -Uri $endpoint -Method POST -Form $form

@@ -9,7 +9,7 @@ Describe 'Add-DlTorrent' {
         InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
         Mock -ModuleName DlScripts Write-DlLog { }
         $script:Added = @{ Args = $null }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ BaseUrl = $BaseUrl; Uri = $Uri; SavePath = $SavePath } }
+        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ BaseUrl = $BaseUrl; Uri = $Uri; SavePath = $SavePath; ContentLayout = $ContentLayout } }
         $script:Save = Join-Path $script:Root 'Manga/Manhwa/Solo Leveling'
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
@@ -30,6 +30,13 @@ Describe 'Add-DlTorrent' {
         $result.status | Should -Be 'queued'
         $result.title | Should -Be 'Solo Leveling v01-14'
         $result.destination | Should -Be $script:Save
+    }
+
+    It 'passes the content layout on only when given' {
+        InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'anime' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
+        $script:Added.Args.ContentLayout | Should -BeNullOrEmpty
+        InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'anime' -Title 'T' -Uri 'magnet:?x' -SavePath $Save -ContentLayout NoSubfolder } | Out-Null
+        $script:Added.Args.ContentLayout | Should -Be 'NoSubfolder'
     }
 
     It 'adds the caller''s data to the result' {

@@ -56,6 +56,11 @@ Describe 'Search-Nyaa' {
         $script:Asked.Uri | Should -Be @('https://nyaa.si/?f=0&c=1_2&q=x&s=size&o=desc&p=3')
     }
 
+    It 'passes the trust filter' {
+        InModuleScope DlScripts { Search-Nyaa -Query 'x' -Category '0_0' -Filter 2 } | Out-Null
+        $script:Asked.Uri | Should -Be @('https://nyaa.si/?f=2&c=0_0&q=x&s=seeders&o=desc')
+    }
+
     It 'rejects a malformed category' {
         { InModuleScope DlScripts { Search-Nyaa -Query 'x' -Category 'anime' } } | Should -Throw
     }

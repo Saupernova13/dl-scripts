@@ -77,16 +77,19 @@ function Search-Nyaa {
     The column to sort by, descending.
     .PARAMETER Page
     The result page, from 1.
+    .PARAMETER Filter
+    nyaa's trust filter: 0 everything, 1 no remakes, 2 trusted uploaders only.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Query,
         [Parameter(Mandatory)][ValidatePattern('^\d+_\d+$')][string]$Category,
         [ValidateSet('seeders', 'leechers', 'downloads', 'size', 'id', 'comments')][string]$Sort = 'seeders',
-        [int]$Page = 1
+        [int]$Page = 1,
+        [ValidateRange(0, 2)][int]$Filter = 0
     )
 
-    $uri = "$script:NYAA_BASE/?f=0&c=$Category&q=$([uri]::EscapeDataString($Query))&s=$Sort&o=desc"
+    $uri = "$script:NYAA_BASE/?f=$Filter&c=$Category&q=$([uri]::EscapeDataString($Query))&s=$Sort&o=desc"
     if ($Page -gt 1) {
         $uri += "&p=$Page"
     }
