@@ -12,7 +12,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | `dl comics` ([architecture](docs/architecture.md)) | Western comic books | GetComics | direct download (resumable) in a background job |
 | [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
 | `dl manga` ([architecture](docs/architecture.md)) | Manga, manhwa and manhua | nyaa.si (volumes), Weeb Central (chapters) | qBittorrent, or in-memory download into .cbz files in a background job |
-| [dlmovie](dlmovie/) | Movies | YTS | qBittorrent |
+| `dl movie` ([architecture](docs/architecture.md)) | Movies | YTS | qBittorrent |
 | [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles, YIFY Subtitles | ffmpeg |
 | `dl tv` ([architecture](docs/architecture.md)) | TV shows, incl. Asian drama | The Pirate Bay, KissKH ([upkeep](docs/sources/kisskh.md)) | qBittorrent, or direct download (resumable, HLS) in a background job |
 | [dlrom](dlrom/) | Console ROMs | retrogametalk.com/repo, NSWTL Telegram bots | Motrix, AB, aria2c, curl, BITS, or PowerShell; qBittorrent for Telegram torrents |
@@ -77,7 +77,7 @@ dl comics "Batman Hush" --all
 dlgame "Spider-Man"
 dl manga "Berserk"
 dl manga "Omniscient Reader" --from 300
-dlmovie "Inception"
+dl movie "Inception"
 dl tv "Breaking Bad"
 dl tv "Queen of Tears" --asian --episodes 1-4
 dlrom "Zelda" --platform n64
@@ -99,7 +99,7 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 
 | Script | Returns when | Check progress with |
 |--------|--------------|---------------------|
-| `dlanime`, `dlgame`, `dlmovie` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
+| `dlanime`, `dlgame`, `dl movie` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
 | `dl tv` from KissKH | a worker has started (a `started` result with the job id), or the result is `upToDate` | `dl status <jobId>` or `dl jobs` |
 | `dl manga` as torrent | the volume torrent is queued in qBittorrent (a `queued` result) | qBittorrent's web page |
 | `dl manga` as chapters | a worker has started (a `started` result with the job id), or the result is `upToDate` | `dl status <jobId>` or `dl jobs` |
@@ -139,13 +139,12 @@ attached never stops to ask a question. It fails with an explanation instead.
 what would be taken, then stop. Nothing is queued, spawned or written.
 
 ```
-dlmovie "Inception" --dry-run
 dlanime "Frieren" series --dry-run
 dlgame "Spider-Man" --dry-run
 dlrom "Crash Bandicoot" --platform ps1 --dry-run
 ```
 
-`dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts.
+`dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts. `dl movie "Inception" --list` works the same way (one numbered line per movie, the default marked), with `--quality` choosing the preferred resolution.
 
 `--list` is accepted as a synonym, so neither word can start a download by accident.
 Two places where it is worth knowing the difference:
@@ -171,8 +170,8 @@ Kebab-case is the documented style across every command:
 | `--interactive` | Pick from the results instead of auto-selecting |
 | `--dest PATH` | Override the destination |
 | `--max-results N` | Cap how many results are considered |
-| `--quality Q` | Preferred resolution, `dlmovie` only (default `1080p`; `720p`, `2160p`/`4k`, `3D`) |
-| `--list`, `--pick N` | `dl tv`, `dl manga`, `dl comics`, `dl book`: list the numbered candidates, then download one (no `--dry-run`) |
+| `--quality Q` | Preferred resolution, `dl movie` only (default `1080p`; `720p`, `2160p`/`4k`, `3D`) |
+| `--list`, `--pick N` | `dl tv`, `dl manga`, `dl comics`, `dl book`, `dl movie`: list the numbered candidates, then download one (no `--dry-run`) |
 | `--episodes RANGE` | `dl tv` with KissKH only: `3`, `1-4`, `5-` |
 | `--status ID`, `--jobs` | Inspect background jobs (`dlrom`; for `dl tv`, `dl comics` and `dl manga` use `dl status ID` and `dl jobs`) |
 | `--chapters`, `--volumes` | `dl manga` only: force Weeb Central chapters or nyaa.si volume torrents |
@@ -192,7 +191,7 @@ so existing scripts and habits keep running.
 ## Requirements
 
 - **Windows** with PowerShell 5.1 or newer. This is built into Windows 10 and 11.
-- **qBittorrent** with the Web UI enabled, for `dlanime`, `dlgame`, `dlmovie`,
+- **qBittorrent** with the Web UI enabled, for `dlanime`, `dlgame`, `dl movie`,
   `dl tv`'s torrent path and `dl manga`'s volume path (set `qbittorrent.url` in the config; there is no login support yet, so enable "Bypass authentication for clients on localhost" in qBittorrent's Web UI options).
 - **ffmpeg**, optional, for `dl tv` to remux KissKH HLS streams to `.mp4` (without it they stay `.ts`).
 - **7-Zip**, for `dlrom` to unpack archives.
@@ -211,7 +210,7 @@ Settings live in `%LOCALAPPDATA%\dlScripts\config.json`, one section per script:
 ```json
 {
   "anime":  { "qbitHost": "...", "seriesDestination": "...", "moviesDestination": "...", "maxResults": 75, "autoAppendDualAudio": true, "preferredUploaders": ["judas", "..."], "useDriveMetadata": true },
-  "movie":  { "qbitHost": "...", "destination": "...", "maxResults": 15, "useDriveMetadata": true },
+  "movie":  { "quality": "1080p", "maxResults": 15, "ytsBaseUrl": "https://yts.bz" },
   "tv":     { "minSeeders": 5, "maxResults": 50, "kisskhFallback": true, "kisskhBaseUrl": "https://kisskh.co", "kisskhSubLangs": ["en"], "kisskhMaxEpisodeGB": 8 },
   "manga":  { "minSeeds": 5, "chapterDelayMs": 500 },
   "qbittorrent": { "url": "http://localhost:8080" },
@@ -414,7 +413,6 @@ If a job is `failed` or `orphaned`, do not keep checking it.
 dl-scripts/
 ├── dlanime.cmd              ← run this (on PATH)
 ├── dlgame.cmd
-├── dlmovie.cmd
 ├── dlrom.cmd
 ├── lib/
 │   ├── DriveResolver.ps1    ← shared: config setup + drive-registry API client
@@ -427,10 +425,6 @@ dl-scripts/
 │   ├── Add-Game.ps1
 │   ├── .settings            ← credentials (gitignored, must exist locally)
 │   ├── .settings.example
-│   └── README.md
-├── dlmovie/
-│   ├── Add-Movie.ps1
-│   └── README.md
 │   └── README.md
 └── dlrom/
     ├── Constants.ps1        ← shared values (job names, extensions, regions, Vita markers)
@@ -472,20 +466,20 @@ tools are each a single file.
 ### What each wrapper accepts
 
 Positional arguments differ because the commands genuinely differ. Flags do not:
-`_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlanime`,
-`dlgame` and `dlmovie`, and `dlrom.cmd` matches the same spellings in its own
+`_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlanime`
+and `dlgame`, and `dlrom.cmd` matches the same spellings in its own
 loop. Add a flag in one place and add it in both, or they drift.
 
 - `dlanime.cmd`: `"Query" [series|movie] [destination]`. The type is optional, so a
   second bare word that is not `series` or `movie` is read as the destination.
-- `dlgame.cmd`, `dlmovie.cmd`: `"Query" [destination]`.
+- `dlgame.cmd`: `"Query" [destination]`.
 - `dlrom.cmd`: `"Query"` plus the options listed in
   [`dlrom/README.md`](dlrom/#flags). It also takes the subcommands `--status`, `--resume`,
   `--jobs`/`--list` and `--clean`. Those are matched before `%1` is treated as a game
   name, because none of them carry one.
 - **Native PowerShell flags still pass through.** Anything starting with a single `-`
   goes straight to the `.ps1`, and the parser knows which of them take a value, so
-  `dlmovie "Name" -MaxResults 5` no longer reads `5` as the destination.
+  `dlgame "Name" -MaxResults 5` no longer reads `5` as the destination.
 - **An unknown `--flag` is an error, not a no-op.** Silently ignoring one meant a typo
   in `--dry-run` turned a preview into a real download.
 

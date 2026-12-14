@@ -54,7 +54,7 @@ order, and PS Vita build markers.
 If you are about to write a second copy of a table or a regex, put it there
 instead. Every table in that file began as two or three copies that drifted apart.
 
-`dl tv` is an example of the module layout: `Clients/PirateBay.ps1` and `Clients/KissKH.ps1`
+`dl tv` is an example of the module layout (`dl movie`, in `Clients/Yts.ps1` and `Tools/Movie/`, is a smaller one): `Clients/PirateBay.ps1` and `Clients/KissKH.ps1`
 (the KissKH client and every site constant), `Core/Hls.ps1` and `Core/HlsDownload.ps1` (HLS on the
 HTTP engine) and `Tools/Tv/` (scoring, filing, matching, the command and the worker). A tool that
 hands work to a background worker returns `started` and registers a worker with
