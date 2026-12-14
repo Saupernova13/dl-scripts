@@ -136,6 +136,8 @@ function Get-BookTargetPath {
     $author = ConvertTo-DlFolderName (Format-BookAuthor $Book.Author)
     if (-not $author) { $author = 'Unknown Author' }
     $title = ConvertTo-DlFolderName $Book.Title
+    # Some uploads shout the title (LORD OF THE FLIES); file those in title case.
+    if ($title -cnotmatch '[a-z]') { $title = (Get-Culture).TextInfo.ToTitleCase($title.ToLower()) }
     if (-not $title) { $title = $Book.Md5 }
     if ($title.Length -gt 120) { $title = $title.Substring(0, 120).TrimEnd() }
     $name = if ($Book.Year -gt 0) { "$title ($($Book.Year))" } else { $title }

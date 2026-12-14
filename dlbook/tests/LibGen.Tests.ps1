@@ -130,4 +130,9 @@ Describe 'Get-BookTargetPath' {
         Get-BookTargetPath -Root 'root' -Book $b |
             Should -Be (Join-DlPath 'root' 'Textbooks' 'James Stewart' 'Calculus Early Transcendentals.pdf')
     }
+    It 'title-cases an all-caps title' {
+        $b = [PSCustomObject]@{ Kind = 'novel'; Author = 'William Golding'; Title = 'LORD OF THE FLIES'; Year = 2010; Ext = 'epub'; Md5 = 'x' }
+        Get-BookTargetPath -Root 'root' -Book $b |
+            Should -Be (Join-DlPath 'root' 'Novels' 'William Golding' 'Lord Of The Flies (2010).epub')
+    }
 }
