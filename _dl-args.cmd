@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmanga, dlmovie, dlsubs, dltv).
+REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmanga, dlcomics, dlmovie, dlsubs, dltv).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -82,6 +82,7 @@ if /i "%DL_ARG%"=="--check"         goto :dl_sw_check
 if /i "%DL_ARG%"=="--force"         goto :dl_sw_force
 if /i "%DL_ARG%"=="--chapters"      goto :dl_sw_chapters
 if /i "%DL_ARG%"=="--volumes"       goto :dl_sw_volumes
+if /i "%DL_ARG%"=="--all"           goto :dl_sw_all
 
 REM An unrecognised kebab flag is a typo, not something to hand to PowerShell: forwarded,
 REM it surfaces as "a parameter cannot be found that matches parameter name '-dry-runn'",
@@ -144,6 +145,10 @@ goto :dl_args_loop
 
 :dl_sw_volumes
 set "DL_FLAGS=%DL_FLAGS% -Volumes"
+goto :dl_args_loop
+
+:dl_sw_all
+set "DL_FLAGS=%DL_FLAGS% -All"
 goto :dl_args_loop
 
 :dl_val_dest
@@ -252,7 +257,7 @@ echo Valid options: --dry-run --list --interactive --trusted-only --dest PATH >&
 echo                --max-results N --filter TEXT --quality Q --qbit-host URL >&2
 echo                --asian --episodes RANGE --status ID --jobs --json --help >&2
 echo                --check --force --imdb ID --lang CODE >&2
-echo                --chapters --volumes --from N --to N --shelf NAME >&2
+echo                --chapters --volumes --from N --to N --shelf NAME --all >&2
 set "DL_ARGS_ERROR=1"
 goto :eof
 
