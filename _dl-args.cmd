@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlgame, dlmovie, dlsubs).
+REM Shared argument parser for the Windows launchers (dlanime, dlgame, dlsubs).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -25,7 +25,7 @@ REM                               DryRun; dlanime sets ListOnly for its longer l
 REM
 REM Style note: every branch below is a plain "if ... goto :label", and no jump leaves a
 REM parenthesised block. An earlier draft set the flag inline - ( set ... & goto ... ) -
-REM and "dlmovie X --interactive" came back with a phantom -Filter "" appended, as though
+REM and "dlgame X --interactive" came back with a phantom -Filter "" appended, as though
 REM control had resumed inside the :dl_val_filter block. That is the byte-offset goto seek
 REM .gitattributes warns about: it depends on where labels land in the file, so it survives
 REM being "fixed" by an unrelated edit and comes back later. One statement per label keeps
@@ -56,7 +56,6 @@ if /i "%DL_ARG%"=="--destination"   goto :dl_val_dest
 if /i "%DL_ARG%"=="--qbit-host"     goto :dl_val_qbit
 if /i "%DL_ARG%"=="--max-results"   goto :dl_val_max
 if /i "%DL_ARG%"=="--filter"        goto :dl_val_filter
-if /i "%DL_ARG%"=="--quality"       goto :dl_val_quality
 if /i "%DL_ARG%"=="--imdb"          goto :dl_val_imdb
 if /i "%DL_ARG%"=="--lang"          goto :dl_val_lang
 
@@ -137,11 +136,6 @@ set "DL_FLAGS=%DL_FLAGS% -Filter "%~1""
 shift
 goto :dl_args_loop
 
-:dl_val_quality
-set "DL_FLAGS=%DL_FLAGS% -Quality "%~1""
-shift
-goto :dl_args_loop
-
 :dl_val_imdb
 set "DL_FLAGS=%DL_FLAGS% -ImdbId "%~1""
 shift
@@ -154,7 +148,7 @@ goto :dl_args_loop
 
 
 REM A native flag that takes a value must swallow the word after it, or that word would be
-REM mistaken for a positional - which is how "dlmovie Name -MaxResults 5" used to end up
+REM mistaken for a positional - which is how "dlgame Name -MaxResults 5" used to end up
 REM treating 5 as the destination.
 :dl_raw_flag
 set "DL_FLAGS=%DL_FLAGS% %DL_ARG%"
@@ -163,7 +157,6 @@ if /i "%DL_ARG%"=="-Destination" set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-QbitHost"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxResults"  set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Filter"      set "DL_TAKES_VALUE=1"
-if /i "%DL_ARG%"=="-Quality"     set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-ImdbId"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Language"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxTries"    set "DL_TAKES_VALUE=1"
@@ -187,7 +180,7 @@ goto :dl_args_loop
 :dl_unknown_flag
 echo [ERROR] Unknown option: %DL_ARG% >&2
 echo Valid options: --dry-run --list --interactive --trusted-only --dest PATH >&2
-echo                --max-results N --filter TEXT --quality Q --qbit-host URL >&2
+echo                --max-results N --filter TEXT --qbit-host URL >&2
 echo                --json --help >&2
 echo                --check --force --imdb ID --lang CODE >&2
 set "DL_ARGS_ERROR=1"
