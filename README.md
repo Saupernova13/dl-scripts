@@ -1,6 +1,6 @@
 # dl-scripts
 
-Six PowerShell scripts that search for media, download it, and put it where it
+Seven PowerShell scripts that search for media, download it, and put it where it
 belongs.
 
 Runs on **Windows and Linux**, including the **Steam Deck**.
@@ -8,9 +8,10 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | Script | Downloads | From | Using |
 |--------|-----------|------|-------|
 | [dlanime](dlanime/) | Anime series and films | nyaa.si | qBittorrent |
+| [dlbook](dlbook/) | Books, novels and textbooks | Library Genesis | curl (saves the file itself) |
 | [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
 | [dlmovie](dlmovie/) | Movies | YTS | qBittorrent |
-| [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles | ffmpeg |
+| [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles, YIFY Subtitles | ffmpeg |
 | [dltv](dltv/) | TV shows, incl. Asian drama | The Pirate Bay, KissKH | qBittorrent, or curl in a background job |
 | [dlrom](dlrom/) | Console ROMs | retrogametalk.com/repo, NSWTL Telegram bots | Motrix, AB, aria2c, curl, BITS, or PowerShell; qBittorrent for Telegram torrents |
 
@@ -68,6 +69,7 @@ bin/dlrom-install-autostart   # apply it automatically on Desktop Mode login
 
 ```
 dlanime "Frieren" series
+dlbook "Gods and Generals Shaara"
 dlgame "Spider-Man"
 dlmovie "Inception"
 dltv "Breaking Bad"
@@ -92,6 +94,7 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 |--------|--------------|---------------------|
 | `dlanime`, `dlgame`, `dlmovie`, `dltv` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
 | `dltv` from KissKH | a worker has started and printed a Job ID | `dltv --status <jobId>` or `dltv --jobs` |
+| `dlbook` | the book is downloaded, checked and filed (it prints `Saved:`; books are small, so it runs in the foreground) | the `Saved:` line |
 | `dlrom` | the links are found and a worker has started | `dlrom --status <jobId>` or `dlrom --jobs` |
 
 `dltv` and `dlanime` file torrent episodes into `<Show>\Season NN` (anime: `<Show>`), reusing an existing show folder.
@@ -126,6 +129,7 @@ attached never stops to ask a question. It fails with an explanation instead.
 what would be taken, then stop. Nothing is queued, spawned or written.
 
 ```
+dlbook "Gods and Generals Shaara" --dry-run
 dlmovie "Inception" --dry-run
 dltv "Breaking Bad" --dry-run
 dlanime "Frieren" series --dry-run
@@ -228,7 +232,7 @@ do not fail. Each one falls back to a safe default:
 
 1. Its configured `destination`.
 2. A folder in your home directory: `~/Movies`, `~/TV`, `~/Games`,
-   `~/Anime\Series`, `~/Anime\Movies`, or `~/Emulation\roms`.
+   `~/Anime\Series`, `~/Anime\Movies`, `~/Books`, or `~/Emulation\roms`.
 
 A `WARN` line tells you the fallback happened.
 
@@ -356,6 +360,9 @@ with `dltv --status <jobId>` only when the user asks.
 Decide series or film before calling `dlanime`. TV anime and OVAs are `series`.
 A standalone anime film is `movie`. This picks the save folder.
 
+For a book or textbook, use `dlbook "Title author"`. It downloads in the foreground and
+prints `Saved: <path>` when done, so that line is the finished result.
+
 Always pass `--platform` to `dlrom`. Only leave it out if nothing was found.
 
 For Korean, Chinese, Thai and other Asian live-action series, use `dltv "Name" --asian`.
@@ -379,6 +386,7 @@ If a job is `failed` or `orphaned`, do not keep checking it.
 ```
 dl-scripts/
 ├── dlanime.cmd              ← run this (on PATH)
+├── dlbook.cmd
 ├── dlgame.cmd
 ├── dlmovie.cmd
 ├── dltv.cmd
@@ -389,6 +397,11 @@ dl-scripts/
 │   └── Detach.ps1           ← shared: launch a detached background worker
 ├── dlanime/
 │   ├── Add-Anime.ps1        ← the actual logic
+│   └── README.md
+├── dlbook/
+│   ├── Add-Book.ps1         ← orchestrator: search, pick, download, file
+│   ├── LibGen.ps1           ← Library Genesis client: parsing, ranking, curl download
+│   ├── tests/               ← Pester suites and fixtures
 │   └── README.md
 ├── dlgame/
 │   ├── Add-Game.ps1
@@ -446,12 +459,12 @@ three tools are each a single file.
 
 Positional arguments differ because the commands genuinely differ. Flags do not:
 `_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlanime`,
-`dlgame`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
+`dlbook`, `dlgame`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
 loop. Add a flag in one place and add it in both, or they drift.
 
 - `dlanime.cmd`: `"Query" [series|movie] [destination]`. The type is optional, so a
   second bare word that is not `series` or `movie` is read as the destination.
-- `dlgame.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd` also
+- `dlbook.cmd`, `dlgame.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd` also
   accepts `--jobs` and `--status ID` with no query; `_dl-args.cmd` flags those runs
   with `DL_JOB_MODE`.
 - `dlrom.cmd`: `"Query"` plus the options listed in

@@ -4,7 +4,9 @@ REM Usage: dlanime "Anime Name" [series|movie] [destination] [--list] [--dry-run
 REM   series (default) -> destination from config
 REM   movie            -> destination from config
 
-setlocal EnableDelayedExpansion
+REM No delayed expansion: it would strip ! from titles. The title is quoted on the
+REM powershell line itself, so & in it cannot split the command.
+setlocal
 
 set "SCRIPT=%~dp0dlanime\Add-Anime.ps1"
 if not exist "%SCRIPT%" (
@@ -37,9 +39,9 @@ if "%TYPE%"=="" set "TYPE=series"
 set "IS_SERIES=yes"
 if /i "%TYPE%"=="movie" set "IS_SERIES=no"
 
-set "PS_ARGS=-Query "%DL_POS1%" -isAnimeSeries "%IS_SERIES%""
-if defined DEST set "PS_ARGS=!PS_ARGS! -Destination "%DEST%""
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" !PS_ARGS!!DL_FLAGS!
+set "PS_DEST="
+if defined DEST set "PS_DEST= -Destination "%DEST%""
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Query "%DL_POS1%" -isAnimeSeries "%IS_SERIES%"%PS_DEST%%DL_FLAGS%
 exit /b %ERRORLEVEL%
 
 :usage
