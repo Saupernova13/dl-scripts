@@ -1,7 +1,0 @@
-# dlgame credentials
-# Copy this file to .settings and fill in your appnetica.com login details.
-# All other settings (destination, qbitHost, maxResults) are stored in
-# %LOCALAPPDATA%\dlScripts\config.json and auto-created on first run.
-
-Email=your@email.com
-Password=yourpassword

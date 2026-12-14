@@ -32,6 +32,16 @@ Describe 'Add-DlTorrent' {
         $result.destination | Should -Be $script:Save
     }
 
+    It 'uploads torrent bytes when given them instead of a link' {
+        $script:Added.Args = $null
+        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ Bytes = $TorrentBytes; Name = $TorrentName; Uri = $PSBoundParameters['Uri'] } }
+        $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'game' -Title 'T' -TorrentBytes ([byte[]](1, 2, 3)) -TorrentName 'g.torrent' -SavePath $Save }
+        $script:Added.Args.Bytes | Should -Be @(1, 2, 3)
+        $script:Added.Args.Name | Should -Be 'g.torrent'
+        $script:Added.Args.Uri | Should -BeNullOrEmpty
+        $result.status | Should -Be 'queued'
+    }
+
     It 'passes the content layout on only when given' {
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'anime' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
         $script:Added.Args.ContentLayout | Should -BeNullOrEmpty

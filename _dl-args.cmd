@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlgame, dlsubs).
+REM Shared argument parser for the Windows launchers (dlsubs).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -21,7 +21,7 @@ REM     DL_ARGS_HELP              set when help was asked for
 REM
 REM Style note: every branch below is a plain "if ... goto :label", and no jump leaves a
 REM parenthesised block. An earlier draft set the flag inline - ( set ... & goto ... ) -
-REM and "dlgame X --interactive" came back with a phantom argument appended, as though
+REM and "dlsubs X --check" came back with a phantom argument appended, as though
 REM control had resumed inside a value-flag block. That is the byte-offset goto seek
 REM .gitattributes warns about: it depends on where labels land in the file, so it survives
 REM being "fixed" by an unrelated edit and comes back later. One statement per label keeps
@@ -46,10 +46,6 @@ if /i "%DL_ARG%"=="-h"              goto :dl_sw_help
 if    "%DL_ARG%"=="-?"              goto :dl_sw_help
 
 REM --- kebab flags taking a value ---
-if /i "%DL_ARG%"=="--dest"          goto :dl_val_dest
-if /i "%DL_ARG%"=="--destination"   goto :dl_val_dest
-if /i "%DL_ARG%"=="--qbit-host"     goto :dl_val_qbit
-if /i "%DL_ARG%"=="--max-results"   goto :dl_val_max
 if /i "%DL_ARG%"=="--imdb"          goto :dl_val_imdb
 if /i "%DL_ARG%"=="--lang"          goto :dl_val_lang
 
@@ -58,7 +54,6 @@ if /i "%DL_ARG%"=="--dry-run"       goto :dl_sw_dryrun
 if /i "%DL_ARG%"=="--dryrun"        goto :dl_sw_dryrun
 if /i "%DL_ARG%"=="--links-only"    goto :dl_sw_dryrun
 if /i "%DL_ARG%"=="--list"          goto :dl_sw_list
-if /i "%DL_ARG%"=="--interactive"   goto :dl_sw_interactive
 if /i "%DL_ARG%"=="--json"          goto :dl_sw_json
 if /i "%DL_ARG%"=="--check"         goto :dl_sw_check
 if /i "%DL_ARG%"=="--force"         goto :dl_sw_force
@@ -89,9 +84,6 @@ goto :dl_args_loop
 set "DL_FLAGS=%DL_FLAGS% -DryRun"
 goto :dl_args_loop
 
-:dl_sw_interactive
-set "DL_FLAGS=%DL_FLAGS% -Interactive"
-goto :dl_args_loop
 
 
 :dl_sw_json
@@ -106,20 +98,8 @@ goto :dl_args_loop
 set "DL_FLAGS=%DL_FLAGS% -Force"
 goto :dl_args_loop
 
-:dl_val_dest
-set "DL_FLAGS=%DL_FLAGS% -Destination "%~1""
-shift
-goto :dl_args_loop
 
-:dl_val_qbit
-set "DL_FLAGS=%DL_FLAGS% -QbitHost "%~1""
-shift
-goto :dl_args_loop
 
-:dl_val_max
-set "DL_FLAGS=%DL_FLAGS% -MaxResults %~1"
-shift
-goto :dl_args_loop
 
 
 :dl_val_imdb
@@ -134,14 +114,11 @@ goto :dl_args_loop
 
 
 REM A native flag that takes a value must swallow the word after it, or that word would be
-REM mistaken for a positional - which is how "dlgame Name -MaxResults 5" used to end up
-REM treating 5 as the destination.
+REM mistaken for a positional - which is how "dlsubs Name -Language eng" used to end up
+REM filing "eng" as a second positional.
 :dl_raw_flag
 set "DL_FLAGS=%DL_FLAGS% %DL_ARG%"
 set "DL_TAKES_VALUE="
-if /i "%DL_ARG%"=="-Destination" set "DL_TAKES_VALUE=1"
-if /i "%DL_ARG%"=="-QbitHost"    set "DL_TAKES_VALUE=1"
-if /i "%DL_ARG%"=="-MaxResults"  set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-ImdbId"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Language"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxTries"    set "DL_TAKES_VALUE=1"
@@ -164,9 +141,7 @@ goto :dl_args_loop
 
 :dl_unknown_flag
 echo [ERROR] Unknown option: %DL_ARG% >&2
-echo Valid options: --dry-run --list --interactive --dest PATH >&2
-echo                --max-results N --qbit-host URL >&2
-echo                --json --help >&2
+echo Valid options: --dry-run --list --json --help >&2
 echo                --check --force --imdb ID --lang CODE >&2
 set "DL_ARGS_ERROR=1"
 goto :eof

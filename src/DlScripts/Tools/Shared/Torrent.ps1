@@ -15,6 +15,10 @@ function Add-DlTorrent {
     What the result calls the torrent.
     .PARAMETER Uri
     A magnet link or the URL of a .torrent file.
+    .PARAMETER TorrentBytes
+    The content of a .torrent file, uploaded instead of a link.
+    .PARAMETER TorrentName
+    The file name sent with -TorrentBytes.
     .PARAMETER SavePath
     The folder qBittorrent saves into; created when missing.
     .PARAMETER ContentLayout
@@ -22,11 +26,13 @@ function Add-DlTorrent {
     .PARAMETER Data
     Extra result fields.
     #>
-    [CmdletBinding()]
+    [CmdletBinding(DefaultParameterSetName = 'Uri')]
     param(
         [Parameter(Mandatory)][string]$Tool,
         [Parameter(Mandatory)][string]$Title,
-        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory, ParameterSetName = 'Uri')][string]$Uri,
+        [Parameter(Mandatory, ParameterSetName = 'File')][byte[]]$TorrentBytes,
+        [Parameter(Mandatory, ParameterSetName = 'File')][string]$TorrentName,
         [Parameter(Mandatory)][string]$SavePath,
         [ValidateSet('', 'Original', 'Subfolder', 'NoSubfolder')][string]$ContentLayout = '',
         [hashtable]$Data = @{}
@@ -36,7 +42,11 @@ function Add-DlTorrent {
     Initialize-DlDirectory -Path $SavePath | Out-Null
     $options = @{}
     if ($ContentLayout) { $options.ContentLayout = $ContentLayout }
-    Add-QBittorrentTorrent -BaseUrl $baseUrl -Uri $Uri -SavePath $SavePath @options
+    if ($PSCmdlet.ParameterSetName -eq 'File') {
+        Add-QBittorrentTorrent -BaseUrl $baseUrl -TorrentBytes $TorrentBytes -TorrentName $TorrentName -SavePath $SavePath @options
+    } else {
+        Add-QBittorrentTorrent -BaseUrl $baseUrl -Uri $Uri -SavePath $SavePath @options
+    }
     Write-DlLog -Level SUCCESS -Message "Added to qBittorrent: $Title"
     $fields = @{ destination = $SavePath }
     foreach ($key in $Data.Keys) {

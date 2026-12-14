@@ -168,6 +168,7 @@ function New-DlHttpRequest {
         [Parameter(Mandatory)][string]$Uri,
         [hashtable]$Form,
         [string]$Body,
+        [byte[]]$BodyBytes,
         [string]$ContentType,
         [hashtable]$Headers = @{}
     )
@@ -180,6 +181,9 @@ function New-DlHttpRequest {
         }
         $arguments = @(($pairs -join '&'), [System.Text.Encoding]::UTF8, 'application/x-www-form-urlencoded')
         $request.Content = New-Object System.Net.Http.StringContent -ArgumentList $arguments
+    } elseif ($BodyBytes) {
+        $request.Content = New-Object System.Net.Http.ByteArrayContent -ArgumentList (, $BodyBytes)
+        [void]$request.Content.Headers.TryAddWithoutValidation('Content-Type', $ContentType)
     } elseif ($Body) {
         $arguments = @($Body, [System.Text.Encoding]::UTF8, $ContentType)
         $request.Content = New-Object System.Net.Http.StringContent -ArgumentList $arguments
@@ -199,13 +203,14 @@ function Send-DlRequest {
         [Parameter(Mandatory)][string]$Uri,
         [hashtable]$Form,
         [string]$Body,
+        [byte[]]$BodyBytes,
         [string]$ContentType,
         [hashtable]$Headers = @{},
         [double]$TimeoutSec = $script:HTTP_DEFAULT_TIMEOUT_SEC,
         [switch]$HeadersOnly
     )
 
-    $request = New-DlHttpRequest -Method $Method -Uri $Uri -Form $Form -Body $Body -ContentType $ContentType -Headers $Headers
+    $request = New-DlHttpRequest -Method $Method -Uri $Uri -Form $Form -Body $Body -BodyBytes $BodyBytes -ContentType $ContentType -Headers $Headers
     $cancellation = New-Object System.Threading.CancellationTokenSource
     $cancellation.CancelAfter([int]($TimeoutSec * 1000))
     $completion = if ($HeadersOnly) { 'ResponseHeadersRead' } else { 'ResponseContentRead' }
@@ -250,13 +255,14 @@ function Invoke-DlHttpOnce {
         [Parameter(Mandatory)][string]$Uri,
         [hashtable]$Form,
         [string]$Body,
+        [byte[]]$BodyBytes,
         [string]$ContentType,
         [hashtable]$Headers,
         [Parameter(Mandatory)][string]$As,
         [Parameter(Mandatory)][double]$TimeoutSec
     )
 
-    $response = Send-DlRequest -Session $Session -Method $Method -Uri $Uri -Form $Form -Body $Body -ContentType $ContentType -Headers $Headers -TimeoutSec $TimeoutSec
+    $response = Send-DlRequest -Session $Session -Method $Method -Uri $Uri -Form $Form -Body $Body -BodyBytes $BodyBytes -ContentType $ContentType -Headers $Headers -TimeoutSec $TimeoutSec
     try {
         if (-not $response.IsSuccessStatusCode) {
             throw (New-DlHttpStatusError -Response $response -Method $Method -Uri $Uri)
@@ -277,6 +283,7 @@ function Invoke-DlHttp {
     HttpRequestException "GET <uri> returned <code> <reason>" with the code in Data['StatusCode'].
     Network errors, timeouts, 408, 429 and 5xx are retried with exponential backoff (1, 2, 4 s
     ... capped at 30 s), honouring Retry-After (capped at 60 s).
+    -BodyBytes sends raw bytes as the body with -ContentType, for multipart uploads.
     #>
     [CmdletBinding()]
     param(
@@ -284,6 +291,7 @@ function Invoke-DlHttp {
         [ValidateSet('GET', 'POST')][string]$Method = 'GET',
         [hashtable]$Form,
         [string]$Body,
+        [byte[]]$BodyBytes,
         [string]$ContentType = 'text/plain',
         [hashtable]$Headers = @{},
         [ValidateSet('Text', 'Json', 'Bytes')][string]$As = 'Text',
@@ -299,7 +307,7 @@ function Invoke-DlHttp {
     while ($true) {
         $attempt++
         try {
-            $content = Invoke-DlHttpOnce -Session $Session -Method $Method -Uri $Uri -Form $Form -Body $Body -ContentType $ContentType -Headers $Headers -As $As -TimeoutSec $TimeoutSec
+            $content = Invoke-DlHttpOnce -Session $Session -Method $Method -Uri $Uri -Form $Form -Body $Body -BodyBytes $BodyBytes -ContentType $ContentType -Headers $Headers -As $As -TimeoutSec $TimeoutSec
             return , $content
         } catch {
             $failure = Get-DlRootException -Exception $_.Exception
