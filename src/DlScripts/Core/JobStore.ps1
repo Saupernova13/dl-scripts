@@ -8,6 +8,7 @@ $script:DL_JOB_ID_LENGTH = 12
 $script:DL_JOB_ID_PATTERN = '^[0-9a-f]{12}$'
 $script:DL_JOB_FILE_PATTERN = '^[0-9a-f]{12}\.json$'
 $script:DL_JOB_PID_START_SLACK_SEC = 5
+$script:DL_JOB_SPAWN_GRACE_SEC = 120
 $script:DL_JOB_JSON_DEPTH = 10
 $script:DL_JOB_LOG_TAIL_LINES = 15
 $script:DL_JOB_FIELDS = @(
@@ -169,6 +170,20 @@ function Get-DlProcessStartTime {
     }
 }
 
+function Get-DlUnclaimedStatus {
+    # A job no worker has claimed (pid 0) stays pending for a grace period, then its spawn is
+    # presumed lost (the start failed or the PC went down) and it is orphaned.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Job)
+
+    $age = (Get-DlUtcNow) - (ConvertTo-DlUtcDate -Value $Job.createdAt)
+    if ($age.TotalSeconds -gt $script:DL_JOB_SPAWN_GRACE_SEC) {
+        return 'orphaned'
+    }
+    return [string]$Job.status
+}
+
 function Get-DlJobEffectiveStatus {
     # 'orphaned' when a pending or running job's worker is dead, or its pid now belongs to a
     # process that started after the worker did. Derived on read, never stored.
@@ -176,8 +191,11 @@ function Get-DlJobEffectiveStatus {
     [OutputType([string])]
     param([Parameter(Mandatory)]$Job)
 
-    if ($script:DL_JOB_ACTIVE_STATUSES -notcontains $Job.status -or $Job.pid -le 0) {
+    if ($script:DL_JOB_ACTIVE_STATUSES -notcontains $Job.status) {
         return [string]$Job.status
+    }
+    if ($Job.pid -le 0) {
+        return (Get-DlUnclaimedStatus -Job $Job)
     }
     $started = Get-DlProcessStartTime -ProcessId ([int]$Job.pid)
     if ($null -eq $started) {

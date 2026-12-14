@@ -140,6 +140,15 @@ Describe 'Job store' {
             (InModuleScope DlScripts -Parameters @{ Id = $script:Job.id } { (Get-DlJob -Id $Id).effectiveStatus }) | Should -Be 'orphaned'
         }
 
+        It 'keeps an unclaimed pid-0 job pending within the spawn grace and orphans it after' -TestCases @(
+            @{ Seconds = 119; Expected = 'pending' }
+            @{ Seconds = 121; Expected = 'orphaned' }
+        ) {
+            $id = InModuleScope DlScripts { (New-DlJob -Tool 'a' -Title 't' -Destination 'd' -Unit items).id }
+            $clock.Now = $clock.Now.AddSeconds($Seconds)
+            (InModuleScope DlScripts -Parameters @{ Id = $id } { (Get-DlJob -Id $Id).effectiveStatus }) | Should -Be $Expected
+        }
+
         It 'never reports a finished job as orphaned' {
             Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
             $status = InModuleScope DlScripts -Parameters @{ Job = $script:Job } {

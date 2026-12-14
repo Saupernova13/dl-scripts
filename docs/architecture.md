@@ -147,8 +147,8 @@ Long downloads run as detached workers. All tools share one store, `<data root>/
   replace). Readers never write: `orphaned` is derived from a dead `pid` when a job is read.
 - Every job is resumable. `dl resume <id>` reruns the tool's worker, which skips finished work.
 - Finished jobs older than `jobs.keepDays` are deleted when a new job starts.
-- A worker's output is discarded; its log is `<id>.log`, written by the worker itself. A job whose worker
-  never started (`pending`, pid 0) is not reported as orphaned: nothing says it died.
+- A worker's output is discarded; its log is `<id>.log`, written by the worker itself. A job no worker has
+  claimed (`pending`, pid 0) is orphaned once it is older than 120 seconds: the spawn was lost.
 
 ## Config
 
