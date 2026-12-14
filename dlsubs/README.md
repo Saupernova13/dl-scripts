@@ -45,7 +45,7 @@ Exit code 0 when every film ended with subtitles, 1 when any failed, 2 on bad in
      fails here.
    - Films with little clear dialogue (engines, music) can match strongly overall yet too
      few of the 3-minute windows confirm it. Then the film is decoded again with 10-minute
-     windows (once per film) and judged on those. A wrong film's subtitle never gets there.
+     windows (once per film) and judged by the same rules, which a wrong film still fails.
    - A final pass re-centres on the first 1.5 s of each cue, where speech starts.
 5. **Write** `<video name>.<lang>.srt` (UTF-8), with the timing corrected and adverts
    removed. Nothing is written unless step 4 passed.

@@ -9,10 +9,12 @@ if (-not ('DlSubs.Aligner' -as [type])) {
 $script:DlSubsScales = @(1.0, (25 / 23.976), (23.976 / 25), (24 / 23.976), (23.976 / 24), (25 / 24), (24 / 25))
 
 # The verdict thresholds, tuned on real films: a right subtitle scores z 8-12 with every
-# window agreeing; a wrong film's subtitle scores z 3-5 with almost none.
+# window agreeing; a wrong film's subtitle scores z 3-5 with almost none. Hand-timed subtitles
+# wander up to about 0.35 s from section to section, which still reads as in sync.
 $script:DlSubsMinZ = 7.0
 $script:DlSubsSupportShare = 0.75
-$script:DlSubsMaxResidual = 0.3
+$script:DlSubsMaxResidual = 0.4
+$script:DlSubsRetryZ = 5.0
 $script:DlSubsLongWindow = 600
 
 function Find-DlFfmpegTool {
@@ -119,13 +121,13 @@ function Measure-DlSubtitleSync {
 }
 
 # Films with little clear dialogue (engines, music) can show a strong overall match that too few
-# 3-minute windows confirm on their own; 10-minute windows then settle it. A wrong film's
-# subtitle scores far below DlSubsMinZ, so it never costs the extra decode.
+# 3-minute windows confirm on their own; 10-minute windows then settle it, under the same
+# verdict. A wrong film's subtitle seldom scores even DlSubsRetryZ, so rarely costs the decode.
 # $Audio: @{ Info; Ffmpeg; Short; Long = $null }; Long is decoded at most once per video.
 function Measure-DlSubtitleSyncAuto {
     param([Parameter(Mandatory)][object[]]$Cues, [Parameter(Mandatory)][object]$Audio)
     $s = Measure-DlSubtitleSync -Cues $Cues -Windows $Audio.Short
-    if ($s.Ok -or $s.Z -lt $script:DlSubsMinZ) { return $s }
+    if ($s.Ok -or $s.Z -lt $script:DlSubsRetryZ) { return $s }
     if (-not $Audio.Long) {
         $Audio.Long = Get-DlSpeechWindows -Info $Audio.Info -Ffmpeg $Audio.Ffmpeg -Length $script:DlSubsLongWindow
     }

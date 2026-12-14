@@ -54,8 +54,8 @@ Describe 'Measure-DlSubtitleSyncAuto' {
         $audio = [pscustomobject]@{ Info = 'i'; Ffmpeg = 'f'; Short = [pscustomobject]@{ Tag = 'short' }; Long = $null }
     }
 
-    It 'decodes the 600 s windows once when a strong match lacks support' {
-        $script:shortZ = 9
+    It 'decodes the 600 s windows once when a strong match (z <z>) lacks support' -ForEach @(@{ z = 9 }, @{ z = 6 }) {
+        $script:shortZ = $z
         (Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio).From | Should -Be 'long'
         Measure-DlSubtitleSyncAuto -Cues $cue -Audio $audio | Out-Null
         Should -Invoke Get-DlSpeechWindows -Times 1 -Exactly -ParameterFilter { $Length -eq 600 }
