@@ -102,7 +102,7 @@ Destination choice is not Core, because it asks the drive registry: it is
 | PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
 | Yts | `Clients/Yts.ps1` | YTS list_movies search: movies with their torrents and a magnet link for each; the base URL is a parameter (`movie.ytsBaseUrl`) |
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
-| Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category and sort (shared by the torrent tools) |
+| Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category, sort and trust filter (shared by the manga and anime tools) |
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
 | QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
 
@@ -236,7 +236,7 @@ last one lands.
 | manga | yes |
 | tv | yes |
 | movie | yes |
-| anime | no |
+| anime | yes |
 | game | no |
 | subs | no |
 | rom | no |
