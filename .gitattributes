@@ -24,3 +24,8 @@ bin/*  text eol=lf
 
 # Telegram fixtures are verbatim bot replies, which use LF.
 dlrom/tests/fixtures/telegram/*.txt text eol=lf
+
+# The module's manifest, script module and C# sources follow the same rule as .ps1.
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.cs   text eol=crlf

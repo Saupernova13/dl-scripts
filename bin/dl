@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs dl.ps1 with the raw arguments, resolving symlinks so it works from a directory on PATH.
+script=$0
+while [ -L "$script" ]; do
+    target=$(readlink "$script")
+    case $target in
+        /*) script=$target ;;
+        *) script=$(dirname "$script")/$target ;;
+    esac
+done
+exec pwsh -NoProfile -File "$(dirname "$script")/../dl.ps1" "$@"
