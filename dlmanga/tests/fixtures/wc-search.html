@@ -1,0 +1,18 @@
+<section id="quick-search-result" x-data="{ showResult: true }">
+    <div class="h-screen w-screen opacity-50 bg-black fixed inset-0" x-show="showResult" @click="showResult = false; clearQuickSearch()"></div>
+    <div class="w-full join join-vertical flex absolute inset-x-0 z-50 mt-4 rounded-none" x-show="showResult">
+        
+        <a href="https://weebcentral.com/series/01J76XYDMWWJX3T4BFWR84FQQK/Omniscient-Readers-Viewpoint" class="btn join-item h-20">
+            <div class="w-12 h-12 overflow-hidden">
+                <picture>
+                    <source srcset="https://temp.compsci88.com/cover/small/01J76XYDMWWJX3T4BFWR84FQQK.webp" width="200" height="300" type="image/webp">
+                    <img src="https://temp.compsci88.com/cover/fallback/01J76XYDMWWJX3T4BFWR84FQQK.jpg" alt="Omniscient Reader cover" width="200" height="300" decoding="async">
+                </picture>
+            </div>
+            <div class="flex-1 overflow-hidden text-left text-ellipsis leading-normal line-clamp-2">
+                Omniscient Reader
+            </div>
+        </a>
+        
+    </div>
+</section>
