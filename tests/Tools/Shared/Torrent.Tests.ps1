@@ -1,0 +1,56 @@
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
+    Import-DlModuleForTest
+}
+
+Describe 'Add-DlTorrent' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Write-DlLog { }
+        $script:Added = @{ Args = $null }
+        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ BaseUrl = $BaseUrl; Uri = $Uri; SavePath = $SavePath } }
+        $script:Save = Join-Path $script:Root 'Manga/Manhwa/Solo Leveling'
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'registers qbittorrent.url with qBittorrent''s own default' {
+        (InModuleScope DlScripts { (Get-DlConfig -Section 'qbittorrent').url }) | Should -Be 'http://localhost:8080'
+    }
+
+    It 'creates the save folder, adds the torrent and returns the queued result' {
+        $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } {
+            Add-DlTorrent -Tool 'manga' -Title 'Solo Leveling v01-14' -Uri 'magnet:?xt=urn:btih:abc' -SavePath $Save
+        }
+        Test-Path -LiteralPath $script:Save -PathType Container | Should -BeTrue
+        $script:Added.Args.BaseUrl | Should -Be 'http://localhost:8080'
+        $script:Added.Args.Uri | Should -Be 'magnet:?xt=urn:btih:abc'
+        $script:Added.Args.SavePath | Should -Be $script:Save
+        $result.tool | Should -Be 'manga'
+        $result.status | Should -Be 'queued'
+        $result.title | Should -Be 'Solo Leveling v01-14'
+        $result.destination | Should -Be $script:Save
+    }
+
+    It 'adds the caller''s data to the result' {
+        $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } {
+            Add-DlTorrent -Tool 'manga' -Title 'T' -Uri 'magnet:?x' -SavePath $Save -Data @{ seeders = 30; size = '1 GiB' }
+        }
+        $result.seeders | Should -Be 30
+        $result.size | Should -Be '1 GiB'
+        $result.destination | Should -Be $script:Save
+    }
+
+    It 'uses the url from config.json' {
+        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), '{"qbittorrent":{"url":"http://deck:9090"}}')
+        InModuleScope DlScripts { Clear-DlConfigCache }
+        InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
+        $script:Added.Args.BaseUrl | Should -Be 'http://deck:9090'
+    }
+
+    It 'returns no result when qBittorrent refuses' {
+        Mock -ModuleName DlScripts Add-QBittorrentTorrent { throw 'qBittorrent rejected it' }
+        { InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } } | Should -Throw '*rejected*'
+    }
+}

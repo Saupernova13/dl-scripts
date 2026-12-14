@@ -81,7 +81,7 @@ over is issue #3).
 
 ## Testing changes
 
-`dlrom`, `dltv`, `dlmanga` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
+`dlrom`, `dltv` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
 
 1. Run the tests for the tool you touched, and both when you touch `lib/` (needs Pester 5+:
    `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck`):
@@ -93,7 +93,8 @@ over is issue #3).
    .\tests\Invoke-Tests.ps1 -Path tests\Tools\Book       # dl book, offline, ~5s
    .\tests\Invoke-Tests.ps1 -Path tests\Clients\LibGen.Tests.ps1   # the LibGen client, offline
    .\tests\Invoke-Tests.ps1 -Live -Path tests\Clients\LibGen.Live.Tests.ps1   # also hits libgen.la
-   .\dlmanga\tests\Invoke-Tests.ps1        # offline, ~3s (fixtures from weebcentral.com and nyaa.si)
+   .\tests\Invoke-Tests.ps1 -Path tests\Tools\Manga      # dl manga, offline, ~5s (fixtures from weebcentral.com and nyaa.si)
+   .\tests\Invoke-Tests.ps1 -Path tests\Clients\Nyaa.Tests.ps1   # the nyaa.si client, offline (WeebCentral.Tests.ps1 and QBittorrent.Tests.ps1 sit beside it)
    .\tests\Invoke-Tests.ps1 -Path tests\Tools\Comics     # dl comics, offline, ~5s (fixtures from getcomics.org)
    .\tests\Invoke-Tests.ps1 -Path tests\Clients\GetComics.Tests.ps1   # the GetComics client, offline
    .\dlsubs\tests\Invoke-Tests.ps1         # offline, ~15s
@@ -113,9 +114,9 @@ over is issue #3).
    shipping anything that touches `RetroGameTalk.ps1`, and whenever `dlrom` starts
    finding nothing.
 
-2. Parse-check every script you touched (the tests only cover `dlrom`, `dltv` and `dlmanga`):
+2. Parse-check every script you touched (the tests only cover `dlrom` and `dltv`):
    ```powershell
-   Get-ChildItem .\dlrom\*.ps1, .\dltv\*.ps1, .\dlmanga\*.ps1, .\lib\*.ps1 | ForEach-Object {
+   Get-ChildItem .\dlrom\*.ps1, .\dltv\*.ps1, .\lib\*.ps1 | ForEach-Object {
        $e = $null
        [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null
        if ($e) { "$($_.Name):"; $e }

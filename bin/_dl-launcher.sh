@@ -57,7 +57,7 @@ dl_lookup() {
 dl_raw_takes_value() {
     case $1 in
         -Destination|-QbitHost|-MaxResults|-Filter|-Platform|-Region|-Sort|-VitaBuild| \
-        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Quality|-Episodes|-Phone|-Code|-Password|-From|-To|-Shelf)
+        -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Quality|-Episodes|-Phone|-Code|-Password)
             return 0 ;;
     esac
     return 1

@@ -75,7 +75,7 @@ layer to its left, or when a client calls config, job or destination functions.
 | Config | `Core/Config.ps1` | Merges defaults that tools register with the user's file. Never writes on load |
 | Credentials | `Core/Credentials.ps1` | Per-user secret store (DPAPI on Windows, a 0600 file on Linux) |
 | Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
-| Archive | `Core/Archive.ps1` | Zip listing and unpacking that never writes outside the destination |
+| Archive | `Core/Archive.ps1` | Zip listing and unpacking that never writes outside the destination, and a zip writer that goes through a `.part` file |
 | Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, retries |
 | HttpDownload | `Core/HttpDownload.ps1` | Resumable streamed downloads on the HTTP engine |
 | Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
@@ -87,6 +87,18 @@ layer to its left, or when a client calls config, job or destination functions.
 
 Destination choice is not Core, because it asks the drive registry: it is
 `Tools/Shared/Destination.ps1`, over `Clients/DriveRegistry.ps1`.
+
+## Clients
+
+| Client | File | Service |
+|---|---|---|
+| DriveRegistry | `Clients/DriveRegistry.ps1` | The user's drive registry: which folder a media type goes to |
+| GetComics | `Clients/GetComics.ps1` | getcomics.org search, post pages and download links |
+| LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
+| PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
+| Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category and sort (shared by the torrent tools) |
+| WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
+| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
 
 ## How a command plugs in
 
@@ -215,7 +227,7 @@ last one lands.
 |---|---|
 | book | yes |
 | comics | yes |
-| manga | no |
+| manga | yes |
 | tv | no |
 | movie | no |
 | anime | no |
