@@ -189,7 +189,8 @@ function Save-DlHttpFile {
     Writes <Path>.part and renames it only when its length matches the server's total. A .part
     from an earlier run is continued with a Range request; a server that answers 200 instead
     restarts from zero. A read that returns nothing for -StallSec seconds is abandoned and the
-    download resumes. A finished file of the right length is left alone unless -Force is given.
+    download resumes. MaxAttempts counts consecutive failures that wrote nothing: an attempt that
+    added bytes to the .part starts the count again. A finished file of the right length is left alone unless -Force is given.
     -OnProgress is called as { param($done, $total) } at most about four times a second.
     #>
     [CmdletBinding()]
@@ -211,13 +212,18 @@ function Save-DlHttpFile {
     $attempt = 0
     while ($true) {
         $attempt++
+        $before = Get-DlFileLength -Path "$Path.part"
         try {
             return (Receive-DlHttpFile -Uri $Uri -Path $Path -Session $Session -OnProgress $OnProgress -StallSec $StallSec -State $state -Force:$Force)
         } catch {
             $failure = Get-DlRootException -Exception $_.Exception
             $delay = Get-DlRetryDelay -Exception $failure -Attempt $attempt
-            if ($null -eq $delay -or $attempt -ge $MaxAttempts) {
+            $progressed = (Get-DlFileLength -Path "$Path.part") -gt $before
+            if ($null -eq $delay -or ($attempt -ge $MaxAttempts -and -not $progressed)) {
                 throw $failure
+            }
+            if ($progressed) {
+                $attempt = 0
             }
             Write-DlLog -Level DEBUG -Message "Download of $Uri interrupted ($($failure.Message)); resuming in $delay s (attempt $attempt of $MaxAttempts)."
             Wait-DlDelay -Seconds $delay

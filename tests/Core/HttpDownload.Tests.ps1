@@ -89,11 +89,30 @@ Describe 'Save-DlHttpFile' {
         Test-SamePayload $script:Path $script:Payload | Should -BeTrue
     }
 
-    It 'fails when the body keeps ending before the declared length' {
-        $script:Handler.TruncateAfterBytes = 100
+    It 'fails when the body ends before the declared length and nothing more arrives' {
+        $script:Handler.TruncateAfterBytes = 0
         $failure = try { Save-TestFile -Handler $script:Handler -Path $script:Path -Extra @{ MaxAttempts = 2 }; $null } catch { $_.Exception }
         $failure.Message | Should -BeLike 'Download ended at * of 600000 bytes.'
         Test-Path -LiteralPath $script:Path | Should -BeFalse
+    }
+
+    It 'keeps going through more interruptions than MaxAttempts while each one makes progress' {
+        $cuts = @{ Left = 6 }
+        $script:Handler.FailAfterBytes = 50000
+        Mock -ModuleName DlScripts Wait-DlDelay {
+            $cuts.Left--
+            if ($cuts.Left -gt 0) { $script:Handler.FailAfterBytes = 50000 }
+        }
+        Save-TestFile -Handler $script:Handler -Path $script:Path | Out-Null
+        Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 6 -Exactly
+        Test-SamePayload $script:Path $script:Payload | Should -BeTrue
+    }
+
+    It 'fails after 5 consecutive interruptions that wrote nothing' {
+        1..5 | ForEach-Object { $script:Handler.Enqueue((New-DlFakeResponse -Fault)) }
+        $failure = try { Save-TestFile -Handler $script:Handler -Path $script:Path; $null } catch { $_.Exception }
+        $failure.Message | Should -Be 'injected network failure'
+        $script:Handler.GetRequests().Count | Should -Be 5
     }
 
     It 'skips a finished file of the right length, but not with -Force' {
