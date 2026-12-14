@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmanga, dlcomics, dlmovie, dlsubs, dltv).
+REM Shared argument parser for the Windows launchers (dlanime, dlgame, dlmanga, dlcomics, dlmovie, dlsubs, dltv).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM

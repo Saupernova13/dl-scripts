@@ -8,7 +8,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | Script | Downloads | From | Using |
 |--------|-----------|------|-------|
 | [dlanime](dlanime/) | Anime series and films | nyaa.si | qBittorrent |
-| [dlbook](dlbook/) | Books, novels and textbooks | Library Genesis | curl (saves the file itself) |
+| `dl book` ([architecture](docs/architecture.md)) | Books, novels and textbooks | Library Genesis | direct download (resumable), in the foreground |
 | [dlcomics](dlcomics/) | Western comic books | GetComics | direct download (resumable) in a background job |
 | [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
 | [dlmanga](dlmanga/) | Manga, manhwa and manhua | nyaa.si (volumes), Weeb Central (chapters) | qBittorrent, or in-memory download into .cbz files in a background job |
@@ -71,7 +71,7 @@ bin/dlrom-install-autostart   # apply it automatically on Desktop Mode login
 
 ```
 dlanime "Frieren" series
-dlbook "Gods and Generals Shaara"
+dl book "Gods and Generals Shaara"
 dlcomics "Watchmen"
 dlcomics "Batman Hush" --all
 dlgame "Spider-Man"
@@ -103,7 +103,7 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 | `dlmanga` as torrent | the volume torrent is queued in qBittorrent (it prints `Added to qBittorrent:`) | qBittorrent's web page |
 | `dlmanga` as chapters | a worker has started and printed a Job ID, or it printed that the series is up to date | `dlmanga --status <jobId>` or `dlmanga --jobs` |
 | `dlcomics` | a worker has started and printed a Job ID | `dlcomics --status <jobId>` or `dlcomics --jobs` |
-| `dlbook` | the book is downloaded, checked and filed (it prints `Saved:`; books are small, so it runs in the foreground) | the `Saved:` line |
+| `dl book` | the book is downloaded, checked and filed (a `saved` result, or `upToDate` when it is already in the library; books are small, so it runs in the foreground) | the result: `dl book "..." --json` |
 | `dlrom` | the links are found and a worker has started | `dlrom --status <jobId>` or `dlrom --jobs` |
 
 `dltv` and `dlanime` file torrent episodes into `<Show>\Season NN` (anime: `<Show>`), reusing an existing show folder.
@@ -138,7 +138,6 @@ attached never stops to ask a question. It fails with an explanation instead.
 what would be taken, then stop. Nothing is queued, spawned or written.
 
 ```
-dlbook "Gods and Generals Shaara" --dry-run
 dlcomics "Watchmen" --dry-run
 dlmovie "Inception" --dry-run
 dltv "Breaking Bad" --dry-run
@@ -147,6 +146,8 @@ dlgame "Spider-Man" --dry-run
 dlmanga "Berserk" --dry-run
 dlrom "Crash Bandicoot" --platform ps1 --dry-run
 ```
+
+`dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts.
 
 `--list` is accepted as a synonym, so neither word can start a download by accident.
 Two places where it is worth knowing the difference:
@@ -381,8 +382,9 @@ with `dltv --status <jobId>` only when the user asks.
 Decide series or film before calling `dlanime`. TV anime and OVAs are `series`.
 A standalone anime film is `movie`. This picks the save folder.
 
-For a book or textbook, use `dlbook "Title author"`. It downloads in the foreground and
-prints `Saved: <path>` when done, so that line is the finished result.
+For a book or textbook, use `dl book "Title author"`. It downloads in the foreground and
+returns a `saved` result with the file's path (or `upToDate` when the book is already in the library), so that result is
+the finished signal. `dl book "Title author" --list` shows numbered candidates and `--pick <n>` downloads one.
 
 For manga, manhwa and manhua, use `dlmanga "Title"`. It picks the shelf and the source itself;
 only add `--chapters` or `--volumes` when the user names one. A chapter download is a background
@@ -415,7 +417,6 @@ If a job is `failed` or `orphaned`, do not keep checking it.
 ```
 dl-scripts/
 ├── dlanime.cmd              ← run this (on PATH)
-├── dlbook.cmd
 ├── dlcomics.cmd
 ├── dlgame.cmd
 ├── dlmanga.cmd
@@ -428,11 +429,6 @@ dl-scripts/
 │   └── Detach.ps1           ← shared: launch a detached background worker
 ├── dlanime/
 │   ├── Add-Anime.ps1        ← the actual logic
-│   └── README.md
-├── dlbook/
-│   ├── Add-Book.ps1         ← orchestrator: search, pick, download, file
-│   ├── LibGen.ps1           ← Library Genesis client: parsing, ranking, curl download
-│   ├── tests/               ← Pester suites and fixtures
 │   └── README.md
 ├── dlcomics/
 │   ├── Add-Comic.ps1        ← orchestrator: search, pick, download job, worker entry (-JobFile)
@@ -485,7 +481,7 @@ dl-scripts/
 ```
 
 `dlrom`, `dltv`, `dlmanga` and `dlcomics` are split into modules that their main script loads. The other
-tools are each a single file (`dlbook` has one client module).
+tools are each a single file.
 
 ## How the CMD wrappers behave
 
@@ -503,12 +499,12 @@ tools are each a single file (`dlbook` has one client module).
 
 Positional arguments differ because the commands genuinely differ. Flags do not:
 `_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlanime`,
-`dlbook`, `dlcomics`, `dlgame`, `dlmanga`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
+`dlcomics`, `dlgame`, `dlmanga`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
 loop. Add a flag in one place and add it in both, or they drift.
 
 - `dlanime.cmd`: `"Query" [series|movie] [destination]`. The type is optional, so a
   second bare word that is not `series` or `movie` is read as the destination.
-- `dlbook.cmd`, `dlcomics.cmd`, `dlgame.cmd`, `dlmanga.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd`,
+- `dlcomics.cmd`, `dlgame.cmd`, `dlmanga.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd`,
   `dlmanga.cmd` and `dlcomics.cmd` also accept `--jobs` and `--status ID` with no query; `_dl-args.cmd` flags those runs
   with `DL_JOB_MODE`.
 - `dlrom.cmd`: `"Query"` plus the options listed in

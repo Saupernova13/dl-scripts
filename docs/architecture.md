@@ -212,7 +212,7 @@ last one lands.
 
 | Tool | On the module |
 |---|---|
-| book | no |
+| book | yes |
 | comics | no |
 | manga | no |
 | tv | no |
