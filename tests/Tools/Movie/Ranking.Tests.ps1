@@ -70,6 +70,19 @@ Describe 'Get-MovieCandidate' {
         $candidates[1].FellBack | Should -BeTrue
     }
 
+    It 'puts a listing with the asked quality before a better-seeded duplicate that lacks it' {
+        # YTS sometimes lists one film twice: a 720p-only entry next to the real multi-quality one.
+        $torrent = { param($quality, $seeds) [pscustomobject]@{ Quality = $quality; Type = 'bluray'; Size = '1 GB'; SizeBytes = 1GB; Seeds = $seeds; Peers = 0; Hash = "h$quality$seeds"; Url = ''; Magnet = "magnet:?xt=urn:btih:h$quality$seeds" } }
+        $duplicates = @(
+            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Torrents = @(& $torrent '720p' 50) },
+            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Torrents = @((& $torrent '720p' 3), (& $torrent '1080p' 5)) }
+        )
+        $candidates = @(InModuleScope DlScripts -Parameters @{ Movies = $duplicates } { Get-MovieCandidate -Movie $Movies -Query 'Heat' -Quality '1080p' -Max 5 })
+        $candidates[0].Label | Should -Be '1080p BluRay'
+        $candidates[0].FellBack | Should -BeFalse
+        $candidates[1].FellBack | Should -BeTrue
+    }
+
     It 'keeps only the first -Max' {
         @(Get-Candidates -Max 2).Count | Should -Be 2
     }

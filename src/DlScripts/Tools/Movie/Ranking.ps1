@@ -58,7 +58,7 @@ function Get-MovieTitleMatch {
 function Get-MovieCandidate {
     <#
     .SYNOPSIS
-    One candidate per movie (its chosen torrent), best first: title match, then seeds; ties keep the API's order so --pick numbers stay stable. Returns the first -Max.
+    One candidate per movie (its chosen torrent), best first: title match, then having the asked quality, then seeds; ties keep the API's order so --pick numbers stay stable. Returns the first -Max.
     #>
     [CmdletBinding()]
     param(
@@ -87,6 +87,6 @@ function Get-MovieCandidate {
             FellBack = $choice.FellBack
         }
     })
-    return @($candidates | Sort-Object -Property @{ Expression = 'Match'; Descending = $true }, @{ Expression = 'Seeds'; Descending = $true }, @{ Expression = 'Order' } |
+    return @($candidates | Sort-Object -Property @{ Expression = 'Match'; Descending = $true }, @{ Expression = 'FellBack' }, @{ Expression = 'Seeds'; Descending = $true }, @{ Expression = 'Order' } |
             Select-Object -First $Max)
 }
