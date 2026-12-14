@@ -1,0 +1,9 @@
+#EXTM3U
+#EXT-X-VERSION:4
+#EXTINF:4,
+#EXT-X-BYTERANGE:10@0
+https://cdn.test/v/a.ts
+#EXTINF:4,
+#EXT-X-BYTERANGE:10@20
+https://cdn.test/v/a.ts
+#EXT-X-ENDLIST
