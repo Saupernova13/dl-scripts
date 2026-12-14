@@ -1,0 +1,101 @@
+# Where a download goes (ADR 0008): the one resolver every tool uses, over the drive registry client.
+
+$script:DL_HOME_FOLDERS = @{
+    tv           = @('TV')
+    movie        = @('Movies')
+    anime_series = @('Anime', 'Series')
+    anime_movie  = @('Anime', 'Movies')
+    book         = @('Books')
+    manga        = @('Manga')
+    comic        = @('Comics')
+    game_pc      = @('Games')
+    rom          = @('Emulation', 'roms')
+}
+
+Register-DlConfigDefaults -Section 'driveRegistry' -Values @{ url = 'http://127.0.0.1:9600' }
+Register-DlConfigDefaults -Section 'destinations' -Values @{
+    tv           = $null
+    movie        = $null
+    anime_series = $null
+    anime_movie  = $null
+    book         = $null
+    manga        = $null
+    comic        = $null
+    game_pc      = $null
+    rom          = $null
+}
+
+function Get-DlHomeFallback {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Media)
+
+    $path = Get-DlHomeDir
+    foreach ($part in $script:DL_HOME_FOLDERS[$Media]) {
+        $path = Join-Path $path $part
+    }
+    return $path
+}
+
+function Select-DlDestination {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Media,
+        [string]$Override
+    )
+
+    if ($Override) {
+        return $Override
+    }
+    $configured = (Get-DlConfig -Section 'destinations')[$Media]
+    if ($configured) {
+        return [string]$configured
+    }
+    $registered = Get-DriveRegistryPath -BaseUrl (Get-DlConfig -Section 'driveRegistry').url -Media $Media
+    if ($registered) {
+        return $registered
+    }
+    $fallback = Get-DlHomeFallback -Media $Media
+    Write-DlLog -Level WARN -Message "The drive registry gave no folder for '$Media' (it is not running, or no drive advertises it); using $fallback."
+    return $fallback
+}
+
+function Assert-DlDriveConnected {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $root = [System.IO.Path]::GetPathRoot($Path)
+    if ($root -and -not (Test-Path -LiteralPath $root)) {
+        throw "Destination drive '$root' is not connected, so '$Path' cannot be used."
+    }
+}
+
+function Resolve-DlDestination {
+    <#
+    .SYNOPSIS
+    Chooses, checks and creates the folder a download goes to.
+    .DESCRIPTION
+    The first of these that gives a folder wins: -Override (--dest), destinations.<media> in
+    config, the drive registry, then a folder under home with a warning. The folder must be on a
+    connected drive (otherwise this throws naming the path) and is created when missing. -SubPath
+    is appended to whichever was chosen.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('tv', 'movie', 'anime_series', 'anime_movie', 'book', 'manga', 'comic', 'game_pc', 'rom')]
+        [string]$Media,
+        [string]$Override,
+        [string]$SubPath
+    )
+
+    $path = Select-DlDestination -Media $Media -Override $Override
+    if ($SubPath) {
+        $path = Join-Path $path $SubPath
+    }
+    $path = [System.IO.Path]::GetFullPath($path)
+    Assert-DlDriveConnected -Path $path
+    return (Initialize-DlDirectory -Path $path)
+}
