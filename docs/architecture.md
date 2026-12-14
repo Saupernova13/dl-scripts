@@ -115,7 +115,8 @@ dl help [command]
 ```
 
 Flags are derived from the command function's parameters ([ADR 0003](adr/0003-one-dl-command.md)):
-`-DryRun` is `--dry-run`, a `[switch]` is a bare flag, anything else takes a value, `Position = 0` is
+`-MaxResults` is `--max-results`, a `[switch]` is a bare flag, anything else takes a value,
+`Position = 0` is
 the positional argument, `[Alias()]` adds names, `[ValidateSet()]` lists the choices, and
 comment-based help supplies the text. Every command also takes `--json`, `--verbose` and `--quiet`.
 
@@ -129,7 +130,7 @@ stdout carries the result and nothing else. stderr carries logs and progress
 | `saved` | files are on disk | `paths` | 0 |
 | `queued` | handed to qBittorrent | `torrent`, `destination` | 0 |
 | `started` | a background job is running | `jobId`, `destination` | 0 |
-| `listed` | `--list` or `--dry-run`: nothing downloaded | `items` | 0 |
+| `listed` | `--list`: nothing downloaded ([ADR 0012](adr/0012-list-then-pick.md)) | `items` | 0 |
 | `upToDate` | nothing new to fetch | `destination` | 0 |
 | `notFound` | no match | | 2 |
 | `failed` | an error stopped the command | `error` | 1 |
@@ -170,8 +171,8 @@ any platform. They win over everything else; tests and portable installs use the
 
 `Resolve-DlDestination -Media <type>` in `Tools/Shared/Destination.ps1` picks, in order: `--dest`,
 `destinations.<type>` in config, the drive registry's `/resolve?media=<type>`, then a folder under
-home with a warning. Whatever it picks
-must be on a connected drive and is created if missing ([ADR 0008](adr/0008-destination-resolution.md)).
+home with a warning. Whatever it picks must be on a connected drive and is created if missing
+([ADR 0008](adr/0008-destination-resolution.md)).
 Media types are the drive registry's: `tv`, `movie`, `anime_series`, `anime_movie`, `book`, `manga`,
 `comic`, `game_pc`, `rom`.
 

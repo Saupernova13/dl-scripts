@@ -16,3 +16,4 @@ Records are never edited after they are accepted; a later record supersedes an e
 | [0009](0009-credential-store.md) | Secrets live in a per-user credential store |
 | [0010](0010-powershell-and-dotnet-only.md) | PowerShell and .NET only; C# for hot paths |
 | [0011](0011-tests-and-lint.md) | One test runner, shared helpers, PSScriptAnalyzer |
+| [0012](0012-list-then-pick.md) | No prompts: `--list` shows candidates, `--pick` chooses one |

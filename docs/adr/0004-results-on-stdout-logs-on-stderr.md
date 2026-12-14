@@ -22,7 +22,7 @@ terminal.
 | `saved` | files are on disk (`paths`) | 0 |
 | `queued` | handed to qBittorrent (`torrent`, `destination`) | 0 |
 | `started` | a background job is running (`jobId`, `destination`) | 0 |
-| `listed` | `--list` or `--dry-run`, nothing downloaded (`items`) | 0 |
+| `listed` | `--list`, nothing downloaded (`items`) | 0 |
 | `upToDate` | nothing new to fetch (`destination`) | 0 |
 | `notFound` | no match | 2 |
 | `failed` | an error stopped the command (`error`) | 1 |
