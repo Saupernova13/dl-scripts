@@ -129,7 +129,7 @@ function Invoke-DlSubs {
     whole film; a wrong film's subtitle fails that. OpenSubtitles limits anonymous downloads (about
     200 a day); once it refuses, the rest of the run and the next 24 hours use YIFY Subtitles only.
     Needs ffmpeg and ffprobe.
-    One result covers the run, with an item per video (video, status, message, paths). Item
+    One result covers the run, with an item per video (video, status, message, paths, label). Item
     status: saved (a new .srt, or a retimed one), upToDate (already has subtitles, or in sync),
     notFound (no subtitle found that fits), failed (ffprobe could not read the file, no audio, or a
     source error), listed (--list). The run's status is listed if any item was listed, else saved
@@ -200,7 +200,10 @@ function Invoke-DlSubs {
         }
         $level = switch ($outcome.Status) { 'saved' { 'SUCCESS' } 'failed' { 'ERROR' } 'notFound' { 'WARN' } default { 'INFO' } }
         Write-DlLog -Level $level -Message "  $($outcome.Status): $($outcome.Message)"
-        $items += [pscustomobject]@{ video = $video.FullName; status = $outcome.Status; message = $outcome.Message; paths = @($outcome.Paths) }
+        $items += [pscustomobject]@{
+            video = $video.FullName; status = $outcome.Status; message = $outcome.Message; paths = @($outcome.Paths)
+            label = "[$number] $($video.Name): $($outcome.Status) - $($outcome.Message)"
+        }
     }
     $status = Get-SubsRunStatus -Item $items
     $paths = @($items | ForEach-Object { $_.paths })

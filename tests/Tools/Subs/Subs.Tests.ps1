@@ -83,6 +83,7 @@ Describe 'Invoke-DlSubs' {
         @($result.items).Count | Should -Be 1
         $result.items[0].status | Should -Be 'saved'
         $result.items[0].video | Should -Be $script:Video
+        $result.items[0].label | Should -BeLike '[[]1] Film.mkv: saved - Film.a*'
         $result.items[0].message | Should -BeLike 'Film.a (+2.00s*'
         [System.IO.File]::ReadAllText($script:Srt) | Should -BeLike '*00:00:32,000 --> 00:00:34,000*'
         $script:Calls.Find.Language | Should -Be 'eng'
