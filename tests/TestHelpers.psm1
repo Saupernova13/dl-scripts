@@ -8,10 +8,13 @@ function Import-DlModuleForTest {
     <#
     .SYNOPSIS
     Imports the real module from src, fresh, so tests exercise the code as it runs in production.
+    Also discards what the module writes to stderr, so a test run shows only Pester's output; tests
+    that assert on stderr capture it themselves with Console.SetError.
     #>
     [CmdletBinding()]
     param()
 
+    [Console]::SetError([System.IO.TextWriter]::Null)
     Import-Module (Join-Path $script:REPO_ROOT 'src/DlScripts/DlScripts.psd1') -Force -Global
 }
 
