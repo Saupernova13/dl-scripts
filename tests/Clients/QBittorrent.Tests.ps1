@@ -44,6 +44,23 @@ Describe 'Add-QBittorrentTorrent' {
         $script:Handler.GetRequests()[0].Body | Should -Match 'contentLayout=NoSubfolder'
     }
 
+    It 'uploads torrent bytes as a multipart file part with the same fields' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Text 'Ok.'))
+        $bytes = [System.Text.Encoding]::ASCII.GetBytes('d4:infoe')
+        InModuleScope DlScripts -Parameters @{ Bytes = $bytes } {
+            Add-QBittorrentTorrent -BaseUrl 'http://localhost:8080/' -TorrentBytes $Bytes -TorrentName 'game.torrent' -SavePath 'D:\Games' -ContentLayout NoSubfolder -Category games
+        }
+        $request = $script:Handler.GetRequests()[0]
+        $request.Uri | Should -Be 'http://localhost:8080/api/v2/torrents/add'
+        $request.ContentType | Should -Match '^multipart/form-data; boundary=dl'
+        $request.Body | Should -Match 'name="torrents"; filename="game.torrent"'
+        $request.Body | Should -Match 'Content-Type: application/x-bittorrent\r\n\r\nd4:infoe\r\n'
+        $request.Body | Should -Match 'name="savepath"\r\n\r\nD:\\Games\r\n'
+        $request.Body | Should -Match 'name="contentLayout"\r\n\r\nNoSubfolder\r\n'
+        $request.Body | Should -Match 'name="category"\r\n\r\ngames\r\n'
+        $request.Body | Should -Not -Match 'name="urls"'
+    }
+
     It 'treats a 200 with the body Fails. as a rejected torrent' {
         $script:Handler.Enqueue((New-DlFakeResponse -Text 'Fails.'))
         { Add-Torrent } | Should -Throw "*rejected the torrent*"

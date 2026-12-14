@@ -59,6 +59,16 @@ Describe 'Invoke-DlHttp' {
         $request.ContentType | Should -Match 'application/json'
     }
 
+    It 'posts raw bytes with their content type' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Text 'ok'))
+        InModuleScope DlScripts -Parameters @{ Handler = $script:Handler } {
+            Invoke-DlHttp -Uri 'http://x/up' -Method POST -BodyBytes ([System.Text.Encoding]::ASCII.GetBytes('abc')) -ContentType 'application/x-bittorrent' -Session (New-DlHttpSession -Handler $Handler)
+        } | Out-Null
+        $request = $script:Handler.GetRequests()[0]
+        $request.Body | Should -Be 'abc'
+        $request.ContentType | Should -Be 'application/x-bittorrent'
+    }
+
     It 'throws a typed error with the status for a 404 and does not retry' {
         $script:Handler.Enqueue((New-DlFakeResponse -Status 404))
         $failure = InModuleScope DlScripts -Parameters @{ Handler = $script:Handler } {
