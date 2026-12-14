@@ -1,0 +1,46 @@
+#!/bin/sh
+# dlsubs - Linux/Steam Deck launcher. The Windows equivalent is dlsubs.cmd at the repo root.
+# All the shared work (pwsh discovery, argument translation) lives in _dl-launcher.sh.
+
+set -eu
+
+# Resolve symlinks first: a launcher linked into ~/.local/bin would otherwise resolve
+# `dirname $0` to the link's directory, where neither the shared body nor the repo lives.
+DL_SELF=$0
+while [ -L "$DL_SELF" ]; do
+    dl_link=$(readlink -- "$DL_SELF")
+    case $dl_link in
+        /*) DL_SELF=$dl_link ;;
+        *)  DL_SELF=$(dirname -- "$DL_SELF")/$dl_link ;;
+    esac
+done
+DL_BIN_DIR=$(CDPATH= cd -- "$(dirname -- "$DL_SELF")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$DL_BIN_DIR/.." && pwd)
+PS_SCRIPT="$REPO_ROOT/dlsubs/Get-Subs.ps1"
+DL_POSITIONALS="Path"
+DL_FLAG_SWITCHES="--check:Check --force:Force --dry-run:DryRun --dryrun:DryRun --list:DryRun --json:Json"
+DL_FLAG_VALUES="--imdb:ImdbId --lang:Language"
+
+dl_usage() {
+    cat <<'USAGE'
+Usage: dlsubs PATH [flags]
+
+  PATH             a video file, or a folder searched recursively
+  --check          also verify subtitles already there; retime or replace bad ones
+  --force          fetch a new subtitle even when one exists
+  --dry-run        list the candidates, write nothing
+  --imdb ID        the film's IMDb id, when the name is ambiguous (one video only)
+  --lang CODE      subtitle language, ISO 639-2 (default: eng)
+  --json           print only a JSON summary
+
+Subtitles come from OpenSubtitles and are only written once their timing is
+confirmed against the audio. Needs ffmpeg and ffprobe.
+USAGE
+}
+
+
+}
+
+if [ $# -eq 0 ]; then dl_usage; exit 0; fi
+
+. "$DL_BIN_DIR/_dl-launcher.sh"

@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlgame, dlmovie, dltv).
+REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmovie, dlsubs, dltv).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -62,6 +62,8 @@ if /i "%DL_ARG%"=="--filter"        goto :dl_val_filter
 if /i "%DL_ARG%"=="--quality"       goto :dl_val_quality
 if /i "%DL_ARG%"=="--status"        goto :dl_val_status
 if /i "%DL_ARG%"=="--episodes"      goto :dl_val_episodes
+if /i "%DL_ARG%"=="--imdb"          goto :dl_val_imdb
+if /i "%DL_ARG%"=="--lang"          goto :dl_val_lang
 
 REM --- kebab switches ---
 if /i "%DL_ARG%"=="--dry-run"       goto :dl_sw_dryrun
@@ -73,6 +75,8 @@ if /i "%DL_ARG%"=="--trusted-only"  goto :dl_sw_trusted
 if /i "%DL_ARG%"=="--asian"         goto :dl_sw_asian
 if /i "%DL_ARG%"=="--jobs"          goto :dl_sw_jobs
 if /i "%DL_ARG%"=="--json"          goto :dl_sw_json
+if /i "%DL_ARG%"=="--check"         goto :dl_sw_check
+if /i "%DL_ARG%"=="--force"         goto :dl_sw_force
 
 REM An unrecognised kebab flag is a typo, not something to hand to PowerShell: forwarded,
 REM it surfaces as "a parameter cannot be found that matches parameter name '-dry-runn'",
@@ -121,6 +125,14 @@ goto :dl_args_loop
 set "DL_FLAGS=%DL_FLAGS% -Json"
 goto :dl_args_loop
 
+:dl_sw_check
+set "DL_FLAGS=%DL_FLAGS% -Check"
+goto :dl_args_loop
+
+:dl_sw_force
+set "DL_FLAGS=%DL_FLAGS% -Force"
+goto :dl_args_loop
+
 :dl_val_dest
 set "DL_FLAGS=%DL_FLAGS% -Destination "%~1""
 shift
@@ -157,6 +169,16 @@ set "DL_FLAGS=%DL_FLAGS% -Episodes "%~1""
 shift
 goto :dl_args_loop
 
+:dl_val_imdb
+set "DL_FLAGS=%DL_FLAGS% -ImdbId "%~1""
+shift
+goto :dl_args_loop
+
+:dl_val_lang
+set "DL_FLAGS=%DL_FLAGS% -Language "%~1""
+shift
+goto :dl_args_loop
+
 REM A native flag that takes a value must swallow the word after it, or that word would be
 REM mistaken for a positional - which is how "dlmovie Name -MaxResults 5" used to end up
 REM treating 5 as the destination.
@@ -170,6 +192,9 @@ if /i "%DL_ARG%"=="-Filter"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Quality"     set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Status"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Episodes"    set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-ImdbId"      set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-Language"    set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-MaxTries"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Status"      set "DL_JOB_MODE=1"
 if /i "%DL_ARG%"=="-Jobs"        set "DL_JOB_MODE=1"
 if not defined DL_TAKES_VALUE goto :dl_args_loop
@@ -194,6 +219,7 @@ echo [ERROR] Unknown option: %DL_ARG% >&2
 echo Valid options: --dry-run --list --interactive --trusted-only --dest PATH >&2
 echo                --max-results N --filter TEXT --quality Q --qbit-host URL >&2
 echo                --asian --episodes RANGE --status ID --jobs --json --help >&2
+echo                --check --force --imdb ID --lang CODE >&2
 set "DL_ARGS_ERROR=1"
 goto :eof
 
