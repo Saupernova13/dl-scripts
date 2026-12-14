@@ -1,0 +1,202 @@
+# dl-scripts architecture
+
+dl-scripts downloads media from the command line: TV, movies, anime, books, manga, comics, PC games,
+console ROMs and subtitles. It is one PowerShell module behind one command, `dl`.
+
+The decisions behind this design, and what each one replaced, are recorded in [`adr/`](adr/README.md).
+
+## Runtime
+
+- **Windows PowerShell 5.1** on Windows and **PowerShell 7** on Linux and the Steam Deck. Code sticks to
+  what both run: no PowerShell classes, no `??`, `?.` or ternaries, no `ForEach-Object -Parallel`.
+- **The chain is ours.** Every source is implemented here, on .NET. No third-party downloader
+  (aria2, Motrix, download managers), no Python. C# appears only where PowerShell is too slow: the
+  subtitle audio aligner and the Telegram MTProto crypto. Both compile on first use
+  ([ADR 0010](adr/0010-powershell-and-dotnet-only.md)).
+
+## Layout
+
+```
+dl.ps1                    entry point: imports the module, runs Invoke-DlCli, sets the exit code
+dl.cmd                    Windows shim on PATH
+bin/dl                    Linux shim on PATH
+src/DlScripts/
+  DlScripts.psd1          module manifest
+  DlScripts.psm1          loads Core, Clients, Tools, Cli in that order; exports Invoke-DlCli only
+  Core/                   knows no website and no tool
+  Clients/                one file (or folder) per external service
+  Tools/                  one file (or folder) per tool
+  Cli/                    argument parsing, help, dispatch, rendering
+  Native/                 C# sources compiled on first use
+tests/
+  Invoke-Tests.ps1        the one test runner
+  Invoke-Lint.ps1         PSScriptAnalyzer with PSScriptAnalyzerSettings.psd1
+  TestHelpers.psm1        fixtures, fake HTTP, temp data roots
+  Architecture.Tests.ps1  enforces the dependency rule
+  Core/ Clients/ Tools/ Cli/   mirror src
+  fixtures/<area>/
+docs/
+  architecture.md         this file
+  job-store.md            the job file contract (read by the sys-mon watchdog)
+  adr/                    decision records
+```
+
+## Layers and the dependency rule
+
+```
+Cli  ->  Tools  ->  Clients  ->  Core
+```
+
+A file calls functions from its own layer or a layer to its right, never to its left.
+
+| Layer | Knows about | Never touches |
+|---|---|---|
+| **Core** | files, processes, HTTP, JSON, text, config, jobs | any website, any tool |
+| **Clients** | one service's URLs, HTML, JSON and quirks | destinations, jobs, config files, other services |
+| **Tools** | which clients to call, ranking, folders, job payloads | URLs, HTML, raw HTTP |
+| **Cli** | arguments, help, rendering, exit codes | business logic |
+
+`tests/Architecture.Tests.ps1` parses every file and fails when a function calls one defined in a
+layer to its left.
+
+## Core components
+
+| Component | File | Responsibility |
+|---|---|---|
+| Log | `Core/Log.ps1` | `Write-DlLog`, the progress line, the job log sink. Everything goes to stderr |
+| Platform | `Core/Platform.ps1` | OS checks, config root, data root, home folders |
+| Config | `Core/Config.ps1` | Merges defaults that tools register with the user's file. Never writes on load |
+| Credentials | `Core/Credentials.ps1` | Per-user secret store (DPAPI on Windows, a 0600 file on Linux) |
+| Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
+| Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, resumable streamed downloads, retries |
+| Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
+| Destination | `Core/Destination.ps1` | Where a media type is saved: flag, config, drive registry, home |
+| Jobs | `Core/Jobs.ps1` | The job store, the worker runner and orphan detection |
+| Results | `Core/Results.ps1` | Result objects and their status vocabulary |
+| Registry | `Core/Registry.ps1` | `Register-DlCommand`: how commands, workers and config defaults plug in |
+| Bencode | `Core/Bencode.ps1` | Decoding `.torrent` files |
+
+## How a command plugs in
+
+Every command file ends with one registration:
+
+```powershell
+Register-DlCommand -Name 'comics' -Function 'Invoke-DlComics' -Summary 'Western comics from GetComics' `
+    -Worker 'Invoke-DlComicsJob' -ConfigDefaults @{ minSeeds = 0 }
+```
+
+The CLI builds its command list, help and flags from the registry, and the job runner finds a job's
+worker there. Adding a tool means adding its file; no other file changes (open/closed).
+
+## The command surface
+
+```
+dl <tool> <query> [--flags]     tv, movie, anime, book, manga, comics, game, rom, subs
+dl jobs                         every background job, newest first
+dl status <jobId>               one job
+dl resume <jobId>               rerun a job's worker (the watchdog uses this)
+dl config [--init]              show the effective config, or write a starter file
+dl credential set <name>        store a login or API key
+dl help [command]
+```
+
+Flags are derived from the command function's parameters ([ADR 0003](adr/0003-one-dl-command.md)):
+`-DryRun` is `--dry-run`, a `[switch]` is a bare flag, anything else takes a value, `Position = 0` is
+the positional argument, `[Alias()]` adds names, `[ValidateSet()]` lists the choices, and
+comment-based help supplies the text. Every command also takes `--json`, `--verbose` and `--quiet`.
+
+## Output contract
+
+stdout carries the result and nothing else. stderr carries logs and progress
+([ADR 0004](adr/0004-results-on-stdout-logs-on-stderr.md)).
+
+| `status` | Meaning | Extra fields | Exit code |
+|---|---|---|---|
+| `saved` | files are on disk | `paths` | 0 |
+| `queued` | handed to qBittorrent | `torrent`, `destination` | 0 |
+| `started` | a background job is running | `jobId`, `destination` | 0 |
+| `listed` | `--list` or `--dry-run`: nothing downloaded | `items` | 0 |
+| `upToDate` | nothing new to fetch | `destination` | 0 |
+| `notFound` | no match | | 2 |
+| `failed` | an error stopped the command | `error` | 1 |
+
+Bad arguments exit 3 with usage on stderr. Every result also has `tool`, `title` and `message`.
+With `--json` the result is one JSON document; otherwise it is a short human summary.
+
+## Jobs
+
+Long downloads run as detached workers. All tools share one store, `<data root>/jobs/<id>.json` with
+`<id>.log` beside it; the schema is the contract in [`job-store.md`](job-store.md)
+([ADR 0005](adr/0005-one-job-store.md)).
+
+- Only the worker writes a job after it is created, and every write is atomic (temp file, then
+  replace). Readers never write: `orphaned` is derived from a dead `pid` when a job is read.
+- Every job is resumable. `dl resume <id>` reruns the tool's worker, which skips finished work.
+- Finished jobs older than `jobs.keepDays` are deleted when a new job starts.
+
+## Config
+
+One file, `<config root>/config.json`, holding only what the user overrides
+([ADR 0007](adr/0007-config-defaults-in-code.md)). Defaults live in code beside the tool that owns them.
+Shared services have one section each (`qbittorrent`, `driveRegistry`, `destinations`, `jobs`); a
+tool's own knobs sit under its name. Secrets are never in this file
+([ADR 0009](adr/0009-credential-store.md)).
+
+| Root | Windows | Linux |
+|---|---|---|
+| config | `%LOCALAPPDATA%\dlScripts` | `$XDG_CONFIG_HOME/dlScripts` or `~/.config/dlScripts` |
+| data (jobs, sessions, caches) | `%LOCALAPPDATA%\dlScripts` | `$XDG_DATA_HOME/dlScripts` or `~/.local/share/dlScripts` |
+
+## Destinations
+
+`Resolve-DlDestination -Media <type>` picks, in order: `--dest`, `destinations.<type>` in config, the
+drive registry's `/resolve?media=<type>`, then a folder under home with a warning. Whatever it picks
+must be on a connected drive and is created if missing ([ADR 0008](adr/0008-destination-resolution.md)).
+Media types are the drive registry's: `tv`, `movie`, `anime_series`, `anime_movie`, `book`, `manga`,
+`comic`, `game_pc`, `rom`.
+
+## HTTP
+
+One engine on `System.Net.Http.HttpClient` ([ADR 0006](adr/0006-one-http-engine.md)). One User-Agent,
+TLS 1.2+ set once at import, retries with exponential backoff on network errors, 429 and 5xx
+(honouring `Retry-After`), a stall timeout on streamed reads, and resumable downloads that write
+`<file>.part` and rename only after the length checks out.
+
+## Errors
+
+- Library code throws. It never calls `exit`, never prints a result, never swallows an error.
+- A `catch` either handles the error, and logs at DEBUG what it ignored and why, or rethrows.
+- `Invoke-DlCli` is the only place an exception becomes a `failed` result and an exit code.
+- The module runs with `$ErrorActionPreference = 'Stop'`.
+
+## Conventions
+
+- **Names**: approved verbs. Core functions carry a `Dl` noun prefix (`Get-DlConfig`); client
+  functions are named for their service (`Find-NyaaTorrent`); command functions are
+  `Invoke-Dl<Command>` and workers `Invoke-Dl<Command>Job`.
+- **Size**: a file does one job and stays under about 300 lines; a function does one thing and stays
+  under about 40. Longer needs a reason a reviewer accepts.
+- **State**: constants are UPPER_SNAKE `$script:` values at the top of the file that owns them.
+  Mutable module state is limited to caches, each named in its file's header.
+- **Data**: functions return `[pscustomobject]` with a `PSTypeName`; no PowerShell classes.
+- **Text files**: ASCII. CRLF for `.ps1`, `.psd1`, `.psm1` and `.cmd`; LF for `bin/*` and `.sh`.
+- **Tests**: offline by default, live suites tagged `Live`. Run only the area you changed, one run at
+  a time ([ADR 0011](adr/0011-tests-and-lint.md)).
+
+## Migration status
+
+The repo is moving to this design one tool per pull request. A tool's old folder, launcher and
+`bin/` script are deleted in the same pull request that moves it. This section is deleted when the
+last one lands.
+
+| Tool | On the module |
+|---|---|
+| book | no |
+| comics | no |
+| manga | no |
+| tv | no |
+| movie | no |
+| anime | no |
+| game | no |
+| subs | no |
+| rom | no |
