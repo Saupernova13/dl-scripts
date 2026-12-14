@@ -1,6 +1,6 @@
 # dl-scripts
 
-Seven PowerShell scripts that search for media, download it, and put it where it
+Eight PowerShell scripts that search for media, download it, and put it where it
 belongs.
 
 Runs on **Windows and Linux**, including the **Steam Deck**.
@@ -10,6 +10,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | [dlanime](dlanime/) | Anime series and films | nyaa.si | qBittorrent |
 | [dlbook](dlbook/) | Books, novels and textbooks | Library Genesis | curl (saves the file itself) |
 | [dlgame](dlgame/) | PC games | appnetica.com | qBittorrent |
+| [dlmanga](dlmanga/) | Manga, manhwa and manhua | nyaa.si (volumes), Weeb Central (chapters) | qBittorrent, or in-memory download into .cbz files in a background job |
 | [dlmovie](dlmovie/) | Movies | YTS | qBittorrent |
 | [dlsubs](dlsubs/) | Subtitles for films that have none, synced to the audio | OpenSubtitles, YIFY Subtitles | ffmpeg |
 | [dltv](dltv/) | TV shows, incl. Asian drama | The Pirate Bay, KissKH | qBittorrent, or curl in a background job |
@@ -71,6 +72,8 @@ bin/dlrom-install-autostart   # apply it automatically on Desktop Mode login
 dlanime "Frieren" series
 dlbook "Gods and Generals Shaara"
 dlgame "Spider-Man"
+dlmanga "Berserk"
+dlmanga "Omniscient Reader" --from 300
 dlmovie "Inception"
 dltv "Breaking Bad"
 dlrom "Zelda" --platform n64
@@ -94,6 +97,8 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 |--------|--------------|---------------------|
 | `dlanime`, `dlgame`, `dlmovie`, `dltv` | the torrent is queued in qBittorrent | qBittorrent's web page on `:8075` |
 | `dltv` from KissKH | a worker has started and printed a Job ID | `dltv --status <jobId>` or `dltv --jobs` |
+| `dlmanga` as torrent | the volume torrent is queued in qBittorrent (it prints `Added to qBittorrent:`) | qBittorrent's web page |
+| `dlmanga` as chapters | a worker has started and printed a Job ID, or it printed that the series is up to date | `dlmanga --status <jobId>` or `dlmanga --jobs` |
 | `dlbook` | the book is downloaded, checked and filed (it prints `Saved:`; books are small, so it runs in the foreground) | the `Saved:` line |
 | `dlrom` | the links are found and a worker has started | `dlrom --status <jobId>` or `dlrom --jobs` |
 
@@ -102,7 +107,7 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 The torrent scripts hand the file to qBittorrent. qBittorrent owns the download
 and is where you watch it. They need no job system of their own.
 
-`dlrom`, and `dltv` when it uses KissKH, download over HTTP themselves. So they run
+`dlrom`, `dltv` when it uses KissKH, and `dlmanga` when it downloads chapters, download over HTTP themselves. So they run
 a background worker and track it as a job:
 
 ```
@@ -134,6 +139,7 @@ dlmovie "Inception" --dry-run
 dltv "Breaking Bad" --dry-run
 dlanime "Frieren" series --dry-run
 dlgame "Spider-Man" --dry-run
+dlmanga "Berserk" --dry-run
 dlrom "Crash Bandicoot" --platform ps1 --dry-run
 ```
 
@@ -142,6 +148,9 @@ Two places where it is worth knowing the difference:
 
 - `dlanime --list` prints the top 100 results with every magnet, where `--dry-run`
   prints the shortlist and the one torrent it would add.
+- `dlmanga --list` shows the matches from both sources (Weeb Central and nyaa.si) and
+  downloads nothing; `--dry-run` goes on to decide and print what it would do, without
+  adding a torrent or starting a job.
 - `dlrom --list` with no game name is the job history, the same as `--jobs`. Give it a
   game name and it previews that search like everywhere else.
 
@@ -162,9 +171,12 @@ Kebab-case is the documented style across every command:
 | `--quality Q` | Preferred resolution, `dlmovie` only (default `1080p`; `720p`, `2160p`/`4k`, `3D`) |
 | `--asian` | `dltv` only: download from KissKH, skip torrents |
 | `--episodes RANGE` | `dltv` with KissKH only: `3`, `1-4`, `5-` |
-| `--status ID`, `--jobs` | Inspect background jobs (`dltv`, `dlrom`) |
+| `--status ID`, `--jobs` | Inspect background jobs (`dltv`, `dlrom`, `dlmanga`) |
+| `--chapters`, `--volumes` | `dlmanga` only: force Weeb Central chapters or nyaa.si volume torrents |
+| `--from N`, `--to N` | `dlmanga` only: chapter range (implies `--chapters`) |
+| `--shelf manga\|webtoons` | `dlmanga` only: override the shelf picked from the Weeb Central type |
 | `--resume ID\|all` | `dlrom` only: restart a Telegram job that stalled, timed out or lost its worker |
-| `--json` | `dltv` only, with `--status`/`--jobs`: progress, GB done/total, speed and ETA as JSON |
+| `--json` | `dltv` and `dlmanga`, with `--status`/`--jobs`: progress, GB done/total, speed and ETA as JSON |
 | `--help` | Usage for that command |
 
 `dltv` also falls back to KissKH on its own when the best torrent has fewer than
@@ -176,8 +188,8 @@ so existing scripts and habits keep running.
 ## Requirements
 
 - **Windows** with PowerShell 5.1 or newer. This is built into Windows 10 and 11.
-- **qBittorrent** with the Web UI enabled, for `dlanime`, `dlgame`, `dlmovie` and
-  `dltv`'s torrent path.
+- **qBittorrent** with the Web UI enabled, for `dlanime`, `dlgame`, `dlmovie`,
+  `dltv`'s torrent path and `dlmanga`'s volume path.
 - **curl**, for `dltv` and `dlrom`. It is built into Windows 10 1803 and later.
 - **7-Zip**, for `dlrom` to unpack archives.
 
@@ -197,6 +209,7 @@ Settings live in `%LOCALAPPDATA%\dlScripts\config.json`, one section per script:
   "anime":  { "qbitHost": "...", "seriesDestination": "...", "moviesDestination": "...", "maxResults": 75, "autoAppendDualAudio": true, "preferredUploaders": ["judas", "..."], "useDriveMetadata": true },
   "movie":  { "qbitHost": "...", "destination": "...", "maxResults": 15, "useDriveMetadata": true },
   "tv":     { "qbitHost": "...", "destination": "...", "maxResults": 50, "useDriveMetadata": true, "minSeeders": 5, "kisskhFallback": true, "kisskhBaseUrl": "https://kisskh.co", "kisskhSubLangs": ["en"], "jobKeepDays": 7 },
+  "manga":  { "qbitHost": "http://localhost:8080", "destination": "...", "useDriveMetadata": true, "minSeeds": 5, "chapterDelayMs": 500 },
   "game":   { "qbitHost": "...", "destination": "...", "maxResults": 10, "useDriveMetadata": true },
   "rom":    { "romsBase": "C:\\Emulation\\roms", "tempDir": "%TEMP%\\dlrom", "motrixRpcUrl": "http://localhost:16800/jsonrpc", "maxResults": 10, "pollIntervalMs": 2000, "steamSync": true, "srmExe": "", "srmRestartSteam": "auto", "srmEnableParser": true, "srmWrapperCmd": "", "abPort": 15151, "abDownloadDir": "", "abTimeoutSec": 1800, "vitaBuild": "emu", "jobKeepDays": 7 }
 }
@@ -363,6 +376,10 @@ A standalone anime film is `movie`. This picks the save folder.
 For a book or textbook, use `dlbook "Title author"`. It downloads in the foreground and
 prints `Saved: <path>` when done, so that line is the finished result.
 
+For manga, manhwa and manhua, use `dlmanga "Title"`. It picks the shelf and the source itself;
+only add `--chapters` or `--volumes` when the user names one. A chapter download is a background
+job (`dlmanga --status <jobId> --json`).
+
 Always pass `--platform` to `dlrom`. Only leave it out if nothing was found.
 
 For Korean, Chinese, Thai and other Asian live-action series, use `dltv "Name" --asian`.
@@ -374,7 +391,7 @@ low-seeder fallback, but only on an exact title match.
 | Status | What to tell the user |
 |---|---|
 | `pending` | It is starting. |
-| `running` | `dlrom`: give the percent and the `step`. `dltv`: run `dltv --status <id> --json` and give `progress`, `doneGB`/`totalGB`, `speedMBps`, `eta` and the current episode. |
+| `running` | `dlrom`: give the percent and the `step`. `dltv`: run `dltv --status <id> --json` and give `progress`, `doneGB`/`totalGB`, `speedMBps`, `eta` and the current episode. `dlmanga`: give `chaptersDone`/`chaptersTotal` and `current`. |
 | `completed` | It finished. |
 | `failed` | Read the `message` field and say why. |
 | `orphaned` | The worker died. Nothing is running. Offer to run it again. |
@@ -388,6 +405,7 @@ dl-scripts/
 ├── dlanime.cmd              ← run this (on PATH)
 ├── dlbook.cmd
 ├── dlgame.cmd
+├── dlmanga.cmd
 ├── dlmovie.cmd
 ├── dltv.cmd
 ├── dlrom.cmd
@@ -407,6 +425,13 @@ dl-scripts/
 │   ├── Add-Game.ps1
 │   ├── .settings            ← credentials (gitignored, must exist locally)
 │   ├── .settings.example
+│   └── README.md
+├── dlmanga/
+│   ├── Add-Manga.ps1        ← orchestrator: shelf, mode, torrent or chapter job, worker entry (-JobFile)
+│   ├── WeebCentral.ps1      ← Weeb Central client, ComicInfo.xml, .cbz writer, worker loop
+│   ├── Nyaa.ps1             ← nyaa.si search, novel filter, file-list check, qBittorrent add
+│   ├── Jobs.ps1             ← job state, --status and --jobs
+│   ├── tests/               ← Pester suite and fixtures
 │   └── README.md
 ├── dlmovie/
 │   ├── Add-Movie.ps1
@@ -440,8 +465,8 @@ dl-scripts/
     └── README.md
 ```
 
-`dlrom` and `dltv` are split into modules that their main script loads. The other
-three tools are each a single file.
+`dlrom`, `dltv` and `dlmanga` are split into modules that their main script loads. The other
+tools are each a single file (`dlbook` has one client module).
 
 ## How the CMD wrappers behave
 
@@ -459,13 +484,13 @@ three tools are each a single file.
 
 Positional arguments differ because the commands genuinely differ. Flags do not:
 `_dl-args.cmd` translates kebab-case into PowerShell parameter names for `dlanime`,
-`dlbook`, `dlgame`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
+`dlbook`, `dlgame`, `dlmanga`, `dlmovie` and `dltv`, and `dlrom.cmd` matches the same spellings in its own
 loop. Add a flag in one place and add it in both, or they drift.
 
 - `dlanime.cmd`: `"Query" [series|movie] [destination]`. The type is optional, so a
   second bare word that is not `series` or `movie` is read as the destination.
-- `dlbook.cmd`, `dlgame.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd` also
-  accepts `--jobs` and `--status ID` with no query; `_dl-args.cmd` flags those runs
+- `dlbook.cmd`, `dlgame.cmd`, `dlmanga.cmd`, `dlmovie.cmd`, `dltv.cmd`: `"Query" [destination]`. `dltv.cmd` and
+  `dlmanga.cmd` also accept `--jobs` and `--status ID` with no query; `_dl-args.cmd` flags those runs
   with `DL_JOB_MODE`.
 - `dlrom.cmd`: `"Query"` plus the options listed in
   [`dlrom/README.md`](dlrom/#flags). It also takes the subcommands `--status`, `--resume`,

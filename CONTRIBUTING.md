@@ -60,7 +60,7 @@ over is issue #3).
 
 ## Testing changes
 
-`dlrom`, `dltv`, `dlbook` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
+`dlrom`, `dltv`, `dlbook`, `dlmanga` and `dlsubs` have [Pester](https://pester.dev) suites; the other tools do not yet. Before opening a PR:
 
 1. Run the tests for the tool you touched, and both when you touch `lib/` (needs Pester 5+:
    `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force -SkipPublisherCheck`):
@@ -71,6 +71,7 @@ over is issue #3).
    .\dltv\tests\Invoke-Tests.ps1 -Live     # also hits kisskh.co, ~5s
    .\dlbook\tests\Invoke-Tests.ps1         # offline, ~2s
    .\dlbook\tests\Invoke-Tests.ps1 -Live   # also hits libgen.la, ~5s
+   .\dlmanga\tests\Invoke-Tests.ps1        # offline, ~3s (fixtures from weebcentral.com and nyaa.si)
    .\dlsubs\tests\Invoke-Tests.ps1         # offline, ~15s
    .\dlsubs\tests\Invoke-Tests.ps1 -Live   # also hits rest.opensubtitles.org
    ```
@@ -88,9 +89,9 @@ over is issue #3).
    shipping anything that touches `RetroGameTalk.ps1`, and whenever `dlrom` starts
    finding nothing.
 
-2. Parse-check every script you touched (the tests only cover `dlrom`, `dltv` and `dlbook`):
+2. Parse-check every script you touched (the tests only cover `dlrom`, `dltv`, `dlbook` and `dlmanga`):
    ```powershell
-   Get-ChildItem .\dlrom\*.ps1, .\dltv\*.ps1, .\dlbook\*.ps1, .\lib\*.ps1 | ForEach-Object {
+   Get-ChildItem .\dlrom\*.ps1, .\dltv\*.ps1, .\dlbook\*.ps1, .\dlmanga\*.ps1, .\lib\*.ps1 | ForEach-Object {
        $e = $null
        [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e) | Out-Null
        if ($e) { "$($_.Name):"; $e }
