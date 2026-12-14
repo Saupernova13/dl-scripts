@@ -26,12 +26,12 @@ The root comes from the drive-registry media type `book` (a `Books` folder on th
 HDD), falling back to `book.destination`. Files are filed as:
 
 ```
-<root>\Novels\<Title> - <Author> (<Year>).<ext>      fiction
-<root>\Textbooks\<Title> - <Author> (<Year>).<ext>   non-fiction
+<root>\Novels\<Author>\<Title> - <Author> (<Year>).<ext>      fiction
+<root>\Textbooks\<Author>\<Title> - <Author> (<Year>).<ext>   non-fiction
 ```
 
-The shelves stay flat (no author folders) because Jellyfin shows a Books library one folder level
-deep: point the library at `Novels` and `Textbooks` and every book appears in one grid.
+Kavita serves the shelves (one library each for `Novels` and `Textbooks`) and ignores files loose in a
+library root, hence the author folders. Its folder watching picks up a new book about 6 minutes later.
 
 A book already on the shelf is not downloaded again.
 

@@ -123,16 +123,16 @@ Describe 'Get-BookTargetPath' {
     It 'files a novel under Novels' {
         $b = [PSCustomObject]@{ Kind = 'novel'; Author = 'Shaara, Jeff'; Title = 'Gods & Generals'; Year = 1996; Ext = 'epub'; Md5 = 'x' }
         Get-BookTargetPath -Root (Join-DlPath 'root' 'Books') -Book $b |
-            Should -Be (Join-DlPath 'root' 'Books' 'Novels' 'Gods & Generals - Jeff Shaara (1996).epub')
+            Should -Be (Join-DlPath 'root' 'Books' 'Novels' 'Jeff Shaara' 'Gods & Generals - Jeff Shaara (1996).epub')
     }
     It 'files a textbook under Textbooks and omits a zero year' {
         $b = [PSCustomObject]@{ Kind = 'textbook'; Author = 'James (James Stewart) Stewart'; Title = 'Calculus: Early Transcendentals'; Year = 0; Ext = 'pdf'; Md5 = 'x' }
         Get-BookTargetPath -Root 'root' -Book $b |
-            Should -Be (Join-DlPath 'root' 'Textbooks' 'Calculus Early Transcendentals - James Stewart.pdf')
+            Should -Be (Join-DlPath 'root' 'Textbooks' 'James Stewart' 'Calculus Early Transcendentals - James Stewart.pdf')
     }
     It 'title-cases an all-caps title' {
         $b = [PSCustomObject]@{ Kind = 'novel'; Author = 'William Golding'; Title = 'LORD OF THE FLIES'; Year = 2010; Ext = 'epub'; Md5 = 'x' }
         Get-BookTargetPath -Root 'root' -Book $b |
-            Should -Be (Join-DlPath 'root' 'Novels' 'Lord Of The Flies - William Golding (2010).epub')
+            Should -Be (Join-DlPath 'root' 'Novels' 'William Golding' 'Lord Of The Flies - William Golding (2010).epub')
     }
 }
