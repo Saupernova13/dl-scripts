@@ -291,6 +291,17 @@ Describe 'Invoke-DlManga' {
             (Invoke-Manga @{ Pick = 1; From = 317 }).chapters | Should -Be 3
         }
 
+        It '--list shows at most the ten best torrents, and --pick numbers the same list' {
+            $script:Many = 1..15 | ForEach-Object { [pscustomobject]@{ Id = "$_"; Title = "Overlord v$_"; Url = "https://nyaa.si/view/$_"; Magnet = "magnet:?n=$_"; Size = '1 MiB'; Seeders = (100 - $_); Leechers = 0 } }
+            Mock -ModuleName DlScripts Search-Nyaa { $script:Many }
+            $result = Invoke-Manga @{ List = $true }
+            @($result.items).Count | Should -Be 11
+            $result.items[10].title | Should -Be 'Overlord v10'
+            Invoke-Manga @{ Pick = 11 } | Out-Null
+            $script:Started.Torrent.Title | Should -Be 'Overlord v10'
+            { Invoke-Manga @{ Pick = 12 } } | Should -Throw '*between 1 and 11*'
+        }
+
         It 'rejects --pick outside the options with a usage error naming the range' {
             foreach ($pick in 0, 7) {
                 $failure = try { Invoke-Manga @{ Pick = $pick }; $null } catch { $_.Exception }

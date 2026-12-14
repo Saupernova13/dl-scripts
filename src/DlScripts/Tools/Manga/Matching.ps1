@@ -4,6 +4,7 @@
 
 $script:MANGA_NYAA_CATEGORY = '3_1'
 $script:MANGA_NYAA_VERIFY_TOP = 3
+$script:MANGA_LIST_MAX = 10
 # Titles that name something other than manga volumes.
 $script:MANGA_NYAA_REJECT_TITLE = '(?i)\b(?:light\s*novels?|novels?|audio\s*books?|LN|epub)\b'
 $script:MANGA_NYAA_COMIC_EXTENSIONS = @('cbz', 'cbr', 'zip', '7z', 'rar', 'jpg', 'jpeg', 'png', 'webp')

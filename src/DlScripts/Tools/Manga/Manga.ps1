@@ -42,7 +42,7 @@ function Get-MangaPlan {
     if ($NeedAll -or $Volumes -or (-not $ForceChapters -and -not ($shelfName -ne 'Manga' -and $series))) {
         Write-DlLog -Level INFO -Message "Looking for $Query on nyaa.si"
         try {
-            $candidates = @(Get-MangaNyaaCandidate -Query $Query)
+            $candidates = @(Get-MangaNyaaCandidate -Query $Query | Select-Object -First $script:MANGA_LIST_MAX)
         } catch {
             Write-DlLog -Level WARN -Message "nyaa.si is not reachable: $($_.Exception.Message)"
         }
