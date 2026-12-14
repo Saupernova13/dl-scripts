@@ -1,7 +1,7 @@
 # Shared body for the Linux launchers in this directory. Sourced, never executed.
 #
-# These live in bin/ because the repo root already holds DIRECTORIES named dlrom, dlgame,
-# and dlanime. On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
+# These live in bin/ because the repo root already holds DIRECTORIES named dlrom and dlgame.
+# On Windows PATHEXT still resolves `dlrom` to dlrom.cmd, but on
 # Linux the directory would shadow a launcher of the same name. Put bin/ on PATH:
 #
 #   export PATH="$PATH:/path/to/dl-scripts/bin"
@@ -17,7 +17,6 @@
 #                      ("Query Destination")
 #   DL_FLAG_SWITCHES   valid --kebab:Param pairs for flags taking no value
 #   DL_FLAG_VALUES     valid --kebab:Param pairs for flags taking a value
-#   DL_ANIME_TYPE      1 only for dlanime, whose second bare word may be series|movie
 #   dl_usage()         a function printing the usage block
 
 if [ ! -f "$PS_SCRIPT" ]; then
@@ -56,7 +55,7 @@ dl_lookup() {
 # like a bare argument, and `dlgame Name -MaxResults 5` treats 5 as the destination.
 dl_raw_takes_value() {
     case $1 in
-        -Destination|-QbitHost|-MaxResults|-Filter|-Platform|-Region|-Sort|-VitaBuild| \
+        -Destination|-QbitHost|-MaxResults|-Platform|-Region|-Sort|-VitaBuild| \
         -TorrentPick|-Status|-Resume|-JobFile|-Dest|-Phone|-Code|-Password)
             return 0 ;;
     esac
@@ -109,15 +108,6 @@ while [ "$1" != "$dl_sentinel" ]; do
         *)
             dl_pos_n=$((dl_pos_n + 1))
 
-            # dlanime only: the optional second bare word selects series or movie, anything
-            # else there is the destination. Consuming a type undoes the increment, so a
-            # destination after it still lands in the second slot.
-            if [ "${DL_ANIME_TYPE:-0}" = 1 ] && [ "$dl_pos_n" = 2 ]; then
-                case $dl_arg in
-                    series) set -- "$@" -isAnimeSeries yes; dl_pos_n=1; continue ;;
-                    movie)  set -- "$@" -isAnimeSeries no;  dl_pos_n=1; continue ;;
-                esac
-            fi
 
             dl_slot=0
             for dl_name in $DL_POSITIONALS; do

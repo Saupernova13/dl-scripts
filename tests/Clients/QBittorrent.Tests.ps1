@@ -38,6 +38,12 @@ Describe 'Add-QBittorrentTorrent' {
         $body | Should -Match 'tags=dl%2Cvolumes'
     }
 
+    It 'sends the content layout only when given' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Text 'Ok.'))
+        Add-Torrent @{ ContentLayout = 'NoSubfolder' }
+        $script:Handler.GetRequests()[0].Body | Should -Match 'contentLayout=NoSubfolder'
+    }
+
     It 'treats a 200 with the body Fails. as a rejected torrent' {
         $script:Handler.Enqueue((New-DlFakeResponse -Text 'Fails.'))
         { Add-Torrent } | Should -Throw "*rejected the torrent*"

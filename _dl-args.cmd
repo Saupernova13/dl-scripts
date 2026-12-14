@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlgame, dlsubs).
+REM Shared argument parser for the Windows launchers (dlgame, dlsubs).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -19,14 +19,10 @@ REM                               command line (each already space-prefixed)
 REM     DL_ARGS_ERROR             set when an option was rejected; the caller must stop
 REM     DL_ARGS_HELP              set when help was asked for
 REM
-REM Reads, before being called:
-REM     DL_LIST_PARAM             PowerShell switch that --list maps to. Defaults to
-REM                               DryRun; dlanime sets ListOnly for its longer listing.
-REM
 REM Style note: every branch below is a plain "if ... goto :label", and no jump leaves a
 REM parenthesised block. An earlier draft set the flag inline - ( set ... & goto ... ) -
-REM and "dlgame X --interactive" came back with a phantom -Filter "" appended, as though
-REM control had resumed inside the :dl_val_filter block. That is the byte-offset goto seek
+REM and "dlgame X --interactive" came back with a phantom argument appended, as though
+REM control had resumed inside a value-flag block. That is the byte-offset goto seek
 REM .gitattributes warns about: it depends on where labels land in the file, so it survives
 REM being "fixed" by an unrelated edit and comes back later. One statement per label keeps
 REM the branches short and uniform, which is the cheapest defence available in batch.
@@ -37,7 +33,6 @@ set "DL_POS3="
 set "DL_FLAGS="
 set "DL_ARGS_ERROR="
 set "DL_ARGS_HELP="
-if not defined DL_LIST_PARAM set "DL_LIST_PARAM=DryRun"
 
 REM One shift happens at the top of every iteration. Only the value-taking flags shift
 REM again, to consume the argument that belongs to them.
@@ -55,7 +50,6 @@ if /i "%DL_ARG%"=="--dest"          goto :dl_val_dest
 if /i "%DL_ARG%"=="--destination"   goto :dl_val_dest
 if /i "%DL_ARG%"=="--qbit-host"     goto :dl_val_qbit
 if /i "%DL_ARG%"=="--max-results"   goto :dl_val_max
-if /i "%DL_ARG%"=="--filter"        goto :dl_val_filter
 if /i "%DL_ARG%"=="--imdb"          goto :dl_val_imdb
 if /i "%DL_ARG%"=="--lang"          goto :dl_val_lang
 
@@ -65,7 +59,6 @@ if /i "%DL_ARG%"=="--dryrun"        goto :dl_sw_dryrun
 if /i "%DL_ARG%"=="--links-only"    goto :dl_sw_dryrun
 if /i "%DL_ARG%"=="--list"          goto :dl_sw_list
 if /i "%DL_ARG%"=="--interactive"   goto :dl_sw_interactive
-if /i "%DL_ARG%"=="--trusted-only"  goto :dl_sw_trusted
 if /i "%DL_ARG%"=="--json"          goto :dl_sw_json
 if /i "%DL_ARG%"=="--check"         goto :dl_sw_check
 if /i "%DL_ARG%"=="--force"         goto :dl_sw_force
@@ -93,16 +86,13 @@ set "DL_FLAGS=%DL_FLAGS% -DryRun"
 goto :dl_args_loop
 
 :dl_sw_list
-set "DL_FLAGS=%DL_FLAGS% -%DL_LIST_PARAM%"
+set "DL_FLAGS=%DL_FLAGS% -DryRun"
 goto :dl_args_loop
 
 :dl_sw_interactive
 set "DL_FLAGS=%DL_FLAGS% -Interactive"
 goto :dl_args_loop
 
-:dl_sw_trusted
-set "DL_FLAGS=%DL_FLAGS% -TrustedOnly"
-goto :dl_args_loop
 
 :dl_sw_json
 set "DL_FLAGS=%DL_FLAGS% -Json"
@@ -131,10 +121,6 @@ set "DL_FLAGS=%DL_FLAGS% -MaxResults %~1"
 shift
 goto :dl_args_loop
 
-:dl_val_filter
-set "DL_FLAGS=%DL_FLAGS% -Filter "%~1""
-shift
-goto :dl_args_loop
 
 :dl_val_imdb
 set "DL_FLAGS=%DL_FLAGS% -ImdbId "%~1""
@@ -156,7 +142,6 @@ set "DL_TAKES_VALUE="
 if /i "%DL_ARG%"=="-Destination" set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-QbitHost"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxResults"  set "DL_TAKES_VALUE=1"
-if /i "%DL_ARG%"=="-Filter"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-ImdbId"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Language"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxTries"    set "DL_TAKES_VALUE=1"
@@ -179,8 +164,8 @@ goto :dl_args_loop
 
 :dl_unknown_flag
 echo [ERROR] Unknown option: %DL_ARG% >&2
-echo Valid options: --dry-run --list --interactive --trusted-only --dest PATH >&2
-echo                --max-results N --filter TEXT --qbit-host URL >&2
+echo Valid options: --dry-run --list --interactive --dest PATH >&2
+echo                --max-results N --qbit-host URL >&2
 echo                --json --help >&2
 echo                --check --force --imdb ID --lang CODE >&2
 set "DL_ARGS_ERROR=1"

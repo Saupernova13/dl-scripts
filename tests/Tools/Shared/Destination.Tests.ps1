@@ -27,7 +27,7 @@ Describe 'Resolve-DlDestination' {
         [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), ($config | ConvertTo-Json))
         $result = InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media tv -Override $Dest }
         $result | Should -Be $dest
-        Test-Path -LiteralPath $dest -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath $dest -PathType Container | Should -BeFalse
         Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
     }
 
@@ -64,7 +64,7 @@ Describe 'Resolve-DlDestination' {
         foreach ($part in $Parts) { $expected = Join-Path $expected $part }
         $result = InModuleScope DlScripts -Parameters @{ Media = $Media } { Resolve-DlDestination -Media $Media }
         $result | Should -Be $expected
-        Test-Path -LiteralPath $expected -PathType Container | Should -BeTrue
+        Test-Path -LiteralPath $expected -PathType Container | Should -BeFalse
         Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like "*'$Media'*" } -Times 1 -Exactly
     }
 
@@ -88,11 +88,19 @@ Describe 'Resolve-DlDestination' {
         Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $(Join-Path $script:HomeFolder 'Comics') (home fallback)" } -Times 1 -Exactly
     }
 
-    It 'appends -SubPath to the chosen folder and creates it' {
+    It 'appends -SubPath to the chosen folder'  {
         $base = Join-Path $script:Root 'base'
         $result = InModuleScope DlScripts -Parameters @{ Base = $base } { Resolve-DlDestination -Media tv -Override $Base -SubPath 'Show (2020)' }
         $result | Should -Be (Join-Path $base 'Show (2020)')
-        Test-Path -LiteralPath $result -PathType Container | Should -BeTrue
+    }
+
+    It 'creates no folder, whether the choice is -Override, config, the registry or the home fallback' {
+        $override = Join-Path $script:Root 'override'
+        InModuleScope DlScripts -Parameters @{ Base = $override } { Resolve-DlDestination -Media tv -Override $Base } | Out-Null
+        Mock -ModuleName DlScripts Get-DriveRegistryPath { $null }
+        InModuleScope DlScripts { Resolve-DlDestination -Media movie } | Out-Null
+        Test-Path -LiteralPath $override | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:HomeFolder 'Movies') | Should -BeFalse
     }
 
     It 'lets a registry error through' {

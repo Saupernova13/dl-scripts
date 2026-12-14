@@ -17,6 +17,8 @@ function Add-DlTorrent {
     A magnet link or the URL of a .torrent file.
     .PARAMETER SavePath
     The folder qBittorrent saves into; created when missing.
+    .PARAMETER ContentLayout
+    qBittorrent's content layout (Original, Subfolder, NoSubfolder); left to qBittorrent's setting when empty.
     .PARAMETER Data
     Extra result fields.
     #>
@@ -26,12 +28,15 @@ function Add-DlTorrent {
         [Parameter(Mandatory)][string]$Title,
         [Parameter(Mandatory)][string]$Uri,
         [Parameter(Mandatory)][string]$SavePath,
+        [ValidateSet('', 'Original', 'Subfolder', 'NoSubfolder')][string]$ContentLayout = '',
         [hashtable]$Data = @{}
     )
 
     $baseUrl = [string](Get-DlConfig -Section 'qbittorrent').url
     Initialize-DlDirectory -Path $SavePath | Out-Null
-    Add-QBittorrentTorrent -BaseUrl $baseUrl -Uri $Uri -SavePath $SavePath
+    $options = @{}
+    if ($ContentLayout) { $options.ContentLayout = $ContentLayout }
+    Add-QBittorrentTorrent -BaseUrl $baseUrl -Uri $Uri -SavePath $SavePath @options
     Write-DlLog -Level SUCCESS -Message "Added to qBittorrent: $Title"
     $fields = @{ destination = $SavePath }
     foreach ($key in $Data.Keys) {

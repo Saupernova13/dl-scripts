@@ -75,12 +75,12 @@ function Assert-DlDriveConnected {
 function Resolve-DlDestination {
     <#
     .SYNOPSIS
-    Chooses, checks and creates the folder a download goes to.
+    Chooses and checks the folder a download goes to; creates nothing.
     .DESCRIPTION
     The first of these that gives a folder wins: -Override (--dest), destinations.<media> in
     config, the drive registry, then a folder under home with a warning. The choice is logged at INFO. The folder must be on a
-    connected drive (otherwise this throws naming the path) and is created when missing. -SubPath
-    is appended to whichever was chosen.
+    connected drive (otherwise this throws naming the path). The folder itself is not created, so a
+    --list run leaves the disk alone: whatever saves into it creates it. -SubPath is appended to whichever was chosen.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -100,5 +100,5 @@ function Resolve-DlDestination {
     $path = [System.IO.Path]::GetFullPath($path)
     Assert-DlDriveConnected -Path $path
     Write-DlLog -Level INFO -Message "Destination: $path ($($choice.Source))"
-    return (Initialize-DlDirectory -Path $path)
+    return $path
 }
