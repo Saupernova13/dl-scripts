@@ -17,6 +17,12 @@ Describe 'Invoke-DlCli' {
         @((Get-Module DlScripts).ExportedFunctions.Keys) | Should -Be @('Invoke-DlCli')
     }
 
+    It 'leaves no loader leftovers in module scope' {
+        $left = InModuleScope DlScripts {
+            @(Get-Variable -Name dlProtocols, dlLoadOrder, dlFile -ErrorAction SilentlyContinue) + @(Get-Command -Name Get-DlSourceFile -ErrorAction SilentlyContinue)
+        }
+        $left | Should -BeNullOrEmpty
+    }
     It 'runs the command with its parsed parameters and prints the summary on stdout' {
         $run = Invoke-DlCliCaptured -Arguments @('clitest', 'my', 'show', '--dest', 'D:\TV', '--count', '3', '--dry-run')
         $run.ExitCode | Should -Be 0

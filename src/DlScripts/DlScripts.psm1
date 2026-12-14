@@ -35,3 +35,7 @@ $dlLoadOrder += Get-DlSourceFile -Folder 'Cli'
 foreach ($dlFile in $dlLoadOrder) {
     . $dlFile
 }
+
+# The loader's own leftovers are not module members.
+Remove-Variable -Name dlProtocols, dlLoadOrder, dlFile -Scope Script
+Remove-Item -LiteralPath Function:\Get-DlSourceFile

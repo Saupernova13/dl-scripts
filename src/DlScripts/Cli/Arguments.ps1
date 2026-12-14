@@ -183,6 +183,7 @@ function Read-DlFlag {
     }
     return (Read-DlValueFlag -Spec $spec -Flag $flag -Tokens $Tokens -Index $Index -Parameters $Result.Parameters)
 }
+
 function Read-DlToken {
     # Reads every flag into Result and returns the remaining words, which are positional values.
     [CmdletBinding()]
