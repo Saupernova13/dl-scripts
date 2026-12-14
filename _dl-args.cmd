@@ -1,5 +1,5 @@
 @echo off
-REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmovie, dlsubs, dltv).
+REM Shared argument parser for the Windows launchers (dlanime, dlbook, dlgame, dlmanga, dlmovie, dlsubs, dltv).
 REM Called, never run directly. dlrom.cmd parses its own arguments because it carries a
 REM much larger flag surface, but it speaks the same vocabulary.
 REM
@@ -64,6 +64,9 @@ if /i "%DL_ARG%"=="--status"        goto :dl_val_status
 if /i "%DL_ARG%"=="--episodes"      goto :dl_val_episodes
 if /i "%DL_ARG%"=="--imdb"          goto :dl_val_imdb
 if /i "%DL_ARG%"=="--lang"          goto :dl_val_lang
+if /i "%DL_ARG%"=="--from"          goto :dl_val_from
+if /i "%DL_ARG%"=="--to"            goto :dl_val_to
+if /i "%DL_ARG%"=="--shelf"         goto :dl_val_shelf
 
 REM --- kebab switches ---
 if /i "%DL_ARG%"=="--dry-run"       goto :dl_sw_dryrun
@@ -77,6 +80,8 @@ if /i "%DL_ARG%"=="--jobs"          goto :dl_sw_jobs
 if /i "%DL_ARG%"=="--json"          goto :dl_sw_json
 if /i "%DL_ARG%"=="--check"         goto :dl_sw_check
 if /i "%DL_ARG%"=="--force"         goto :dl_sw_force
+if /i "%DL_ARG%"=="--chapters"      goto :dl_sw_chapters
+if /i "%DL_ARG%"=="--volumes"       goto :dl_sw_volumes
 
 REM An unrecognised kebab flag is a typo, not something to hand to PowerShell: forwarded,
 REM it surfaces as "a parameter cannot be found that matches parameter name '-dry-runn'",
@@ -133,6 +138,14 @@ goto :dl_args_loop
 set "DL_FLAGS=%DL_FLAGS% -Force"
 goto :dl_args_loop
 
+:dl_sw_chapters
+set "DL_FLAGS=%DL_FLAGS% -Chapters"
+goto :dl_args_loop
+
+:dl_sw_volumes
+set "DL_FLAGS=%DL_FLAGS% -Volumes"
+goto :dl_args_loop
+
 :dl_val_dest
 set "DL_FLAGS=%DL_FLAGS% -Destination "%~1""
 shift
@@ -179,6 +192,22 @@ set "DL_FLAGS=%DL_FLAGS% -Language "%~1""
 shift
 goto :dl_args_loop
 
+REM Added for dlmanga: a chapter range and the shelf override.
+:dl_val_from
+set "DL_FLAGS=%DL_FLAGS% -From "%~1""
+shift
+goto :dl_args_loop
+
+:dl_val_to
+set "DL_FLAGS=%DL_FLAGS% -To "%~1""
+shift
+goto :dl_args_loop
+
+:dl_val_shelf
+set "DL_FLAGS=%DL_FLAGS% -Shelf "%~1""
+shift
+goto :dl_args_loop
+
 REM A native flag that takes a value must swallow the word after it, or that word would be
 REM mistaken for a positional - which is how "dlmovie Name -MaxResults 5" used to end up
 REM treating 5 as the destination.
@@ -195,6 +224,9 @@ if /i "%DL_ARG%"=="-Episodes"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-ImdbId"      set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Language"    set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-MaxTries"    set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-From"        set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-To"          set "DL_TAKES_VALUE=1"
+if /i "%DL_ARG%"=="-Shelf"       set "DL_TAKES_VALUE=1"
 if /i "%DL_ARG%"=="-Status"      set "DL_JOB_MODE=1"
 if /i "%DL_ARG%"=="-Jobs"        set "DL_JOB_MODE=1"
 if not defined DL_TAKES_VALUE goto :dl_args_loop
@@ -220,6 +252,7 @@ echo Valid options: --dry-run --list --interactive --trusted-only --dest PATH >&
 echo                --max-results N --filter TEXT --quality Q --qbit-host URL >&2
 echo                --asian --episodes RANGE --status ID --jobs --json --help >&2
 echo                --check --force --imdb ID --lang CODE >&2
+echo                --chapters --volumes --from N --to N --shelf NAME >&2
 set "DL_ARGS_ERROR=1"
 goto :eof
 
