@@ -348,4 +348,13 @@ Describe 'Invoke-DlcomicsWorker' {
         $job.status | Should -Be 'completed'
         [System.IO.File]::ReadAllBytes((Join-Path $dest 'one.cbz')) | Should -Be ([byte[]](9, 9, 9, 9))
     }
+    It 'reports progress while a file streams and counts the file once in doneBytes' {
+        Mock Save-ComicFile { & $OnProgress 4 1; [System.IO.File]::WriteAllBytes($Path, [byte[]](1, 2, 3, 4)); 4 }
+        $dest = Join-Path $TestDrive 'Series3'
+        $job = New-DlcomicsJob -Title 'T' -SeriesName 'Series3' -Destination $dest -Posts @('P') `
+                -Items @([PSCustomObject]@{ Label = 'One'; DlsUrl = 'A'; SizeBytes = 4 })
+        Invoke-DlcomicsWorker -Job $job
+        $job.status | Should -Be 'completed'
+        $job.doneBytes | Should -Be 4
+    }
 }

@@ -385,6 +385,7 @@ function Save-ComicItem {
         return [long]$r.Size
     }
     $base = [long]$Job.doneBytes
+    # Plain scriptblock (no GetNewClosure): under Pester a closure cannot see the dot-sourced functions.
     $progress = {
         param($bytes, $speed)
         $Job.doneBytes = $base + $bytes
@@ -393,7 +394,7 @@ function Save-ComicItem {
         $Job.etaSec = $(if ($speed -gt 0 -and $left -gt 0) { [int]($left / $speed) } else { $null })
         $Job.currentProgress = $(if ($r.Size -gt 0) { [Math]::Round([Math]::Min(1.0, $bytes / $r.Size), 4) } else { 0.0 })
         Update-DlcomicsJob -Job $Job
-    }.GetNewClosure()
+    }
     $len = Save-ComicFile -Url $r.Url -Path $path -Size $r.Size -OnProgress $progress
     Write-Log "Saved $($r.FileName) ($(Format-DlcomicsSize $len))" 'SUCCESS'
 
@@ -429,11 +430,13 @@ function Invoke-DlcomicsWorker {
     foreach ($item in @($Job.items)) {
         if ($item.status -eq 'done') { continue }
         Update-DlcomicsJob -Job $Job -Current $item.label
+        # The progress callback moves doneBytes while streaming; settle it from the value before this item.
+        $before = [long]$Job.doneBytes
         try {
             $len = Save-ComicItem -Job $Job -Item $item -Dir $Job.destination
             $item.status = 'done'
             $Job.done++
-            $Job.doneBytes = [long]$Job.doneBytes + $len
+            $Job.doneBytes = $before + $len
         } catch {
             $item.status = 'failed'
             $item.error = $_.Exception.Message
