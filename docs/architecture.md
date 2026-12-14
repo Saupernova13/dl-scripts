@@ -75,9 +75,11 @@ layer to its left, or when a client calls config, job or destination functions.
 | Config | `Core/Config.ps1` | Merges defaults that tools register with the user's file. Never writes on load |
 | Credentials | `Core/Credentials.ps1` | Per-user secret store (DPAPI on Windows, a 0600 file on Linux) |
 | Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
-| Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, resumable streamed downloads, retries |
+| Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, retries |
+| HttpDownload | `Core/HttpDownload.ps1` | Resumable streamed downloads on the HTTP engine |
 | Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
-| Jobs | `Core/Jobs.ps1` | The job store, the worker runner and orphan detection |
+| JobStore | `Core/JobStore.ps1` | Job files: paths, read, atomic save, create, list, orphan detection, retention, log tail |
+| JobRunner | `Core/JobRunner.ps1` | Progress, speed and ETA, completion, starting and running a worker |
 | Results | `Core/Results.ps1` | Result objects and their status vocabulary |
 | Registry | `Core/Registry.ps1` | `Register-DlCommand`: how commands, workers and config defaults plug in |
 | Bencode | `Core/Bencode.ps1` | Decoding `.torrent` files |
