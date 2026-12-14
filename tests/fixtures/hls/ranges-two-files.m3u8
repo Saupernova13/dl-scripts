@@ -1,0 +1,15 @@
+#EXTM3U
+#EXT-X-VERSION:4
+#EXTINF:4,
+#EXT-X-BYTERANGE:100@0
+https://cdn.test/v/Ep1_index0.ts
+#EXTINF:4,
+#EXT-X-BYTERANGE:200@100
+https://cdn.test/v/Ep1_index0.ts
+#EXTINF:4,
+#EXT-X-BYTERANGE:50@0
+https://cdn.test/v/Ep1_index1.ts
+#EXTINF:4,
+#EXT-X-BYTERANGE:70
+https://cdn.test/v/Ep1_index1.ts
+#EXT-X-ENDLIST

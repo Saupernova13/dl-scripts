@@ -1,0 +1,10 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-MEDIA-SEQUENCE:7
+#EXTINF:4,
+seg0.ts
+#EXTINF:4,
+/root/seg1.ts
+#EXTINF:4,
+https://other.example/seg2.ts?x=1
+#EXT-X-ENDLIST
