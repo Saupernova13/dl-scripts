@@ -12,6 +12,7 @@ if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13') {
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor $dlProtocols
 
 Add-Type -AssemblyName System.Net.Http
+Add-Type -AssemblyName System.Numerics
 
 function Get-DlSourceFile {
     [CmdletBinding()]
