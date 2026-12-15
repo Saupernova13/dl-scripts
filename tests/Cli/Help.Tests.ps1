@@ -32,7 +32,7 @@ Describe 'Help' {
         $help.StdOut | Should -Match 'Fake command for the CLI tests\.'
         $help.StdOut | Should -Match 'Echoes its parameters back as a saved result\.'
         $help.StdOut | Should -Match '--dest <string>\s+Where to save\.'
-        $help.StdOut | Should -Match '--quality <string> \(low\|high\)\s+How good\.'
+        $help.StdOut | Should -Match '--quality <string>\s+How good\. Values: low\|high'
         $help.StdOut | Should -Match '--dry-run\s*\r?\n'
         $help.StdOut | Should -Match '--count <int32>'
         $help.StdOut | Should -Match '--json\s+Print the result as one JSON document\.'
