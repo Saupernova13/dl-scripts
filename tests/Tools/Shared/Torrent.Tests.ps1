@@ -14,11 +14,29 @@ Describe 'Add-DlTorrent' {
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
 
-    It 'registers qbittorrent.url with qBittorrent''s own default' {
-        (InModuleScope DlScripts { (Get-DlConfig -Section 'qbittorrent').url }) | Should -Be 'http://localhost:8080'
+    It 'leaves qbittorrent.url empty so the address follows qBittorrent''s own settings' {
+        (InModuleScope DlScripts { (Get-DlConfig -Section 'qbittorrent').url }) | Should -BeNullOrEmpty
+    }
+
+    It 'reads the Web UI port from the settings file, else falls back to 8080' {
+        InModuleScope DlScripts -Parameters @{ Root = $script:Root } {
+            $ini = Join-Path $Root 'qBittorrent.ini'
+            [System.IO.File]::WriteAllText($ini, "[Preferences]`r`nWebUI\Port=9123`r`nWebUI\Username=x`r`n")
+            Get-QBittorrentWebUiPort -SettingsPath $ini | Should -Be 9123
+            [System.IO.File]::WriteAllText($ini, "[Preferences]`r`nWebUI\Address=*`r`n")
+            Get-QBittorrentWebUiPort -SettingsPath $ini | Should -Be 0
+            Get-QBittorrentWebUiPort -SettingsPath (Join-Path $Root 'missing.ini') | Should -Be 0
+        }
+    }
+
+    It 'uses the port found in qBittorrent''s settings when the config sets no url' {
+        Mock -ModuleName DlScripts Get-QBittorrentWebUiPort { 9123 }
+        InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
+        $script:Added.Args.BaseUrl | Should -Be 'http://localhost:9123'
     }
 
     It 'creates the save folder, adds the torrent and returns the queued result' {
+        Mock -ModuleName DlScripts Get-QBittorrentWebUiPort { 0 }
         $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } {
             Add-DlTorrent -Tool 'manga' -Title 'Solo Leveling v01-14' -Uri 'magnet:?xt=urn:btih:abc' -SavePath $Save
         }

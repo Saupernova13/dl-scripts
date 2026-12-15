@@ -1,6 +1,6 @@
 # 0009. Secrets live in a per-user credential store
 
-Status: Accepted, 2026-12-14. Implemented with `dl game`: `Get-DlCredential` returns the user name and a SecureString; on Linux the secret is stored as is in the 0600 file (ConvertFrom-SecureString has no key-less form there).
+Status: Accepted, 2026-12-14. Implemented with `dl game` (login) and `dl rom` (the Telegram API id and hash are the `telegram` credential: user name = API id, secret = API hash): `Get-DlCredential` returns the user name and a SecureString; on Linux the secret is stored as is in the 0600 file (ConvertFrom-SecureString has no key-less form there).
 
 ## Context
 

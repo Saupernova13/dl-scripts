@@ -5,7 +5,7 @@ BeforeAll {
     $sourceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/DlScripts'
     $script:LayerNames = @('Core', 'Clients', 'Tools', 'Cli')
     $script:ClientForbidden = @('Get-DlConfig*', '*-DlJob*', 'Resolve-DlDestination')
-    $script:AllowedTopLevelCalls = @('Register-DlCommand', 'Register-DlConfigDefaults')
+    $script:AllowedTopLevelCalls = @('Register-DlCommand', 'Register-DlConfigDefaults', 'Register-DlCleaner')
 
     function Get-LayerOf {
         param([string]$Path)
@@ -112,7 +112,7 @@ Describe 'Architecture' {
     }
 
     It 'keeps every source file ASCII with CRLF line endings' {
-        $sourceFiles = Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1', '*.cs'
+        $sourceFiles = Get-ChildItem -Path (Join-Path $sourceRoot '*') -Recurse -File -Include '*.ps1', '*.psm1', '*.psd1', '*.cs'
         $violations = foreach ($file in $sourceFiles) {
             $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
             $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)

@@ -3,7 +3,7 @@
 # cmd.exe seeks by byte offset when it resolves `goto`, and with LF-only line endings that
 # seek lands mid-line once the file is long enough - the label is then "not found". It fails
 # silently and positionally, so it shows up as one subcommand breaking after an unrelated
-# edit grew the file. dlrom.cmd hit exactly this.
+# edit grew the file. the old dlrom.cmd hit exactly this.
 *.cmd text eol=crlf
 *.bat text eol=crlf
 
@@ -23,7 +23,7 @@ bin/*  text eol=lf
 *.json text
 
 # Telegram fixtures are verbatim bot replies, which use LF.
-dlrom/tests/fixtures/telegram/*.txt text eol=lf
+tests/fixtures/telegram/*.txt text eol=lf
 
 # The module's manifest, script module and C# sources follow the same rule as .ps1.
 *.psm1 text eol=crlf

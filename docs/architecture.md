@@ -27,7 +27,7 @@ src/DlScripts/
   Clients/                one file (or folder) per external service
   Tools/                  one file (or folder) per command
     Shared/               helpers several commands use (destination choice, torrent hand-off)
-    Builtin/              jobs, status, resume, config, credential
+    Builtin/              jobs, status, resume, config, credential, clean
   Cli/                    argument parsing, help, dispatch, rendering
   Native/                 C# sources compiled on first use
 tests/
@@ -42,6 +42,7 @@ docs/
   architecture.md         this file
   job-store.md            the job file contract (read by the sys-mon watchdog)
   sources/               upkeep notes per source site (sources/kisskh.md)
+  tools/                  per-tool behaviour specs (tools/rom.md)
   adr/                    decision records
 ```
 
@@ -85,7 +86,7 @@ layer to its left, or when a client calls config, job or destination functions.
 | JobStore | `Core/JobStore.ps1` | Job files: paths, read, atomic save, create, list, orphan detection, retention, log tail |
 | JobRunner | `Core/JobRunner.ps1` | Progress, speed and ETA, completion, starting and running a worker |
 | Results | `Core/Results.ps1` | Result objects and their status vocabulary |
-| Registry | `Core/Registry.ps1` | `Register-DlCommand`: how commands, workers and config defaults plug in |
+| Registry | `Core/Registry.ps1` | `Register-DlCommand`, `Register-DlConfigDefaults` and `Register-DlCleaner`: how commands, workers, config defaults and what `dl clean` may remove plug in |
 | Bencode | `Core/Bencode.ps1` | Decoding `.torrent` files |
 
 Destination choice is not Core, because it asks the drive registry: it is
@@ -101,13 +102,16 @@ Destination choice is not Core, because it asks the drive registry: it is
 | KissKH | `Clients/KissKH.ps1`, `Clients/KissKHSubtitle.ps1` | kisskh search, dramas and episodes, the signed stream request (the request-signing constants are the block at the top), subtitle tracks and their decryption. Upkeep: [`sources/kisskh.md`](sources/kisskh.md) |
 | LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
 | OpenSubtitles | `Clients/OpenSubtitles.ps1`, `Clients/OpenSubtitlesRank.ps1` | The open REST search at rest.opensubtitles.org (by file hash and IMDb id), ranking of the rows, and the gzipped download; the base URL is a parameter (`subs.openSubtitlesUrl`) |
+| NswtlBot | `Clients/NswtlBot.ps1`, `Clients/TelegramBot.ps1` | The NSWTL Telegram library bots: which bot serves which console, how their replies are parsed (several layouts) and the conversation (search, pages, `/download`), over the Telegram client |
 | PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
 | YifySubs | `Clients/YifySubs.ps1` | yts-subs.com subtitle lists by IMDb id and the zipped subtitle download; the two addresses are parameters (`subs.yifyUrl`, `subs.yifyDownloadUrl`) |
 | Yts | `Clients/Yts.ps1` | YTS list_movies search: movies with their torrents and a magnet link for each; the base URL is a parameter (`movie.ytsBaseUrl`) |
 | PixelDrain | `Clients/PixelDrain.ps1` | pixeldrain.com file info and download URLs |
 | Nyaa | `Clients/Nyaa.ps1` | nyaa.si search rows and file lists, by category, sort and trust filter (shared by the manga and anime tools) |
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
-| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent (a link, or a .torrent file uploaded as multipart). Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
+| RetroGameTalk | `Clients/RetroGameTalk.ps1` | The Repo at retrogametalk.com: platform categories, search results, a game page's download links (the WordPress nonce and cookie jar included) |
+| Telegram | `Clients/Telegram/` | A native MTProto user-account client on .NET alone: TL schema and codec, crypto (`TgNative.cs`), handshake, transport, login, session file, messages and downloads. Takes the API id and hash as parameters |
+| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent (a link, or a .torrent file uploaded as multipart), listing torrents and files, selecting files, starting and removing, and finding the Web UI port. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
 
 ## How a command plugs in
 
@@ -128,6 +132,9 @@ worker there. Adding a tool means adding its file; no other file changes (open/c
 
 ```
 dl <tool> <query> [--flags]     tv, movie, anime, book, manga, comics, game, rom, subs
+dl telegram login|status|logout the Telegram account behind dl rom
+dl steam-sync                   add queued and new ROMs to Steam (Steam ROM Manager)
+dl clean [--list] [--all]       remove what tools leave behind (each tool registers a cleaner)
 dl jobs                         every background job, newest first
 dl status <jobId>               one job
 dl resume <jobId>               rerun a job's worker (the watchdog uses this)
@@ -225,21 +232,3 @@ TLS 1.2+ set once at import, retries with exponential backoff on network errors,
 - **Text files**: ASCII. CRLF for `.ps1`, `.psd1`, `.psm1` and `.cmd`; LF for `bin/*` and `.sh`.
 - **Tests**: offline by default, live suites tagged `Live`. Run only the area you changed, one run at
   a time ([ADR 0011](adr/0011-tests-and-lint.md)).
-
-## Migration status
-
-The repo is moving to this design one tool per pull request. A tool's old folder, launcher and
-`bin/` script are deleted in the same pull request that moves it. This section is deleted when the
-last one lands.
-
-| Tool | On the module |
-|---|---|
-| book | yes |
-| comics | yes |
-| manga | yes |
-| tv | yes |
-| movie | yes |
-| anime | yes |
-| game | yes |
-| subs | yes |
-| rom | no |

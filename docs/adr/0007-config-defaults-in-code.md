@@ -21,8 +21,8 @@ Status: Accepted, 2026-12-14
   one section each: `qbittorrent`, `driveRegistry`, `destinations`, `jobs`.
 - `config.json` holds only what the user changes. Loading merges it over the defaults and never
   writes. A file that does not parse is an error that names the file.
-- `qbittorrent.url` defaults to the WebUI port in qBittorrent's own settings, then
-  `http://127.0.0.1:8080`.
+- `qbittorrent.url` is blank by default, which means the WebUI port in qBittorrent's own settings,
+  then `http://localhost:8080`.
 - `dl config` prints the effective config and where each value came from; `dl config --init` writes
   a starter file.
 

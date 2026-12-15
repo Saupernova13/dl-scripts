@@ -174,5 +174,42 @@ function Invoke-DlCliCaptured {
     return [pscustomobject]@{ ExitCode = $exitCode; StdOut = $out.ToString(); StdErr = $err.ToString() }
 }
 
+function Publish-DlModuleFunction {
+    <#
+    .SYNOPSIS
+    Makes module-private functions callable from a test file, still bound to the module (its state, strict mode and mocks).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Name)
+
+    $module = Get-Module -Name DlScripts
+    foreach ($command in @(& $module { param($Pattern) Get-Command -Name $Pattern -CommandType Function } $Name)) {
+        Set-Item -Path ('function:global:' + $command.Name) -Value $command.ScriptBlock
+    }
+}
+
+function Set-DlModuleVariable {
+    <#
+    .SYNOPSIS
+    Sets a script-scope variable inside the module (for state a test must reset).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name, $Value)
+
+    & (Get-Module -Name DlScripts) { param($VariableName, $VariableValue) Set-Variable -Name $VariableName -Value $VariableValue -Scope Script } $Name $Value
+}
+
+function Get-DlModuleVariable {
+    <#
+    .SYNOPSIS
+    Reads a script-scope variable inside the module.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name)
+
+    return (& (Get-Module -Name DlScripts) { param($VariableName) Get-Variable -Name $VariableName -Scope Script -ValueOnly } $Name)
+}
+
 Export-ModuleMember -Function Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
-    New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured
+    New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
+    Set-DlModuleVariable, Get-DlModuleVariable
