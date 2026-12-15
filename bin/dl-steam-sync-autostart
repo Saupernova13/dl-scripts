@@ -5,8 +5,8 @@
 # command line: the spec reserves ';', '>', '|', '&', '*' and quotes, and a launcher may
 # reject or mangle a value containing them with no error anywhere. A bare path sidesteps it.
 #
-#   dlrom-autostart-sync            normal run (sleeps first, as at login)
-#   dlrom-autostart-sync --now      skip the startup delay, for testing by hand
+#   dl-steam-sync-autostart            normal run (sleeps first, as at login)
+#   dl-steam-sync-autostart --now      skip the startup delay, for testing by hand
 
 set -eu
 
@@ -21,7 +21,7 @@ while [ -L "$SELF" ]; do
     esac
 done
 BIN_DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
-DLROM="$BIN_DIR/dlrom"
+DL="$BIN_DIR/dl"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dlScripts"
 QUEUE_DIR="$DATA_DIR/srm-queue"
 LOG="$DATA_DIR/sync-steam.log"
@@ -34,7 +34,7 @@ if [ "${1:-}" != "--now" ]; then
     sleep 20
 fi
 
-# Only act on work that was actually postponed. `dlrom --sync-steam` treats an empty queue as
+# Only act on work that was actually postponed. `dl steam-sync` treats an empty queue as
 # "run a full SRM pass anyway" - right when a person types it, wrong here, where it would make
 # merely opening the desktop cost a Steam restart every time.
 if ! ls "$QUEUE_DIR"/*.json >/dev/null 2>&1; then
@@ -45,5 +45,5 @@ fi
 # --no-game-mode: the drain otherwise hands the Deck back to Game Mode, on the reasoning that
 # a sync is asked for so you can go and play. That inverts when the trigger IS the user
 # arriving on the desktop - switching sessions there tears it down under them, which is
-# indistinguishable from a spontaneous reboot. Running --sync-steam by hand is unaffected.
-exec "$DLROM" --sync-steam --no-game-mode >> "$LOG" 2>&1
+# indistinguishable from a spontaneous reboot. Running dl steam-sync by hand is unaffected.
+exec "$DL" steam-sync --no-game-mode >> "$LOG" 2>&1
