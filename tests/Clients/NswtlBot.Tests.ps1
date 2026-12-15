@@ -337,6 +337,9 @@ Describe 'The conversation' {
             )
             Mock -ModuleName DlScripts Save-TgDocument { return $Path }
             $got = Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 5
+            # Exactly one hashtable: a stray pipeline value makes $got an array, and callers reading $got.Path under StrictMode throw.
+            @($got).Count | Should -Be 1
+            $got | Should -BeOfType [hashtable]
             $global:TgSent | Should -Be @('/download471')
             $got.FileName | Should -Be 'Danganronpa - Trigger Happy Havoc [NoNpDrm] [RUS, ENG].torrent'
             $got.Path | Should -Be (Join-Path $script:Scratch $got.FileName)
