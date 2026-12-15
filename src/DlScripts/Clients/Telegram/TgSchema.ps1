@@ -1,6 +1,6 @@
 # Telegram MTProto - TL schema parser.
 #
-# Reads Telegram Desktop's api.tl and mtproto.tl (lib/Telegram/schema/) into lookup tables the
+# Reads Telegram Desktop's api.tl and mtproto.tl (schema/ beside this file) into lookup tables the
 # codec drives. The scan is deliberately cheap: one pass of string slicing records every
 # constructor's name, id, result type and the RAW parameter text. Parameters are only split
 # into fields the first time a constructor is actually used, so loading the ~3000 line layer
