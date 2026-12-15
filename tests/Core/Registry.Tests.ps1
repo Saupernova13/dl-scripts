@@ -24,11 +24,11 @@ Describe 'Registry' {
 
     It 'throws a usage error suggesting the closest name for an unknown command' {
         InModuleScope DlScripts {
-            Register-DlCommand -Name 'comics' -Function 'F' -Summary 's'
-            $failure = try { Get-DlCommand -Name 'comcis'; $null } catch { $_.Exception }
+            Register-DlCommand -Name 'zoomtest' -Function 'F' -Summary 's'
+            $failure = try { Get-DlCommand -Name 'zoomtset'; $null } catch { $_.Exception }
             $failure | Should -Not -BeNullOrEmpty
             Test-DlUsageError -Exception $failure | Should -BeTrue
-            $failure.Message | Should -Match "Unknown command 'comcis'. Did you mean 'comics'\?"
+            $failure.Message | Should -Match "Unknown command 'zoomtset'. Did you mean 'zoomtest'\?"
         }
     }
 
