@@ -78,7 +78,7 @@ function Complete-TgLogin {
 
     if ($Code) {
         if (-not $s.phone -or -not $s.phoneCodeHash) {
-            throw (New-TgException 'No login in progress. Request a code first: dlrom --telegram-login --phone +27...')
+            throw (New-TgException 'No login in progress. Request a code first: dl telegram login --phone +27...')
         }
         try {
             $res = Invoke-TgApi ([ordered]@{

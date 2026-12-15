@@ -1,6 +1,6 @@
 # Telegram MTProto - client API.
 #
-# The layer other code (dlrom's NSWTL bot source, the CLI glue) talks to. It owns connection
+# The layer other code (the rom tool's NSWTL bot source, the telegram command) talks to. It owns connection
 # reuse per DC, auth keys, DC migration, flood waits and the simplified message objects; it
 # knows nothing about login prompts (TgAuth.ps1) or the wire (TgTransport.ps1).
 #
