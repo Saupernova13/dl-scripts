@@ -6,7 +6,7 @@ function Get-RomProtectedPath {
     # The working and staging folders of every rom job that is not completed.
     [CmdletBinding()]
     [OutputType([string[]])]
-    param([Parameter(Mandatory)][object[]]$Job)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Job)
 
     $paths = @()
     foreach ($job in $Job) {

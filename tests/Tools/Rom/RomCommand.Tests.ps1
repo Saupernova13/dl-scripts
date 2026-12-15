@@ -212,6 +212,12 @@ Describe 'The rom cleaner' {
         Mock -ModuleName DlScripts Get-RomRoot { $global:RomLib }
     }
 
+    It 'has nothing to offer when there are no jobs, no folders and no caches' {
+        $old = $env:DL_DATA_HOME
+        $env:DL_DATA_HOME = Join-Path $script:Root 'empty-data'
+        try { @(InModuleScope DlScripts { Get-RomCleanTarget }).Count | Should -Be 0 } finally { $env:DL_DATA_HOME = $old }
+    }
+
     It 'offers dead working folders and caches, and keeps those of a job that is not completed' {
         $targets = InModuleScope DlScripts {
             $running = New-DlJob -Tool 'rom' -Title 'R' -Destination (Join-Path $global:RomLib 'ps2') -Unit bytes -State @{ savePath = (Join-Path (Join-Path $global:RomLib '.dl-rom-torrent') 'ps2') }
