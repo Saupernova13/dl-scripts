@@ -60,10 +60,12 @@ function Get-DlOptionLine {
         if (-not $spec.IsSwitch) {
             $flag += ' <' + $spec.Type.Name.ToLowerInvariant() + '>'
         }
+        $text = Get-DlOptionHelp -Help $Help -ParameterName $spec.Name
+        # In the description, not the flag: a long list would set the width of the whole flag column.
         if ($spec.ValidValues) {
-            $flag += ' (' + ($spec.ValidValues -join '|') + ')'
+            $text = ("$text Values: " + ($spec.ValidValues -join '|')).Trim()
         }
-        $options += , @($flag, (Get-DlOptionHelp -Help $Help -ParameterName $spec.Name))
+        $options += , @($flag, $text)
     }
     $options += $script:DL_GLOBAL_OPTION_HELP
     $width = ($options | ForEach-Object { $_[0].Length } | Measure-Object -Maximum).Maximum
