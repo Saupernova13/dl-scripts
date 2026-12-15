@@ -55,6 +55,17 @@ Describe 'Job store' {
             $job.progress.etaSec | Should -Be 10
         }
 
+        It 'estimates speed and ETA for a file over 2 GiB' {
+            $job = InModuleScope DlScripts { New-DlJob -Tool 'a' -Title 't' -Destination 'd' -Unit bytes -Total ([double]37846699548) }
+            InModuleScope DlScripts -Parameters @{ Job = $job; Clock = $clock } {
+                Update-DlJobProgress -Job $Job -Done 0 -Force
+                $Clock.Now = $Clock.Now.AddSeconds(1)
+                Update-DlJobProgress -Job $Job -Done 25593131951 -Force
+            }
+            $job.progress.speedBps | Should -Be 25593131951
+            $job.progress.etaSec | Should -Be 1
+        }
+
         It 'smooths the speed with a moving average' {
             $job = $script:Job
             InModuleScope DlScripts -Parameters @{ Job = $job; Clock = $clock } {

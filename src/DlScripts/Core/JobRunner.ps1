@@ -50,7 +50,8 @@ function Set-DlJobDone {
     if ($progress.unit -eq 'bytes' -and $null -ne $sample.At) {
         $elapsed = ($Now - $sample.At).TotalSeconds
         if ($elapsed -gt 0) {
-            $instant = [Math]::Max(0, ($Done - $sample.Done) / $elapsed)
+            # [double]0: with an int first argument PowerShell picks Max(int, int), which throws past 2 GiB.
+            $instant = [Math]::Max([double]0, ($Done - $sample.Done) / $elapsed)
             $progress.speedBps = [long](Get-DlEmaSpeed -Previous $progress.speedBps -Instant $instant -Elapsed $elapsed)
         }
     }
@@ -107,7 +108,7 @@ function Update-DlJobProgress {
     if ($PSBoundParameters.ContainsKey('Message')) { $Job.message = $Message }
     $progress.etaSec = $null
     if ($progress.total -gt 0 -and $progress.speedBps -gt 0) {
-        $progress.etaSec = [int][Math]::Ceiling([Math]::Max(0, $progress.total - $progress.done) / $progress.speedBps)
+        $progress.etaSec = [int][Math]::Ceiling([Math]::Max([double]0, $progress.total - $progress.done) / $progress.speedBps)
     }
     Save-DlJobThrottled -Job $Job -Now $now -Force:$Force
 }
