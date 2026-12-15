@@ -156,9 +156,9 @@ bounces the Deck back to Game Mode.
 ## Cleaning up
 
 `dl clean --list` shows, `dl clean` removes: interrupted working folders in `<data root>\rom-work`, leftovers in
-`<root>\.dl-rom-torrent`, the saved `rom-debug.html` and the caches `cache\ps2-index.json` and
-`cache\ps2-gamedb.json` (rebuilt on demand). It never touches the working or staging folder of a job that is not
-completed (running, orphaned or failed and resumable); `--all` also removes finished job records and logs of every
+`<root>\.dl-rom-torrent`, the bots' `.torrent` files in `<data root>\telegram\torrents`, the saved `rom-debug.html`
+and the caches `cache\ps2-index.json` and `cache\ps2-gamedb.json` (rebuilt on demand). It never touches the working
+or staging folder or the `.torrent` of a job that is not completed (running, orphaned or failed and resumable); `--all` also removes finished job records and logs of every
 tool, never a running job.
 
 ## PS2 archive index

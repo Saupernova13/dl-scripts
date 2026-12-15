@@ -235,4 +235,19 @@ Describe 'The rom cleaner' {
         ($targets | Where-Object { $_ -like '*.dl-rom-torrent*ps2' }).Count | Should -Be 0
         ($targets | Where-Object { $_ -like '*rom-work*' -and $_ -notlike '*deadjob' }).Count | Should -Be 0
     }
+
+    It 'offers bot .torrent files of finished jobs and keeps the one a resumable job re-adds from' {
+        $targets = InModuleScope DlScripts {
+            $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $live = Join-Path $dir 'live.torrent'
+            $done = Join-Path $dir 'done.torrent'
+            foreach ($file in $live, $done) { Set-Content -LiteralPath $file -Value 'd4:infoe' }
+            $failed = New-DlJob -Tool 'rom' -Title 'F' -Destination (Join-Path $global:RomLib 'ps5') -Unit bytes -State @{ torrentFile = $live }
+            $failed.status = 'failed'; Save-DlJob -Job $failed
+            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
+        }
+        ($targets | Where-Object { $_ -like '*done.torrent' }).Count | Should -Be 1
+        ($targets | Where-Object { $_ -like '*live.torrent' }).Count | Should -Be 0
+    }
 }
