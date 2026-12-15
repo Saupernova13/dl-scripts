@@ -5,7 +5,7 @@ BeforeAll {
     $sourceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/DlScripts'
     $script:LayerNames = @('Core', 'Clients', 'Tools', 'Cli')
     $script:ClientForbidden = @('Get-DlConfig*', '*-DlJob*', 'Resolve-DlDestination')
-    $script:AllowedTopLevelCalls = @('Register-DlCommand', 'Register-DlConfigDefaults')
+    $script:AllowedTopLevelCalls = @('Register-DlCommand', 'Register-DlConfigDefaults', 'Register-DlCleaner')
 
     function Get-LayerOf {
         param([string]$Path)

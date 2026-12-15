@@ -6,6 +6,7 @@
 $script:DL_REGISTRY_CACHE = @{
     Commands       = @{}
     ConfigDefaults = [ordered]@{}
+    Cleaners       = @{}
 }
 
 function New-DlUsageError {
@@ -128,4 +129,37 @@ function Get-DlDefaultConfig {
     param()
 
     return $script:DL_REGISTRY_CACHE.ConfigDefaults
+}
+
+function Register-DlCleaner {
+    <#
+    .SYNOPSIS
+    Registers a tool's cleaner for dl clean: the function lists what the tool leaves behind (interrupted downloads, working folders, caches).
+    .DESCRIPTION
+    The function takes no parameters and returns objects with Path, Kind and Note (a folder or file the tool
+    would delete). It must never list anything a running job still uses.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Tool,
+        [Parameter(Mandatory)][string]$Function
+    )
+
+    $cleaners = $script:DL_REGISTRY_CACHE.Cleaners
+    if ($cleaners.ContainsKey($Tool)) {
+        throw "Cleaner '$Tool' is already registered."
+    }
+    $cleaners[$Tool] = $Function
+}
+
+function Get-DlCleanerList {
+    <#
+    .SYNOPSIS
+    Returns the registered cleaners as Tool and Function, sorted by tool.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $cleaners = $script:DL_REGISTRY_CACHE.Cleaners
+    return @($cleaners.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Tool = $_; Function = $cleaners[$_] } })
 }
