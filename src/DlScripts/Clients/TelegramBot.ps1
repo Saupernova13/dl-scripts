@@ -194,7 +194,7 @@ function Get-TgRomTorrent {
     if (-not $msg) { throw "The bot sent no .torrent within ${TimeoutSec}s." }
     if (-not (& $tgIsTorrent $msg)) { throw "The bot refused the download: $(($msg.text -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' ')" }
 
-    Initialize-DlDirectory -Path $OutDir
+    [void](Initialize-DlDirectory -Path $OutDir)
     $name = ConvertTo-SafeTorrentName $msg.document.file_name
     $path = Join-Path $OutDir $name
     try {
