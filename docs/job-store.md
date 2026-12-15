@@ -66,3 +66,8 @@ UTF-8 without a byte order mark. Timestamps are ISO-8601 UTC (`2026-12-14T09:30:
   appends to `<id>.log`.
 - **Retention.** `completed` and `failed` jobs older than `jobs.keepDays` (default 7) are deleted,
   with their logs, when a new job is created.
+
+## Other watchdog calls
+
+The watchdog also runs `dl.ps1 episode-folder <release name> --root <library> --json` to file loose episodes. It
+relies on `status` (`listed` or `notFound`) and `paths[0]`, so do not change that output silently.
