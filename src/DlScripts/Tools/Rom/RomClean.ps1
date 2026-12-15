@@ -1,9 +1,9 @@
-# What dl clean may delete from the rom tool: working folders of dead jobs, leftover torrent staging, the debug
-# page and rebuildable caches. A job that is not completed (running, orphaned, or failed and resumable) keeps
-# its working folder and its torrent staging folder.
+# What dl clean may delete from the rom tool: working folders of dead jobs, leftover torrent staging, saved bot
+# .torrent files, the debug page and rebuildable caches. A job that is not completed (running, orphaned, or failed
+# and resumable) keeps its working folder, its torrent staging folder and its .torrent (a resume re-adds from it).
 
 function Get-RomProtectedPath {
-    # The working and staging folders of every rom job that is not completed.
+    # The working and staging folders and the .torrent of every rom job that is not completed.
     [CmdletBinding()]
     [OutputType([string[]])]
     param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Job)
@@ -13,6 +13,7 @@ function Get-RomProtectedPath {
         if ($job.effectiveStatus -eq 'completed') { continue }
         $paths += (Get-RomWorkDir -JobId $job.id)
         if ($job.state.PSObject.Properties['savePath'] -and $job.state.savePath) { $paths += [string]$job.state.savePath }
+        if ($job.state.PSObject.Properties['torrentFile'] -and $job.state.torrentFile) { $paths += [string]$job.state.torrentFile }
     }
     return @($paths)
 }
@@ -36,6 +37,11 @@ function Get-RomCleanTarget {
             if ($protected -contains $item.FullName) { continue }
             $targets += [pscustomobject]@{ Kind = 'work'; Path = $item.FullName; Note = 'torrent staging leftover' }
         }
+    }
+    $torrents = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
+    foreach ($item in @(if (Test-Path -LiteralPath $torrents) { Get-ChildItem -LiteralPath $torrents -Filter '*.torrent' -File })) {
+        if ($protected -contains $item.FullName) { continue }
+        $targets += [pscustomobject]@{ Kind = 'work'; Path = $item.FullName; Note = 'bot .torrent of a finished download' }
     }
     $debug = Join-Path (Get-DlDataRoot) 'rom-debug.html'
     if (Test-Path -LiteralPath $debug) { $targets += [pscustomobject]@{ Kind = 'work'; Path = $debug; Note = 'saved debug page' } }
