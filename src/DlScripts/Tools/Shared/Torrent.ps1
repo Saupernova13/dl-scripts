@@ -1,13 +1,34 @@
 # The one place a tool hands a torrent to qBittorrent: tv, movie, anime, game and manga all call it.
 
-Register-DlConfigDefaults -Section 'qbittorrent' -Values @{ url = 'http://localhost:8080' }
+# An empty url means "ask qBittorrent": the Web UI port from its own settings, else 8080.
+Register-DlConfigDefaults -Section 'qbittorrent' -Values @{ url = '' }
+
+function Get-DlQBittorrentUrl {
+    <#
+    .SYNOPSIS
+    The qBittorrent Web UI address: qbittorrent.url when set, else http://localhost:<port from qBittorrent's settings>, else port 8080.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $configured = [string](Get-DlConfig -Section 'qbittorrent').url
+    if ($configured) {
+        return $configured
+    }
+    $port = Get-QBittorrentWebUiPort
+    if ($port -le 0) {
+        $port = 8080
+    }
+    return "http://localhost:$port"
+}
 
 function Add-DlTorrent {
     <#
     .SYNOPSIS
     Queues a torrent in qBittorrent, saving into -SavePath, and returns the queued result.
     .DESCRIPTION
-    Reads qbittorrent.url from config, creates the save folder, then adds the torrent. The result's
+    Reads the qBittorrent address (Get-DlQBittorrentUrl), creates the save folder, then adds the torrent. The result's
     destination is the save path; -Data adds more fields (seeders, size...) to the result.
     .PARAMETER Tool
     The command name the result belongs to.
@@ -38,7 +59,7 @@ function Add-DlTorrent {
         [hashtable]$Data = @{}
     )
 
-    $baseUrl = [string](Get-DlConfig -Section 'qbittorrent').url
+    $baseUrl = Get-DlQBittorrentUrl
     Initialize-DlDirectory -Path $SavePath | Out-Null
     $options = @{}
     if ($ContentLayout) { $options.ContentLayout = $ContentLayout }

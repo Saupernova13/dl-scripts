@@ -4,6 +4,40 @@
 $script:QBITTORRENT_ADD_PATH = '/api/v2/torrents/add'
 $script:QBITTORRENT_REJECTED_BODY = 'Fails.'
 
+function Get-QBittorrentSettingsPath {
+    # Where qBittorrent keeps its settings: %APPDATA%\qBittorrent\qBittorrent.ini, or ~/.config/qBittorrent/qBittorrent.conf.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    if (Test-DlWindows) {
+        return Join-Path $env:APPDATA 'qBittorrent\qBittorrent.ini'
+    }
+    return Join-Path (Get-DlHomeDir) '.config/qBittorrent/qBittorrent.conf'
+}
+
+function Get-QBittorrentWebUiPort {
+    <#
+    .SYNOPSIS
+    The Web UI port written in qBittorrent's settings file, or 0 when the file or the setting is missing.
+    .PARAMETER SettingsPath
+    The settings file; qBittorrent's own location by default.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param([string]$SettingsPath = (Get-QBittorrentSettingsPath))
+
+    if (-not (Test-Path -LiteralPath $SettingsPath -PathType Leaf)) {
+        return 0
+    }
+    foreach ($line in [System.IO.File]::ReadAllLines($SettingsPath)) {
+        if ($line -match '^\s*WebUI\\Port\s*=\s*(\d+)\s*$') {
+            return [int]$Matches[1]
+        }
+    }
+    return 0
+}
+
 function New-QBittorrentMultipart {
     <#
     .SYNOPSIS
