@@ -1,0 +1,210 @@
+# dl rom
+
+Finds one console game, downloads it in the background, installs it into the console's folder and adds it to
+Steam. Code: `src/DlScripts/Tools/Rom/`; clients: `Clients/RetroGameTalk.ps1`, `Clients/Telegram/`,
+`Clients/NswtlBot.ps1`, `Clients/TelegramBot.ps1`, `Clients/QBittorrent.ps1`; tests: `tests/Tools/Rom/`.
+
+```
+dl rom "Game Name" [--platform NAME] [--region NAME] [--vita emu|console|any] [--source auto|rgt|telegram]
+                   [--sort ORDER] [--list] [--pick N] [--dest PATH] [--no-extract] [--no-steam]
+dl telegram login --phone +27821234567      # sends the code
+dl telegram login --code 12345 [--password <2FA>]
+dl telegram status | logout
+dl steam-sync [--no-game-mode]              # Steam ROM Manager pass / drain of the deferred queue
+dl clean [--list] [--all]                   # also removes what dl rom leaves behind
+dl status <id> | dl jobs | dl resume <id>   # the shared job commands
+```
+
+The command never waits for a download: it returns `started` with a job id in seconds. `--list` shows the numbered
+options of the first source that has any and downloads nothing; `--pick N` takes one of them; a game already in the
+console folder is `upToDate`; nothing found is `notFound` (exit 2). A pick is validated first (`--pick` out of range
+is a usage error, exit 3).
+
+## Sources
+
+`--source auto` (default) tries, in order:
+
+1. **The Repo** (`retrogametalk.com/repo/`): search, then the game page's download links. No account is needed; the
+   members-only wall is browser JavaScript. When the page asks for a login anyway (issue #15) the run says so and
+   moves on to the next source.
+2. **The PS2 Redump archive torrent** (PS2 only, only when The Repo has nothing): one file of the archive through
+   qBittorrent. Every word of the query must appear in the title, numbers count; demos, betas and prototypes are
+   rejected; special editions (FES, Undub, Director's Cut, GOTY) are skipped unless the query names one; region order
+   is `--region`, USA, World, Europe, Japan. With no confident match it lists the closest titles for `--pick`.
+3. **The console's NSWTL Telegram bot** (`telegramFallback`): the bot is asked through the native Telegram client
+   (below); the picked result's `.torrent` goes to qBittorrent.
+
+Consoles The Repo does not carry (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to Telegram.
+`--source rgt` is The Repo only; `--source telegram` is the bot only and needs `--platform`.
+
+`--platform` takes the names in `dl rom --help` (aliases such as `nsw`, `x360` are folded in); the folder names match
+EmuDeck's layout (PS1 is `psx`, GameCube `gc`, Master System `mastersystem`, Vita `psvita`). `--region` is one of
+`usa`, `europe`, `japan`, `world`, `korea`. The default pick prefers the base game over an edition or demo, then the
+requested region, then the fewest extra words; it never returns nothing when only an edition exists (the PS2 archive
+is stricter).
+
+### PS Vita: two builds of every game
+
+| Marker in the file name | Runs on | Installed |
+|---|---|---|
+| `[Vita3K]` | the Vita3K emulator | as the downloaded `.zip`, never unpacked (Vita3K imports the zip) |
+| `[NoNpDrm]` | a modded Vita | unpacked like any other ROM |
+
+`--vita emu` (default, `rom.vitaBuild`), `console` or `any`. Without `--platform`, `--vita` implies the Vita
+catalogue. When the build asked for does not exist the other one is taken with a warning; whether the zip is kept
+follows the file actually chosen. Extra files that are not the game (`AR Cards.zip`) are dropped. The Telegram bot
+only serves NoNpDrm builds: `--vita emu` there proceeds with a warning and records `build: console`.
+
+## Where ROMs are installed
+
+`--dest`, then `destinations.rom`, then EmuDeck's `romsPath` (read from `%APPDATA%\EmuDeck\settings.ps1` or
+`~/emudeck/settings.sh`) when that folder exists, then the drive registry (`rom_path` in `drive-meta.json`) and the
+home fallback (`Resolve-DlDestination -Media rom`). The ROM goes to `<root>\<console folder>`.
+
+Web downloads stage under `<data root>\rom-work\<jobId>`. Torrents stage under `<root>\.dl-rom-torrent\<folder>`,
+beside the ROMs, so the final move is a rename. A name is cleaned of characters that break Steam launch commands.
+
+## The job
+
+`dl rom` creates a job (tool `rom`, state `kind` = `web`, `torrent` or `telegram`) and starts the worker detached. The
+worker is `Invoke-DlRomJob` (registered with the command); `dl resume <id>` re-runs a failed or orphaned job and goes
+back to waiting on the same torrent. `dl status <id>` shows progress and, for a PS2 game, the handoff line.
+
+- **Web:** each link is downloaded with the module's HTTP engine (resumable), unpacked with 7-Zip (zip falls back to
+  .NET) by its signature, not its extension, and the ROM is filed. Done links are not fetched again on a resume. One
+  failed link fails the job with the name of the link.
+- **Torrent (PS2 archive):** the torrent is added stopped, only the one file is selected, and the entry is removed
+  afterwards (data kept). A torrent qBittorrent already had only gets that file's priority raised, the file is
+  copied, and the entry is never touched.
+- **Telegram:** qBittorrent must be running with its Web UI enabled (the job does not start it; the job fails with
+  `qBittorrent is not reachable` and `dl resume` retries). The worker waits for the whole torrent; it fails on the
+  `error`/`missingFiles` state, when the torrent is removed, after `telegramStallTimeoutSec` without new bytes
+  (`stalled: no progress for ...`) or at `telegramTorrentTimeoutSec`. A stalled torrent stays in qBittorrent. A torrent
+  the job added is removed from qBittorrent (data kept) before the content is moved into place, so nothing seeds; a
+  torrent qBittorrent already had is copied and left alone.
+- **Steam:** the console folder is added to Steam unless `--no-steam`, `rom.steamSync` is off or the console has no
+  Steam parser. A failure is only a warning.
+- **Result:** `Installed: <path>`, or `Installed - manual step: <note>`. When nothing could be installed the job
+  fails with the reason and the data stays in staging (never deleted by the job).
+
+### Where each console's torrent is filed
+
+Rules per console folder (`Tools/Rom/RomTorrentInstall.ps1`); anything not listed uses the generic rule.
+
+| Folder | Strategy | Result | Steam |
+|---|---|---|---|
+| `switch` | folder | A folder (base, updates, DLC) moves whole to `switch\<Title>\`; a lone `.nsp/.xci/.nsz/.xcz` is filed flat. | yes |
+| `n3ds` | files | `.3ds .cci .cxi .3dsx .app .cia` flat in `n3ds\`, archives unpacked; a `.cia`-only torrent carries a note (install it in Azahar). | yes |
+| `ps3` | gamedir | The shallowest folder holding `PS3_GAME` becomes `ps3\<Title>.ps3\`; only a `.pkg`/`.iso` is kept as a manual step. | extracted game only |
+| `xbox360` | files | `.iso/.xex` flat; otherwise a GOD/XBLA folder in `xbox360\xbla\<Title>\`. | yes |
+| `xbox` | files | `.iso` flat. | yes |
+| `wiiu` | files | `.wua .wux .wud .iso` flat; otherwise the folder holding `code\*.rpx` in `wiiu\<Title>\`. | yes |
+| `psvita` | manual | Kept in `psvita\<Title>\` with a note (install in Vita3K or copy `app\<TITLEID>` to `ux0:app`). | no |
+| `ps4` | manual | Kept with a note (install the `.pkg` in shadPS4). | no |
+| `ps5` | manual | Kept for reference. | no |
+| other | generic | One file or archive goes through the web filing; a folder with one archive uses it, else a `.cue` with its `.bin`s, else the largest ROM. | yes |
+
+A destination that already exists is never overwritten: the new one is named `<Title> (2)`.
+
+### PS2 handoff
+
+When a PS2 game finishes, the job records a line for the texture tool:
+
+```
+[HANDOFF] platform=ps2 serial=SLUS-21569 title="Shin Megami Tensei - Persona 3" texturecmd=dlps2tex "SLUS-21569"
+```
+
+The serial comes from PCSX2's `GameIndex.yaml` (`rom.ps2GameIndexPath`, else auto-detected); the parsed index is
+cached in `<data root>\cache\ps2-gamedb.json`.
+
+## The Telegram account
+
+`Clients/Telegram/` is a user-account MTProto client written in PowerShell on the .NET BCL alone (TL layer 233). The
+API id and hash come from the credential store: create an app at https://my.telegram.org, then
+`dl credential set telegram` (user name = API id, password = API hash). Login is two steps so an agent can drive it:
+`dl telegram login --phone +27...`, then `dl telegram login --code <code>` (add `--password` for two-step
+verification). `dl telegram status` exits 2 when nobody is logged in. The session (auth keys, user id) lives in
+`<data root>\telegram\session.json`, readable by the current user only; it is the account: never share it.
+
+The bots do not share one layout (`Title [size]`, a multi-line `Title / Size: / Download:` block, a size-less form);
+the parser reads all of them. Search is fuzzy; the bot pages long lists (12 per page) and the next page is read only
+while no entry holds every word of the query, up to `telegramMaxPages` (`--list` reads them all). Messages are sent
+at a human pace (`telegramMinSendGapSec`) and never repeated. A subscription gate or rate limit is reported in the
+bot's own words. A bot is chosen per console; `telegramBots` overrides the built-in table, e.g.
+`{ "ps4": "PS4_libr_bot" }`.
+
+## Steam and the Steam Deck
+
+Steam ROM Manager (SRM) does the adding; nothing writes a Steam shortcut itself, so running SRM later updates instead
+of duplicating. `srm-wrapper` is preferred when on `PATH` (`rom.srmWrapperCmd`), else the built-in driver finds
+`srm.exe` (`rom.srmExe`, EmuDeck's `toolsPath`, `PATH`), enables the console's parser when `rom.srmEnableParser` is on,
+and follows `rom.srmRestartSteam` (`auto`, `never`, `always`).
+
+SRM cannot write the library from Game Mode: Steam is the session and adding while it runs drops categories. So the
+download happens in Game Mode and only the Steam step borrows the desktop for about a minute (`steamos-session-select
+plasma`, then back to `gamescope`, also when the sync failed). **Leaving Game Mode closes a running game**: use
+`--no-steam` to download without touching the session, then `dl steam-sync` when done playing. When the session will
+not switch (or `rom.srmAutoSwitchSession` is false) the sync is queued in `<data root>\srm-queue` and drained by `dl
+steam-sync`; with an empty queue it runs one full SRM pass. In Game Mode `dl steam-sync` refuses (status `failed`)
+unless it can borrow the desktop, so the queue is never emptied by an add that would lose categories.
+
+The Deck's Desktop Mode autostart entry runs the queue when you arrive on the desktop (only when something is
+queued): `bin/dl-install-autostart` installs it (`--remove`, `--status`), `bin/dl-steam-sync-autostart` is the body
+(logs to `~/.local/share/dlScripts/sync-steam.log`). It passes `--no-game-mode` so arriving on the desktop never
+bounces the Deck back to Game Mode.
+
+## Cleaning up
+
+`dl clean --list` shows, `dl clean` removes: interrupted working folders in `<data root>\rom-work`, leftovers in
+`<root>\.dl-rom-torrent`, the saved `rom-debug.html` and the caches `cache\ps2-index.json` and
+`cache\ps2-gamedb.json` (rebuilt on demand). It never touches the working or staging folder of a job that is not
+completed (running, orphaned or failed and resumable); `--all` also removes finished job records and logs of every
+tool, never a running job.
+
+## PS2 archive index
+
+The Redump torrent ships as `Tools/Rom/data/ps2-redump.torrent` (`rom.ps2TorrentPath` overrides it). The file list is
+read into `<data root>\cache\ps2-index.json` with the module's own bencode reader, and rebuilt when the cache is
+missing or its infohash differs from the torrent's. No Python is involved.
+
+## Configuration (`rom` section, `dl config`)
+
+| Key | Meaning |
+|---|---|
+| `maxResults` | Options shown by `--list` (10). |
+| `vitaBuild` | Default Vita build (`emu`). |
+| `steamSync` | Add finished ROMs to Steam (`true`). |
+| `srmExe`, `srmWrapperCmd` | Paths to SRM and `srm-wrapper`; blank auto-detects. |
+| `srmRestartSteam` | `auto`, `never` or `always` (`auto`). |
+| `srmEnableParser` | Enable a disabled SRM parser for the console folder (`true`). |
+| `srmDeferInGameMode`, `srmAutoSwitchSession`, `srmReturnToGameMode` | Deck Game Mode behaviour (queue, borrow the desktop, return afterwards). |
+| `ps2TorrentEnabled`, `ps2TorrentPath`, `ps2TorrentTimeoutSec` | The PS2 archive source (`true`, bundled, `14400`). |
+| `ps2GameIndexPath` | PCSX2 `GameIndex.yaml` for the handoff serial; blank auto-detects. |
+| `telegramBots` | Per-console bot overrides (empty). |
+| `telegramFallback` | Retry a failed Repo search on Telegram (`true`). |
+| `telegramReplyTimeoutSec`, `telegramMinSendGapSec`, `telegramMaxPages` | Bot conversation pacing (`30`, `3`, `4`). |
+| `telegramTorrentTimeoutSec`, `telegramStallTimeoutSec` | Torrent wait limits (`86400`, `3600`). |
+
+The qBittorrent address is the shared `qbittorrent.url` (blank autodetects the Web UI port from qBittorrent's own
+settings, then `http://localhost:8080`); qBittorrent has no login here, so no credential is used.
+
+## Dropped from the old dlrom
+
+`--wait`, `--interactive`, `--dry-run` (use `--list`), `--status/--jobs/--resume` (use `dl status/jobs/resume`),
+`--verbose/--quiet` (global flags), `--no-torrent`, `--torrent-pick` (use `--source` and `--pick`), the Motrix/AB
+Download Manager/aria2c/curl/BITS download backends (one HTTP engine), the Python index builder, the config keys
+`romsBase`, `tempDir`, `jobKeepDays`, `abPort`, `abDownloadDir`, `abTimeoutSec`, `motrixRpcUrl`, `qbitHost`,
+`qbitUser`, `qbitPass`, `ps2TorrentIndexPath`, `ps2TorrentStaging`, `telegramApiId`, `telegramApiHash`,
+`telegramAutoResume`, and the cdromance leftovers.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `Telegram is not set up` | Store the API id and hash: `dl credential set telegram`. |
+| `Telegram is not logged in` | `dl telegram login --phone +<number>` then `--code`. |
+| `qBittorrent's Web UI is not reachable` | Start qBittorrent and enable Tools > Options > Web UI, or set `qbittorrent.url`. |
+| A Telegram job `stalled` | The torrent has no seeds right now; it stays in qBittorrent. `dl resume <id>` waits again. |
+| The Repo run reports a login wall | The site changed its rules (issue #15); the run falls through to the next source. |
+| A Vita game will not run | Wrong build: Vita3K takes the zip, a console takes NoNpDrm. Use `--vita`. |
+| Steam does not show the game | Run `dl steam-sync`; on a Deck check the queue in `~/.local/share/dlScripts/srm-queue`. |
