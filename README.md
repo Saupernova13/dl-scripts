@@ -310,6 +310,11 @@ dl clean --all    # also clear finished job records and logs
 
 It never deletes anything a running or resumable job is using.
 
+**Where a release is filed.** `dl episode-folder <release name> --root <library> [--anime] [--json]` prints the show
+folder the release belongs in (`<library>\<Show>\Season NN`, or `<library>\<Show>` for a complete series or with
+`--anime`), reusing an existing folder such as `Show (2021)`. It creates nothing; `notFound` (exit 2) means no show
+name could be read. The sys-mon watchdog uses it to file loose episodes.
+
 **Telegram.** `dl telegram login --phone +<number>` then `--code <code>` (`--password` for two-step
 verification); `dl telegram status` and `logout`.
 
