@@ -1,5 +1,4 @@
 # Telegram MTProto - the encrypted RPC loop: send, read service messages, retry.
-# shortcut: parsed server objects omit absent optional fields, so every function here runs with strict mode off, as the code was proven; make the reads strict-safe when this file is next reworked.
 #
 # Depends on TgNative, TgSchema, TgCodec, TgCrypto, TgTransport.
 
@@ -9,7 +8,6 @@
 # advance the counter; service messages (acks) take an even one. Returns the msg_id.
 function Send-TgEncrypted {
     param($Conn, [byte[]]$Body, [bool]$Content = $true)
-    Set-StrictMode -Off
     $msgId = New-TgMsgId $Conn
     $seqNo = $Conn.Seq * 2
     if ($Content) { $seqNo += 1; $Conn.Seq++ }
@@ -31,7 +29,6 @@ function Send-TgEncrypted {
 # from some other session (stale, safe to skip).
 function Receive-TgEncrypted {
     param($Conn)
-    Set-StrictMode -Off
     $pkt = Receive-TgPacket $Conn
     if ($pkt.Length -lt 24 + 32 -or (($pkt.Length - 24) % 16) -ne 0) {
         throw (New-TgException 'Telegram sent a malformed encrypted packet.')
@@ -57,7 +54,6 @@ function Receive-TgEncrypted {
 # Tell the server we have these (content-related) messages, so it stops retransmitting them.
 function Send-TgAcks {
     param($Conn, $MsgIds)
-    Set-StrictMode -Off
     $ids = @($MsgIds)
     if ($ids.Count -eq 0) { return }
     $body = ConvertTo-TlBytes ([ordered]@{ _ = 'msgs_ack'; msg_ids = [long[]]$ids })
@@ -74,7 +70,6 @@ function Send-TgAcks {
 #                 = @{Kind='resend'}   salt/time/seq fixed - send the request again
 function Read-TgServerMessage {
     param($Conn, $State, [long]$MsgId, [int]$SeqNo, [byte[]]$Body)
-    Set-StrictMode -Off
     Initialize-TgNative
     if ($Body.Length -lt 4) { return }
     if ($SeqNo -band 1) { [void]$State.Acks.Add($MsgId) }
@@ -147,7 +142,6 @@ function Read-TgServerMessage {
 # Wait for the answer to $ReqMsgId. Returns the Outcome hashtable.
 function Wait-TgOutcome {
     param($Conn, [long]$ReqMsgId, [string]$ResultType, [int]$DeadlineSec = 90)
-    Set-StrictMode -Off
     $state = @{ ReqMsgId = $ReqMsgId; ResultType = $ResultType; Outcome = $null; Acks = (New-Object System.Collections.ArrayList) }
     $deadline = [DateTime]::UtcNow.AddSeconds($DeadlineSec)
     while ($null -eq $state.Outcome) {
@@ -173,7 +167,6 @@ function Invoke-TgRpc {
         [int]$DeadlineSec = 90,
         [int]$MaxResends = 6
     )
-    Set-StrictMode -Off
     if (-not $Conn.AuthKey) { throw (New-TgException 'Connection has no auth key.') }
     if (-not $ResultType) {
         $c = Get-TlConstructor $Query._
@@ -206,7 +199,6 @@ function Invoke-TgRpc {
 # $script:TG_API_ID, set by Set-TgCredentials.
 function New-TgInitWrapper {
     param($Query)
-    Set-StrictMode -Off
     if (-not $script:TG_API_ID) { throw (New-TgException 'Telegram api_id is not configured.') }
     $os = if (Test-DlWindows) { 'Windows' } else { 'Linux' }
     return [ordered]@{

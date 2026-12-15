@@ -1,5 +1,4 @@
 # Telegram MTProto - client API.
-# shortcut: parsed server objects omit absent optional fields, so every function here runs with strict mode off, as the code was proven; make the reads strict-safe when this file is next reworked.
 #
 # The layer other code (dlrom's NSWTL bot source, the CLI glue) talks to. It owns connection
 # reuse per DC, auth keys, DC migration, flood waits and the simplified message objects; it
@@ -22,7 +21,6 @@ $script:TG_CHUNK      = 512 * 1024
 # Addresses to try for a DC: what help.getConfig taught us, then the built-in list.
 function Get-TgDcAddresses {
     param([int]$Dc)
-    Set-StrictMode -Off
     $s = Get-TgSession
     $list = @()
     $learned = $s.dcAddresses[[string]$Dc]
@@ -34,7 +32,6 @@ function Get-TgDcAddresses {
 
 function Open-TgDcSocket {
     param([int]$Dc)
-    Set-StrictMode -Off
     $lastError = $null
     foreach ($addr in (Get-TgDcAddresses $Dc)) {
         try { return (Open-TgConnection -Dc $Dc -HostName $addr -Port $script:TG_PORT) }
@@ -47,7 +44,6 @@ function Open-TgDcSocket {
 # -Authorize: for a DC other than home, make sure the logged-in account is imported there.
 function Get-TgConnection {
     param([int]$Dc, [switch]$Authorize, [switch]$ForceNewKey)
-    Set-StrictMode -Off
 
     $existing = $script:TG_CONNS[$Dc]
     if ($existing -and $existing.Client -and $existing.Client.Connected -and -not $ForceNewKey) {
@@ -76,7 +72,6 @@ function Get-TgConnection {
 # Move the logged-in account onto another DC's key (needed before downloading from it).
 function Confirm-TgDcAuthorized {
     param([int]$Dc, $Conn)
-    Set-StrictMode -Off
     $s = Get-TgSession
     if (-not $s.userId -or $Dc -eq $s.dcId) { return }
     $entry = Get-TgDcEntry $Dc
@@ -90,7 +85,6 @@ function Confirm-TgDcAuthorized {
 # Load the session and make sure the home DC has a working auth key. Returns the connection.
 function Connect-Telegram {
     param([int]$Dc = 0)
-    Set-StrictMode -Off
     Assert-TgCredentials
     $s = Get-TgSession
     if ($Dc -le 0) { $Dc = if ($s.dcId) { [int]$s.dcId } else { $script:TG_DEFAULT_DC } }
@@ -101,14 +95,12 @@ function Connect-Telegram {
 
 # Drop every open socket (keys stay on disk).
 function Disconnect-Telegram {
-    Set-StrictMode -Off
     foreach ($c in @($script:TG_CONNS.Values)) { Close-TgConnection $c }
     $script:TG_CONNS = @{}
 }
 
 # Refresh the DC address table from help.getConfig. Best effort.
 function Update-TgDcAddresses {
-    Set-StrictMode -Off
     try {
         $cfg = Invoke-TgApi ([ordered]@{ _ = 'help.getConfig' })
         $s = Get-TgSession
@@ -139,7 +131,6 @@ function Invoke-TgApi {
         [switch]$NoAuthorize,
         [int]$MaxFloodSleepSec = 60
     )
-    Set-StrictMode -Off
     $s = Get-TgSession
     $isHome = ($Dc -le 0)
     if ($isHome) { $Dc = if ($s.dcId) { [int]$s.dcId } else { $script:TG_DEFAULT_DC } }
@@ -198,7 +189,6 @@ function Invoke-TgApi {
 # Turn a cached peer record into an input peer object.
 function ConvertTo-TgInputPeer {
     param($Record)
-    Set-StrictMode -Off
     switch ($Record.type) {
         'user'    { return [ordered]@{ _ = 'inputPeerUser';    user_id = (ConvertTo-TlInt64 $Record.id);    access_hash = (ConvertTo-TlInt64 $Record.accessHash) } }
         'channel' { return [ordered]@{ _ = 'inputPeerChannel'; channel_id = (ConvertTo-TlInt64 $Record.id); access_hash = (ConvertTo-TlInt64 $Record.accessHash) } }
@@ -211,7 +201,6 @@ function ConvertTo-TgInputPeer {
 # The access_hash is cached in the session, so a bot is resolved over the network once.
 function Resolve-TgPeer {
     param([Parameter(Mandatory)][string]$Username, [switch]$Refresh)
-    Set-StrictMode -Off
     $name = $Username.Trim().TrimStart('@')
     $key  = $name.ToLowerInvariant()
     $s = Get-TgSession
@@ -240,12 +229,11 @@ function Resolve-TgPeer {
 # --- messages ----------------------------------------------------------------------------------------------------------------
 
 function New-TgRandomId {
-    Set-StrictMode -Off; return [BitConverter]::ToInt64((New-TgRandomBytes 8), 0) }
+    return [BitConverter]::ToInt64((New-TgRandomBytes 8), 0) }
 
 # Pull the id of the message we just sent out of whichever Updates shape came back.
 function Get-TgSentMessageId {
     param($Updates, [long]$RandomId)
-    Set-StrictMode -Off
     if ($Updates._ -eq 'updateShortSentMessage') { return [int]$Updates.id }
     foreach ($u in @($Updates.updates)) {
         if ($u._ -eq 'updateMessageID' -and $u.random_id -eq $RandomId) { return [int]$u.id }
@@ -263,7 +251,6 @@ function Send-TgMessage {
         [Parameter(Mandatory)][string]$Text,
         [switch]$NoWebPage
     )
-    Set-StrictMode -Off
     $rid = New-TgRandomId
     $q = [ordered]@{ _ = 'messages.sendMessage'; peer = $Peer; message = $Text; random_id = $rid }
     if ($NoWebPage) { $q.no_webpage = $true }
@@ -275,7 +262,6 @@ function Send-TgMessage {
 # markup, media, anything else).
 function ConvertTo-TgSimpleMessage {
     param($Message)
-    Set-StrictMode -Off
     $doc = $null
     if ($Message.media -and $Message.media._ -eq 'messageMediaDocument' -and $Message.media.document -and $Message.media.document._ -eq 'document') {
         $d = $Message.media.document
@@ -307,7 +293,6 @@ function Get-TgHistory {
         [int]$Limit = 20,
         [int]$MinId = 0
     )
-    Set-StrictMode -Off
     $r = Invoke-TgApi ([ordered]@{
         _ = 'messages.getHistory'; peer = $Peer; offset_id = 0; offset_date = 0; add_offset = 0
         limit = $Limit; max_id = 0; min_id = $MinId; hash = [long]0
@@ -332,7 +317,6 @@ function Wait-TgReply {
         [scriptblock]$Predicate = { $true },
         [double]$PollSec = 1.5
     )
-    Set-StrictMode -Off
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     while ($true) {
         $msgs = Get-TgHistory -Peer $Peer -Limit 20 -MinId $AfterId
@@ -356,7 +340,6 @@ function Save-TgDocument {
         [Parameter(Mandatory)][string]$Path,
         [scriptblock]$OnProgress = $null
     )
-    Set-StrictMode -Off
     $total = [long]$Document.size
     $dc = [int]$Document.dc_id
     $location = [ordered]@{

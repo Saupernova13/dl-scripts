@@ -1,5 +1,4 @@
 # Telegram MTProto - TCP transport, wire constants, errors and message ids.
-# shortcut: parsed server objects omit absent optional fields, so every function here runs with strict mode off, as the code was proven; make the reads strict-safe when this file is next reworked.
 #
 # One connection = one TCP socket to one DC = one auth key = one session. The transport is the
 # "intermediate" one: a 0xeeeeeeee marker once, then every packet as a 4-byte little-endian
@@ -47,7 +46,6 @@ $script:TG_PORT = 443
 # instead of parsing the message.
 function New-TgException {
     param([string]$Message, [hashtable]$Data = @{})
-    Set-StrictMode -Off
     $ex = New-Object System.Exception $Message
     foreach ($k in $Data.Keys) { $ex.Data[$k] = $Data[$k] }
     return $ex
@@ -55,7 +53,6 @@ function New-TgException {
 
 function Get-TgErrorInfo {
     param($ErrorRecord)
-    Set-StrictMode -Off
     $ex = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
     return @{
         Code    = $ex.Data['tgCode']
@@ -67,13 +64,12 @@ function Get-TgErrorInfo {
 # --- time and ids ---------------------------------------------------------------------------------
 
 function Get-TgUnixTime {
-    Set-StrictMode -Off; return [long][math]::Floor(([DateTime]::UtcNow - $script:TG_EPOCH).TotalSeconds) }
+    return [long][math]::Floor(([DateTime]::UtcNow - $script:TG_EPOCH).TotalSeconds) }
 
 # Client message ids: server-corrected unix time in the high 32 bits, sub-second in the low,
 # divisible by 4, strictly increasing within a connection.
 function New-TgMsgId {
     param($Conn)
-    Set-StrictMode -Off
     $ms  = ([DateTime]::UtcNow - $script:TG_EPOCH).TotalMilliseconds
     $sec = [long][math]::Floor($ms / 1000) + [long]$Conn.TimeOffset
     $frac = [long](($ms % 1000) * 4294967.296)
@@ -87,7 +83,6 @@ function New-TgMsgId {
 
 function Read-TgExact {
     param($Stream, [int]$Count)
-    Set-StrictMode -Off
     $buf = New-Object byte[] $Count
     $got = 0
     while ($got -lt $Count) {
@@ -105,7 +100,6 @@ function Read-TgExact {
 # Open the TCP connection and send the transport marker.
 function Open-TgConnection {
     param([int]$Dc, [string]$HostName, [int]$Port = 443, [int]$TimeoutSec = 20, [int]$ReadTimeoutSec = 30)
-    Set-StrictMode -Off
     $client = New-Object System.Net.Sockets.TcpClient
     $client.NoDelay = $true
     $iar = $client.BeginConnect($HostName, $Port, $null, $null)
@@ -132,7 +126,6 @@ function Open-TgConnection {
 
 function Close-TgConnection {
     param($Conn)
-    Set-StrictMode -Off
     if (-not $Conn) { return }
     try { if ($Conn.Stream) { $Conn.Stream.Dispose() } } catch { }
     try { if ($Conn.Client) { $Conn.Client.Close() } } catch { }
@@ -141,14 +134,12 @@ function Close-TgConnection {
 
 function Send-TgPacket {
     param($Conn, [byte[]]$Payload)
-    Set-StrictMode -Off
     $frame = Join-TgBytes ([BitConverter]::GetBytes([int]$Payload.Length)) $Payload
     $Conn.Stream.Write($frame, 0, $frame.Length)
 }
 
 function Receive-TgPacket {
     param($Conn)
-    Set-StrictMode -Off
     $len = [BitConverter]::ToInt32((Read-TgExact $Conn.Stream 4), 0)
     if ($len -lt 0 -or $len -gt 0x1000000) { throw (New-TgException "Telegram sent an implausible packet length ($len)." @{ tgTransport = 'framing' }) }
     $payload = Read-TgExact $Conn.Stream $len

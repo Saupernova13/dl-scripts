@@ -86,14 +86,14 @@ Describe 'TL codec' {
         $r.random_id | Should -Be ([long]::MinValue)
         $r.entities.Count | Should -Be 1
         $r.entities[0]._ | Should -Be 'messageEntityBold'
-        $r.Contains('reply_to') | Should -BeFalse
+        $r.reply_to | Should -BeNullOrEmpty
     }
-    It 'omits a conditional field and clears its bit when absent' {
+    It 'clears the bit of an absent conditional field and reads it back as null or false' {
         $r = ConvertFrom-TlBytes (ConvertTo-TlBytes ([ordered]@{ _ = 'upload.getFile'
             location = @{ _ = 'inputPeerPhotoFileLocation'; peer = @{ _ = 'inputPeerSelf' }; photo_id = [long]1 }
             offset = [long]0; limit = 4096 }))
         $r.flags | Should -Be 0
-        $r.Contains('precise') | Should -BeFalse
+        $r.precise | Should -BeFalse
     }
     It 'pads strings and bytes across the 254 length boundary' {
         foreach ($n in 0, 1, 2, 3, 4, 5, 253, 254, 255, 256, 300, 1000) {
@@ -543,11 +543,11 @@ Describe 'Telegram client' {
         It 'simplifies history messages including document metadata' {
             Mock -ModuleName DlScripts Invoke-TgApi {
                 return @{ _ = 'messages.messages'; chats = @(); users = @(); messages = @(
-                    @{ _ = 'message'; id = 12; date = 1700000000; out = $false; message = 'file'
+                    @{ _ = 'message'; id = 12; date = 1700000000; out = $false; message = 'file'; entities = @(); reply_markup = $null
                         media = @{ _ = 'messageMediaDocument'; document = @{ _ = 'document'; id = [long]1; access_hash = [long]2
                             file_reference = [byte[]](1, 2); dc_id = 4; size = [long]1000; mime_type = 'application/zip'
                             attributes = @(@{ _ = 'documentAttributeFilename'; file_name = 'game.zip' }) } } }
-                    @{ _ = 'message'; id = 11; date = 1700000000; out = $true; message = 'mine' }
+                    @{ _ = 'message'; id = 11; date = 1700000000; out = $true; message = 'mine'; entities = @(); reply_markup = $null; media = $null }
                     @{ _ = 'messageService'; id = 10 }) }
             }
             $h = @(Get-TgHistory -Peer @{ _ = 'inputPeerSelf' } -Limit 5)

@@ -262,7 +262,12 @@ function Read-TlConstructor {
         }
         if ($f.FlagField) {
             $word = $flagWords[$f.FlagField]
-            if (-not ($word -band (1 -shl $f.Bit))) { continue }
+            # Every field the schema defines is present on the result, so readers are safe under
+            # strict mode: a flag-gated field whose flag is clear is $null (a `true` flag, $false).
+            if (-not ($word -band (1 -shl $f.Bit))) {
+                $obj[$f.Name] = if ($f.Info.Kind -eq 'true') { $false } else { $null }
+                continue
+            }
             if ($f.Info.Kind -eq 'true') { $obj[$f.Name] = $true; continue }
         }
         $obj[$f.Name] = Read-TlValue $Reader $f.Info

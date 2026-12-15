@@ -1,5 +1,4 @@
 # Telegram MTProto - the auth key handshake: unencrypted messages and the DH key exchange.
-# shortcut: parsed server objects omit absent optional fields, so every function here runs with strict mode off, as the code was proven; make the reads strict-safe when this file is next reworked.
 #
 # Depends on TgNative, TgSchema, TgCodec, TgCrypto, TgTransport.
 
@@ -7,7 +6,6 @@
 
 function Invoke-TgPlain {
     param($Conn, $Query)
-    Set-StrictMode -Off
     $body = ConvertTo-TlBytes $Query
     $msg = Join-TgBytes (New-Object byte[] 8) ([BitConverter]::GetBytes((New-TgMsgId $Conn))) `
                         ([BitConverter]::GetBytes([int]$body.Length)) $body
@@ -23,7 +21,6 @@ function Invoke-TgPlain {
 # set_client_DH_params). Fills AuthKey / AuthKeyId / Salt / TimeOffset on $Conn.
 function New-TgAuthKey {
     param($Conn, [int]$MaxAttempts = 3)
-    Set-StrictMode -Off
 
     $lastError = $null
     for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
@@ -40,7 +37,6 @@ function New-TgAuthKey {
 
 function Invoke-TgAuthKeyExchange {
     param($Conn)
-    Set-StrictMode -Off
     Initialize-TgNative
 
     $nonce = New-TgRandomBytes 16

@@ -1,5 +1,4 @@
 # Telegram MTProto - login, status and logout.
-# shortcut: parsed server objects omit absent optional fields, so every function here runs with strict mode off, as the code was proven; make the reads strict-safe when this file is next reworked.
 #
 # Login is deliberately two separate steps so an agent can drive it without a TTY:
 #   1. Send-TgLoginCode  -Phone +27...      auth.sendCode; phone and phone_code_hash go to the session
@@ -13,7 +12,6 @@
 # Step 1: ask Telegram to send a login code. Returns @{ Phone; DeliveryType; CodeLength }.
 function Send-TgLoginCode {
     param([Parameter(Mandatory)][string]$Phone)
-    Set-StrictMode -Off
     Assert-TgCredentials
     $phone = ($Phone -replace '[\s\-()]', '')
     if ($phone -notmatch '^\+?\d{6,15}$') { throw (New-TgException "That does not look like a phone number: '$Phone'. Use international format, e.g. +27821234567.") }
@@ -45,7 +43,6 @@ function Send-TgLoginCode {
 # Record a successful auth.authorization in the session.
 function Complete-TgAuthorization {
     param($Authorization)
-    Set-StrictMode -Off
     if ($Authorization._ -eq 'auth.authorizationSignUpRequired') {
         throw (New-TgException 'This phone number has no Telegram account yet. Register it in the official app first, then log in here.')
     }
@@ -60,7 +57,6 @@ function Complete-TgAuthorization {
 # SRP half of login: account.getPassword -> proof -> auth.checkPassword.
 function Invoke-TgPasswordLogin {
     param([Parameter(Mandatory)][string]$Password)
-    Set-StrictMode -Off
     $pw = Invoke-TgApi ([ordered]@{ _ = 'account.getPassword' })
     if (-not $pw.has_password -or -not $pw.current_algo) { throw (New-TgException 'Telegram reports no 2FA password is set on this account.') }
     $algo = $pw.current_algo
@@ -76,7 +72,6 @@ function Invoke-TgPasswordLogin {
 # Throws on a wrong or expired code / password with Telegram's own error name in the message.
 function Complete-TgLogin {
     param([string]$Code = '', [string]$Password = '')
-    Set-StrictMode -Off
     Assert-TgCredentials
     $s = Get-TgSession
     [void](Connect-Telegram)
@@ -114,7 +109,6 @@ function Complete-TgLogin {
 # users.getUsers [inputUserSelf]: the logged-in user object, or $null when the key is not
 # (or no longer) authorised.
 function Get-TgSelf {
-    Set-StrictMode -Off
     try {
         $users = Invoke-TgApi ([ordered]@{ _ = 'users.getUsers'; id = @([ordered]@{ _ = 'inputUserSelf' }) })
     } catch {
@@ -129,7 +123,6 @@ function Get-TgSelf {
 
 # Status for display / JSON. Does not touch the network when there is no session.
 function Get-TgStatus {
-    Set-StrictMode -Off
     $s = Get-TgSession
     if (-not $s.userId) {
         return @{ loggedIn = $false; reason = $(if ($s.phoneCodeHash) { 'login in progress (code sent, not yet entered)' } else { 'not logged in' }) }
@@ -145,7 +138,6 @@ function Get-TgStatus {
 
 # auth.logOut (best effort) and forget the session either way.
 function Invoke-TgLogout {
-    Set-StrictMode -Off
     $s = Get-TgSession
     $remote = $false
     if ($s.userId) {
