@@ -41,7 +41,7 @@ function Add-QBittorrentTorrent {
     .SYNOPSIS
     Hands a magnet link, a .torrent URL or the bytes of a .torrent file to qBittorrent, saving into -SavePath.
     .DESCRIPTION
-    Throws when qBittorrent answers 403 (it wants a login, which is not supported yet: enable
+    Throws when qBittorrent answers 403 (it wants a login: pass -Session from Connect-QBittorrent, or enable
     "Bypass authentication for clients on localhost" in its Web UI options) or answers 200 with
     the body "Fails." (it rejected the torrent). Torrent bytes are uploaded as a multipart file part.
     .PARAMETER BaseUrl
@@ -60,6 +60,10 @@ function Add-QBittorrentTorrent {
     Comma-separated qBittorrent tags.
     .PARAMETER ContentLayout
     Original, Subfolder or NoSubfolder: whether the torrent's files get a folder of their own under -SavePath.
+    .PARAMETER Stopped
+    Add it stopped (sent as both stopped and paused, for qBittorrent 5.x and 4.x), so a file selection can be made before it starts.
+    .PARAMETER Session
+    The session from Connect-QBittorrent, when the Web UI needs a login.
     #>
     [CmdletBinding(DefaultParameterSetName = 'Uri')]
     param(
@@ -70,7 +74,9 @@ function Add-QBittorrentTorrent {
         [Parameter(Mandatory)][string]$SavePath,
         [string]$Category,
         [string]$Tags,
-        [ValidateSet('Original', 'Subfolder', 'NoSubfolder')][string]$ContentLayout
+        [ValidateSet('Original', 'Subfolder', 'NoSubfolder')][string]$ContentLayout,
+        [switch]$Stopped,
+        $Session
     )
 
     $form = @{ savepath = $SavePath }
@@ -78,17 +84,19 @@ function Add-QBittorrentTorrent {
     if ($Category) { $form.category = $Category }
     if ($Tags) { $form.tags = $Tags }
     if ($ContentLayout) { $form.contentLayout = $ContentLayout }
+    if ($Stopped) { $form.stopped = 'true'; $form.paused = 'true' }
+    $sessionArguments = if ($Session) { @{ Session = $Session } } else { @{} }
     $endpoint = $BaseUrl.TrimEnd('/') + $script:QBITTORRENT_ADD_PATH
     try {
         if ($PSCmdlet.ParameterSetName -eq 'File') {
             $multipart = New-QBittorrentMultipart -Field $form -FileBytes $TorrentBytes -FileName $TorrentName
-            $body = Invoke-DlHttp -Uri $endpoint -Method POST -BodyBytes $multipart.Bytes -ContentType $multipart.ContentType
+            $body = Invoke-DlHttp -Uri $endpoint -Method POST -BodyBytes $multipart.Bytes -ContentType $multipart.ContentType @sessionArguments
         } else {
-            $body = Invoke-DlHttp -Uri $endpoint -Method POST -Form $form
+            $body = Invoke-DlHttp -Uri $endpoint -Method POST -Form $form @sessionArguments
         }
     } catch {
         if ($_.Exception.Data.Contains('StatusCode') -and [int]$_.Exception.Data['StatusCode'] -eq 403) {
-            throw "qBittorrent at $BaseUrl wants a login. Enable 'Bypass authentication for clients on localhost' in its Web UI options (Tools > Options > Web UI)."
+            throw "qBittorrent at $BaseUrl wants a login (give the tool a 'qbittorrent' credential, or enable 'Bypass authentication for clients on localhost' in its Web UI options, Tools > Options > Web UI)."
         }
         throw
     }
@@ -96,3 +104,162 @@ function Add-QBittorrentTorrent {
         throw "qBittorrent at $BaseUrl rejected the torrent (it answered 'Fails.')."
     }
 }
+
+function Invoke-QBittorrentApi {
+    # One Web API call; returns the response text, or parsed JSON with -Json. Errors carry Data['StatusCode'].
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BaseUrl,
+        [Parameter(Mandatory)][string]$Path,
+        [ValidateSet('GET', 'POST')][string]$Method = 'GET',
+        [hashtable]$Form,
+        [switch]$Json,
+        $Session,
+        [double]$TimeoutSec = 30
+    )
+
+    $arguments = @{ Uri = $BaseUrl.TrimEnd('/') + $Path; Method = $Method; TimeoutSec = $TimeoutSec }
+    if ($Form) { $arguments.Form = $Form }
+    if ($Session) { $arguments.Session = $Session }
+    if ($Json) { $arguments.As = 'Json' }
+    return (Invoke-DlHttp @arguments)
+}
+
+function Connect-QBittorrent {
+    <#
+    .SYNOPSIS
+    Logs in to the Web UI and returns the session that carries its cookie (pass it as -Session to the other qBittorrent commands).
+    .DESCRIPTION
+    Needed only when the Web UI does not bypass authentication for localhost. Throws when qBittorrent refuses the credential; the password is never logged.
+    .PARAMETER BaseUrl
+    The Web UI address.
+    .PARAMETER UserName
+    The Web UI user name.
+    .PARAMETER Password
+    The Web UI password.
+    .PARAMETER Session
+    The session to log in on; a new one by default (tests pass one on a fake handler).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BaseUrl,
+        [Parameter(Mandatory)][string]$UserName,
+        [Parameter(Mandatory)][string]$Password,
+        $Session = (New-DlHttpSession)
+    )
+
+    $session = $Session
+    $answer = Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path '/api/v2/auth/login' -Method POST -Session $session -TimeoutSec 8 `
+        -Form @{ username = $UserName; password = $Password }
+    if (([string]$answer).Trim() -ne 'Ok.') {
+        throw "qBittorrent at $BaseUrl refused the login for '$UserName'."
+    }
+    return $session
+}
+
+function Test-QBittorrentRunning {
+    <#
+    .SYNOPSIS
+    True when the Web UI answers its version call (a 403 counts as down: the caller has no usable login).
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$BaseUrl, $Session)
+
+    try {
+        [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path '/api/v2/app/version' -Session $Session -TimeoutSec 5)
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-QBittorrentTorrent {
+    <#
+    .SYNOPSIS
+    The torrents qBittorrent lists for an infohash or a tag (hash, name, state, progress, size, downloaded, dlspeed, content_path, save_path ...); empty when none match.
+    .PARAMETER Hash
+    Torrent infohash.
+    .PARAMETER Tag
+    A tag the torrents were added with.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BaseUrl,
+        [string]$Hash,
+        [string]$Tag,
+        $Session
+    )
+
+    $query = if ($Hash) { "hashes=$([System.Uri]::EscapeDataString($Hash))" } elseif ($Tag) { "tag=$([System.Uri]::EscapeDataString($Tag))" } else { '' }
+    $answer = Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path "/api/v2/torrents/info?$query" -Json -Session $Session
+    # The pipe flattens the single array Windows PowerShell 5.1 hands back as one object.
+    return @($answer | ForEach-Object { $_ })
+}
+
+function Get-QBittorrentFile {
+    <#
+    .SYNOPSIS
+    A torrent's files as name (root folder included), size, progress and priority, in the order qBittorrent numbers them for per-file priority.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$Hash, $Session)
+
+    $answer = Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path "/api/v2/torrents/files?hash=$([System.Uri]::EscapeDataString($Hash))" -Json -Session $Session
+    return @($answer | ForEach-Object { $_ })
+}
+
+function Set-QBittorrentSingleFile {
+    <#
+    .SYNOPSIS
+    Marks every file "do not download" and then the one at -TargetIndex normal priority.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BaseUrl,
+        [Parameter(Mandatory)][string]$Hash,
+        [Parameter(Mandatory)][int]$FileCount,
+        [Parameter(Mandatory)][int]$TargetIndex,
+        $Session
+    )
+
+    if ($TargetIndex -lt 0 -or $TargetIndex -ge $FileCount) {
+        throw "File index $TargetIndex is outside the torrent's $FileCount files."
+    }
+    $path = '/api/v2/torrents/filePrio'
+    [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path $path -Method POST -Session $Session -TimeoutSec 60 `
+            -Form @{ hash = $Hash; id = ((0..($FileCount - 1)) -join '|'); priority = '0' })
+    [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path $path -Method POST -Session $Session `
+            -Form @{ hash = $Hash; id = "$TargetIndex"; priority = '1' })
+}
+
+function Start-QBittorrentTorrent {
+    <#
+    .SYNOPSIS
+    Starts a stopped torrent: /torrents/start (5.x), else /torrents/resume (4.x).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$Hash, $Session)
+
+    foreach ($endpoint in '/api/v2/torrents/start', '/api/v2/torrents/resume') {
+        try {
+            [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path $endpoint -Method POST -Session $Session -Form @{ hashes = $Hash })
+            return
+        } catch {
+            Write-DlLog -Level DEBUG -Message "qBittorrent $endpoint failed: $($_.Exception.Message)"
+        }
+    }
+    throw "qBittorrent would not start torrent $Hash."
+}
+
+function Remove-QBittorrentTorrent {
+    <#
+    .SYNOPSIS
+    Removes a torrent entry; the downloaded files stay on disk unless -DeleteFiles.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$Hash, [switch]$DeleteFiles, $Session)
+
+    [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path '/api/v2/torrents/delete' -Method POST -Session $Session `
+            -Form @{ hashes = $Hash; deleteFiles = $(if ($DeleteFiles) { 'true' } else { 'false' }) })
+}
