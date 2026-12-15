@@ -21,9 +21,9 @@ BeforeAll {
 
     # A telegram job whose torrent has already finished in staging.
     function New-TgJob {
-        param([string]$Folder = 'switch', [string]$Title = 'Game Title', [bool]$Owned = $true, [bool]$NoSteam = $false, [string[]]$Files = @('Game.nsp'))
+        param([string]$Folder = 'switch', [string]$Title = 'Game Title', [bool]$Owned = $true, [bool]$NoSteam = $false, [string[]]$Files = @('Game.nsp'), [string]$Staging = '.dl-rom-torrent')
         $case = Join-Path $script:TestRoot ([guid]::NewGuid().ToString('N').Substring(0, 8))
-        $save = Join-Path (Join-Path $case '.dl-rom-torrent') $Folder
+        $save = Join-Path (Join-Path $case $Staging) $Folder
         $content = Join-Path $save 'Game Name'
         foreach ($file in $Files) { $null = New-TFile (Join-Path $content $file) }
         $global:RomSave = $save
@@ -104,6 +104,15 @@ Describe 'The telegram job' {
         Should -Invoke -ModuleName DlScripts Wait-RomTorrent -Times 1 -ParameterFilter { -not $OwnsTorrent }
         (Join-Path $global:RomContent 'Game.nsp') | Should -Exist
         (Join-Path (Join-Path (Join-Path (Split-Path (Split-Path $global:RomSave)) 'switch') 'Game Title') 'Game.nsp') | Should -Exist
+    }
+
+    It 'a migrated dlrom job keeps its old .dlrom-torrent location and files from it' {
+        $job = New-TgJob -Staging '.dlrom-torrent'
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        $global:RomContent | Should -Not -Exist
+        (Join-Path (Join-Path (Split-Path (Split-Path $global:RomSave)) 'switch') 'Game Title\Game.nsp') | Should -Exist
+        (Split-Path -Leaf (Split-Path $global:RomSave -Parent)) | Should -Be '.dlrom-torrent'
     }
 
     It 'syncs Steam once for a rule that has a parser' {
