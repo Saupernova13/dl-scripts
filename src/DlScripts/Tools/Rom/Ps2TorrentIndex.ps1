@@ -3,7 +3,7 @@
 #
 # File order in a v1 torrent's info dictionary is exactly the file-index order qBittorrent uses
 # for per-file priority, so the emitted "index" drives a selective single-file download. The
-# bundled torrent and its prebuilt index live in data/ beside this file.
+# bundled torrent lives in data/ beside this file; the index built from it is cached under the data root.
 
 $script:PS2_INDEX_SCHEMA = 1
 $script:PS2_DATA_DIR = Join-Path $PSScriptRoot 'data'
@@ -70,14 +70,36 @@ function ConvertTo-Ps2TorrentIndex {
     }
 }
 
+function Get-Ps2TorrentPath {
+    # The bundled archive .torrent, or rom.ps2TorrentPath when the user keeps their own copy.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $configured = [string](Get-DlConfig -Section 'rom').ps2TorrentPath
+    if ($configured) {
+        return $configured
+    }
+    return (Join-Path $script:PS2_DATA_DIR 'ps2-redump.torrent')
+}
+
+function Get-Ps2IndexPath {
+    # The derived index lives in the data root's cache, never in the repository.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    return (Join-Path (Join-Path (Get-DlDataRoot) 'cache') 'ps2-index.json')
+}
+
 function Update-Ps2TorrentIndex {
     <#
     .SYNOPSIS
-    Writes the index JSON for a .torrent unless an index recording the same torrent size already exists; returns 'built' or 'current'.
+    Writes the index JSON for a .torrent unless the existing one records the same infohash; returns 'built' or 'current'.
     .PARAMETER TorrentPath
     The archive .torrent.
     .PARAMETER IndexPath
-    Where the index JSON goes.
+    Where the index JSON goes (its folder is created).
     .PARAMETER Force
     Rebuild even when the existing index looks current.
     #>
@@ -90,18 +112,28 @@ function Update-Ps2TorrentIndex {
     )
 
     if (-not (Test-Path -LiteralPath $TorrentPath -PathType Leaf)) { throw "torrent not found: $TorrentPath" }
-    $size = (Get-Item -LiteralPath $TorrentPath).Length
-    # Byte size only: stable across machines, and it keeps no absolute path in the committed
-    # index. A 20+ MB archive torrent will not collide on size in practice.
+    $bytes = [System.IO.File]::ReadAllBytes($TorrentPath)
     if (-not $Force -and (Test-Path -LiteralPath $IndexPath -PathType Leaf)) {
         try {
             $previous = [System.IO.File]::ReadAllText($IndexPath) | ConvertFrom-Json
-            if ([long]$previous.source.size -eq $size) { return 'current' }
+            if ([string]$previous.infohash_v1 -eq (Get-DlTorrentInfoHash -Bytes $bytes)) { return 'current' }
         } catch {
             Write-DlLog -Level DEBUG -Message "PS2 index unreadable, rebuilding: $($_.Exception.Message)"
         }
     }
-    $document = ConvertTo-Ps2TorrentIndex -Bytes ([System.IO.File]::ReadAllBytes($TorrentPath)) -SourceName (Split-Path -Leaf $TorrentPath)
+    $document = ConvertTo-Ps2TorrentIndex -Bytes $bytes -SourceName (Split-Path -Leaf $TorrentPath)
     Write-DlTextFile -Path $IndexPath -Content (ConvertTo-Json -InputObject $document -Depth 6 -Compress)
     return 'built'
+}
+
+function Import-Ps2Index {
+    # The cached index, rebuilt first when it is missing or belongs to another torrent.
+    [CmdletBinding()]
+    param()
+
+    $indexPath = Get-Ps2IndexPath
+    if ((Update-Ps2TorrentIndex -TorrentPath (Get-Ps2TorrentPath) -IndexPath $indexPath) -eq 'built') {
+        Write-DlLog -Level INFO -Message 'Built the PS2 archive index.'
+    }
+    return ([System.IO.File]::ReadAllText($indexPath) | ConvertFrom-Json)
 }

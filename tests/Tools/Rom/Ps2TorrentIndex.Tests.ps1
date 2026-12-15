@@ -45,22 +45,37 @@ Describe 'PS2 torrent index' {
         }
     }
 
-    It 'the committed index is exactly what the bundled torrent builds' {
+    It 'rebuilds when the cached index belongs to another torrent' {
+        InModuleScope DlScripts -Parameters @{ Root = $script:Root } {
+            param($Root)
+            $one = ConvertTo-DlBencode ([ordered]@{ info = [ordered]@{ name = 'a.iso'; length = 5; 'piece length' = 1; pieces = [byte[]](1..20) } })
+            $two = ConvertTo-DlBencode ([ordered]@{ info = [ordered]@{ name = 'b.iso'; length = 5; 'piece length' = 1; pieces = [byte[]](1..20) } })
+            $pathOne = Join-Path $Root 'one.torrent'
+            $pathTwo = Join-Path $Root 'two.torrent'
+            [System.IO.File]::WriteAllBytes($pathOne, $one)
+            [System.IO.File]::WriteAllBytes($pathTwo, $two)
+            $index = Join-Path $Root 'cache/other.json'
+            Update-Ps2TorrentIndex -TorrentPath $pathOne -IndexPath $index | Should -Be 'built'
+            Update-Ps2TorrentIndex -TorrentPath $pathTwo -IndexPath $index | Should -Be 'built'
+            (Get-Content -LiteralPath $index -Raw | ConvertFrom-Json).name | Should -Be 'b.iso'
+        }
+    }
+
+    It 'keeps the index in the data root cache and the torrent beside the code' {
+        InModuleScope DlScripts {
+            Get-Ps2IndexPath | Should -Be (Join-Path (Join-Path (Get-DlDataRoot) 'cache') 'ps2-index.json')
+            Get-Ps2TorrentPath | Should -Match 'ps2-redump\.torrent$'
+        }
+    }
+
+    It 'indexes the bundled torrent' {
         $built = InModuleScope DlScripts -Parameters @{ Data = $script:Data } {
             param($Data)
             $doc = ConvertTo-Ps2TorrentIndex -Bytes ([System.IO.File]::ReadAllBytes((Join-Path $Data 'ps2-redump.torrent'))) -SourceName 'ps2-redump.torrent'
-            ConvertTo-Json -InputObject $doc -Depth 6 -Compress | ConvertFrom-Json
+            [pscustomobject]@{ Count = @($doc.files).Count; Hash = $doc.infohash_v1; Ps2 = @($doc.files | Where-Object { $_.path -match '/Sony - PlayStation 2/' }).Count }
         }
-        $committed = Get-Content -LiteralPath (Join-Path $script:Data 'ps2-index.json') -Raw | ConvertFrom-Json
-        $built.infohash_v1 | Should -Be $committed.infohash_v1
-        $built.name | Should -Be $committed.name
-        @($built.trackers) | Should -Be @($committed.trackers)
-        @($built.files).Count | Should -Be @($committed.files).Count
-        $mismatch = 0
-        for ($i = 0; $i -lt @($built.files).Count; $i++) {
-            $a = $built.files[$i]; $b = $committed.files[$i]
-            if ($a.index -ne $b.index -or $a.path -ne $b.path -or $a.length -ne $b.length) { $mismatch++ }
-        }
-        $mismatch | Should -Be 0
+        $built.Hash | Should -Match '^[0-9a-f]{40}$'
+        $built.Count | Should -BeGreaterThan 1000
+        $built.Ps2 | Should -BeGreaterThan 100
     }
 }
