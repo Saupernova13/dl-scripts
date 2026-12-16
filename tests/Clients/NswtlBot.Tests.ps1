@@ -253,6 +253,13 @@ Describe 'The conversation' {
             { Find-TgRomResults -Peer $script:Peer -Query 'x' -Family $script:Family -TimeoutSec 1 } | Should -Throw '*did not reply*'
         }
 
+        It 'quotes a reply it does not recognise instead of calling it silence' {
+            Mock -ModuleName DlScripts Wait-TgReply { return $null }
+            Mock -ModuleName DlScripts Get-TgHistory { return @((New-BotMessage 101 "Minimum request length - 3 characters.`nPlease try again" $null)) }
+            { Find-TgRomResults -Peer $script:Peer -Query 'VR' -Family $script:Family -TimeoutSec 1 } |
+                Should -Throw '*answered without results: Minimum request length - 3 characters. Please try again*'
+        }
+
         It 'falls back to the chat''s newest id when the send does not report one' {
             Mock -ModuleName DlScripts Send-TgMessage { $global:TgSent.Add($Text); return @{ Id = 0; RandomId = 1 } }
             Mock -ModuleName DlScripts Get-TgHistory { return @(@{ id = 77 }) }

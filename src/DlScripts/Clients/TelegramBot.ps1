@@ -109,7 +109,12 @@ function Find-TgRomResults {
     $msg = Wait-TgReply -Peer $Peer -AfterId $after -TimeoutSec $TimeoutSec -Predicate {
         param($m) ((& $tgReader $m.text $tgPlatform).Kind -ne 'other')
     }
-    if (-not $msg) { throw "The bot did not reply within ${TimeoutSec}s." }
+    if (-not $msg) {
+        # A reply the reader does not know (e.g. "Minimum request length - 3 characters.") is not silence: quote it.
+        $said = @(Get-TgHistory -Peer $Peer -Limit 5 -MinId $after) | Where-Object { -not $_.out -and $_.id -gt $after } | Select-Object -First 1
+        if ($said) { throw "The bot answered without results: $((([string]$said.text) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' ')" }
+        throw "The bot did not reply within ${TimeoutSec}s."
+    }
 
     $reply = & $tgReader $msg.text $Platform
     $out = [PSCustomObject]@{ Kind = $reply.Kind; Total = $reply.Total; Results = @(); Pages = 0; Text = $reply.Text; MessageId = $msg.id }
