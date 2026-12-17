@@ -134,7 +134,7 @@ Describe 'qBittorrent session and torrent control' {
         $requests[0].Uri | Should -Be 'http://localhost:8080/api/v2/torrents/filePrio'
         $requests[0].Body | Should -Match 'id=0%7C1%7C2'
         $requests[0].Body | Should -Match 'priority=0'
-        $requests[1].Body | Should -Match '(^|&)id=2(&|\r?$|$)'
+        $requests[1].Body | Should -Match '(^|&)id=2(&|$)'
         $requests[1].Body | Should -Match 'priority=1'
     }
 
