@@ -5,7 +5,8 @@ $script:QBITTORRENT_ADD_PATH = '/api/v2/torrents/add'
 $script:QBITTORRENT_REJECTED_BODY = 'Fails.'
 
 function Get-QBittorrentSettingsPath {
-    # Where qBittorrent keeps its settings: %APPDATA%\qBittorrent\qBittorrent.ini, or ~/.config/qBittorrent/qBittorrent.conf.
+    # Where qBittorrent keeps its settings: %APPDATA%\qBittorrent\qBittorrent.ini, or ~/.config/qBittorrent/qBittorrent.conf,
+    # or the Flatpak's private config folder when only that one exists.
     [CmdletBinding()]
     [OutputType([string])]
     param()
@@ -13,7 +14,12 @@ function Get-QBittorrentSettingsPath {
     if (Test-DlWindows) {
         return Join-Path $env:APPDATA 'qBittorrent\qBittorrent.ini'
     }
-    return Join-Path (Get-DlHomeDir) '.config/qBittorrent/qBittorrent.conf'
+    $native = Join-Path (Get-DlHomeDir) '.config/qBittorrent/qBittorrent.conf'
+    $flatpak = Join-Path (Get-DlHomeDir) '.var/app/org.qbittorrent.qBittorrent/config/qBittorrent/qBittorrent.conf'
+    if (-not (Test-Path -LiteralPath $native -PathType Leaf) -and (Test-Path -LiteralPath $flatpak -PathType Leaf)) {
+        return $flatpak
+    }
+    return $native
 }
 
 function Get-QBittorrentWebUiPort {
@@ -296,4 +302,4 @@ function Remove-QBittorrentTorrent {
 
     [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path '/api/v2/torrents/delete' -Method POST -Session $Session `
             -Form @{ hashes = $Hash; deleteFiles = $(if ($DeleteFiles) { 'true' } else { 'false' }) })
-}
+}

@@ -154,6 +154,12 @@ Describe 'Invoke-DlComics' {
         Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
     }
 
+    It 'names the picked candidate when it has no direct download' {
+        $second = (Invoke-Comics @{ List = $true }).items[1].url
+        Mock -ModuleName DlScripts Get-GetComicsPost { New-Post 'External only' $Url 0 }
+        (Invoke-Comics @{ Pick = 2 }).message | Should -Be "No direct download on $second (external hosts only)."
+    }
+
     It 'refuses a dead drive before searching' {
         Mock -ModuleName DlScripts Resolve-DlDestination { throw "Destination drive 'Q:\' is not connected" }
         { Invoke-Comics } | Should -Throw '*not connected*'

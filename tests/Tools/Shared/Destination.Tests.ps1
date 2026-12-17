@@ -127,4 +127,4 @@ Describe 'Resolve-DlDestination' {
         { InModuleScope DlScripts { Resolve-DlDestination -Media tv } } | Should -Throw "*not connected*$path*"
         Test-Path -LiteralPath $path | Should -BeFalse
     }
-}
+}

@@ -67,7 +67,10 @@ function Get-RomListResult {
     $index = 0
     $items = @(foreach ($option in $Found.Options) {
             $index++
-            [pscustomobject]@{ index = $index; source = $option.source; title = $option.title; detail = $option.detail; picked = $option.picked }
+            [pscustomobject]@{
+                index = $index; source = $option.source; title = $option.title; detail = $option.detail; picked = $option.picked
+                label = "[$index] $($option.title) | $($option.detail)" + $(if ($option.picked) { ' <- chosen without --pick' } else { '' })
+            }
         })
     $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)"" --pick <n>"
     return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $Request.Root })

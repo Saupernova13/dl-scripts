@@ -29,6 +29,18 @@ Describe 'Add-DlTorrent' {
         }
     }
 
+    It 'reads the Flatpak''s settings file on Linux, unless a native one exists' {
+        Mock -ModuleName DlScripts Test-DlWindows { $false }
+        Mock -ModuleName DlScripts Get-DlHomeDir { $script:Root }
+        $native = Join-Path $script:Root '.config/qBittorrent/qBittorrent.conf'
+        $flatpak = Join-Path $script:Root '.var/app/org.qbittorrent.qBittorrent/config/qBittorrent/qBittorrent.conf'
+        InModuleScope DlScripts { Get-QBittorrentSettingsPath } | Should -Be $native
+        New-Item -ItemType File -Path $flatpak -Force | Out-Null
+        InModuleScope DlScripts { Get-QBittorrentSettingsPath } | Should -Be $flatpak
+        New-Item -ItemType File -Path $native -Force | Out-Null
+        InModuleScope DlScripts { Get-QBittorrentSettingsPath } | Should -Be $native
+    }
+
     It 'uses the port found in qBittorrent''s settings when the config sets no url' {
         Mock -ModuleName DlScripts Get-QBittorrentWebUiPort { 9123 }
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null

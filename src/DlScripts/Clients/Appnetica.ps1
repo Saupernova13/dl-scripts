@@ -54,14 +54,15 @@ function Connect-Appnetica {
 }
 
 function Get-AppneticaValue {
-    # SvelteKit's data array stores repeated values once and points at them by index.
+    # SvelteKit's data array stores repeated values once and points at them by index. JSON whole
+    # numbers are [int] in Windows PowerShell 5.1 and [long] in PowerShell 7.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Data,
         $Value
     )
 
-    if ($Value -is [int]) {
+    if ($Value -is [int] -or $Value -is [long]) {
         return $Data[$Value]
     }
     return $Value

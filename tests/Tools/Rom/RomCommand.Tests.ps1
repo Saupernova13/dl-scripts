@@ -59,6 +59,7 @@ Describe 'dl rom' {
         $result.status | Should -Be 'listed'
         @($result.items).Count | Should -Be 2
         $result.items[1].index | Should -Be 2
+        $result.items[1].label | Should -BeLike '[[]2] B | *'
         $global:RomCalls.Count | Should -Be 0
     }
 
