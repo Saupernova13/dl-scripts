@@ -70,7 +70,10 @@ function Format-DlResult {
     $title = $Result.title
     switch ($Result.status) {
         'saved' {
-            return @("Saved: $title") + @(Get-DlResultField -Result $Result -Name 'paths' -Default @() | ForEach-Object { "  $_" })
+            # With no files to list, the message is the only place the outcome or next step appears.
+            $details = @(Get-DlResultField -Result $Result -Name 'paths' -Default @())
+            if ($details.Count -eq 0 -and $Result.message) { $details = @($Result.message) }
+            return @("Saved: $title") + @($details | ForEach-Object { "  $_" })
         }
         'queued' {
             return @("Queued in qBittorrent: $title", "  Destination: $(Get-DlResultField -Result $Result -Name 'destination' -Default '')")
