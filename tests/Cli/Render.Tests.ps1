@@ -11,6 +11,13 @@ Describe 'Format-DlResult' {
         $lines | Should -Be @('Saved: Saga #1', '  D:\a.cbz', '  D:\b.cbz')
     }
 
+    It 'renders saved with its message when there are no paths' {
+        $lines = InModuleScope DlScripts {
+            Format-DlResult -Result (New-DlResult -Tool 't' -Status saved -Title 'Telegram login' -Message 'Code sent.' -Data @{ loggedIn = $false })
+        }
+        $lines | Should -Be @('Saved: Telegram login', '  Code sent.')
+    }
+
     It 'renders queued with the destination' {
         $lines = InModuleScope DlScripts {
             Format-DlResult -Result (New-DlResult -Tool 't' -Status queued -Title 'Dune' -Data @{ destination = 'D:\Movies'; torrent = 'x' })
