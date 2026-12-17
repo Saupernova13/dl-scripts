@@ -35,15 +35,18 @@ Requires **PowerShell 7**. On an immutable OS like SteamOS there is nothing to i
 system-wide - extract the tarball into your home directory:
 
 ```sh
-mkdir -p ~/.local/pwsh
-curl -sL https://github.com/PowerShell/PowerShell/releases/latest/download/powershell-linux-x64.tar.gz \
-  | tar zx -C ~/.local/pwsh
+mkdir -p ~/.local/pwsh ~/.local/bin
+url=$(curl -fsSL https://api.github.com/repos/PowerShell/PowerShell/releases/latest \
+  | grep -o 'https://[^"]*-linux-x64\.tar\.gz')
+curl -fsSL "$url" | tar zx -C ~/.local/pwsh
+chmod +x ~/.local/pwsh/pwsh
 ```
 
-Then add this repo's **`bin/`** folder to `PATH` (it holds the `dl` launcher):
+Then link `pwsh` and this repo's `dl` launcher into a folder on `PATH`, such as `~/.local/bin`:
 
 ```sh
-export PATH="$PATH:/path/to/dl-scripts/bin"
+ln -s ~/.local/pwsh/pwsh ~/.local/bin/pwsh
+ln -s /path/to/dl-scripts/bin/dl ~/.local/bin/dl
 ```
 
 Paths follow each platform's conventions with no configuration: `%LOCALAPPDATA%\dlScripts`
@@ -187,9 +190,9 @@ so existing scripts and habits keep running.
 
 ## Requirements
 
-- **Windows** with PowerShell 5.1 or newer. This is built into Windows 10 and 11.
+- **Windows** with PowerShell 5.1 or newer (built into Windows 10 and 11), or **Linux** with PowerShell 7.
 - **qBittorrent** with the Web UI enabled, for `dl anime`, `dl game`, `dl movie`,
-  `dl tv`'s torrent path, `dl manga`'s volume path and `dl rom`'s torrent sources (the PS2 archive and Telegram). `qbittorrent.url` is optional: left blank, the Web UI port is read from qBittorrent's own settings, then `http://localhost:8080`. There is no login support, so enable "Bypass authentication for clients on localhost" in qBittorrent's Web UI options).
+  `dl tv`'s torrent path, `dl manga`'s volume path and `dl rom`'s torrent sources (the PS2 archive and Telegram). `qbittorrent.url` is optional: left blank, the Web UI port is read from qBittorrent's own settings (native or Flatpak), then `http://localhost:8080`. There is no login support, so enable "Bypass authentication for clients on localhost" in qBittorrent's Web UI options).
 - **ffmpeg** (with ffprobe), required by `dl subs` to check subtitle timing against the audio; optional for `dl tv` to remux KissKH HLS streams to `.mp4` (without it they stay `.ts`).
 - **7-Zip**, for `dl rom` to unpack archives.
 
