@@ -52,7 +52,8 @@ Describe 'Job store' {
             $stored.progress.unit | Should -Be 'bytes'
             $stored.progress.total | Should -Be 1000
             $stored.state.episode | Should -Be 3
-            $stored.createdAt | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$'
+            # The raw text: PowerShell 7's ConvertFrom-Json turns the timestamp into a date.
+            [System.Text.Encoding]::UTF8.GetString($bytes) | Should -Match '"createdAt":\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z"'
             @($stored.PSObject.Properties.Name) | Should -Be @('schema', 'id', 'tool', 'title', 'status', 'message', 'pid', 'createdAt', 'startedAt', 'updatedAt', 'completedAt', 'destination', 'progress', 'state')
         }
 
