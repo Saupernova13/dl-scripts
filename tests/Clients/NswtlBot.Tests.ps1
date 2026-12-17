@@ -346,7 +346,7 @@ Describe 'The conversation' {
                 elseif ($global:TgSent.Count -eq 1) { 'password-required.txt' }
                 else { 'password-incorrect.txt' }
                 $reply = Get-Fixture $name
-                if (-not $global:TgUnlocked -and $Text -ceq 'open sesame') { $global:TgUnlocked = $true; $reply = 'Welcome!' }
+                if (-not $global:TgUnlocked -and $Text -ceq 'open sesame') { $global:TgUnlocked = $true; $reply = "Authorization was successful.`nTo start your search, just enter your request" }
                 $global:TgInbox += New-BotMessage ($id + 1) $reply
                 return @{ Id = $id; RandomId = 1 }
             }
