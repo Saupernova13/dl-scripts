@@ -82,7 +82,7 @@ function Invoke-TgBotCallback {
 function Find-TgRomResults {
     <#
     .SYNOPSIS
-    Searches one bot: returns Kind (results/notfound/gate/ratelimit), Total (announced, all pages), Results (gathered), Pages and Text; throws when the bot says nothing recognisable within the timeout.
+    Searches one bot: returns Kind (results/notfound/password/gate/ratelimit), Total (announced, all pages), Results (gathered), Pages and Text; throws when the bot says nothing recognisable within the timeout.
     .PARAMETER Peer
     The bot's resolved peer (Resolve-TgPeer).
     .PARAMETER Query
@@ -91,6 +91,8 @@ function Find-TgRomResults {
     The bot family record (Get-NswtlBotFamily).
     .PARAMETER Platform
     Stamped on every result.
+    .PARAMETER Password
+    What to answer when the bot asks for its access password; the query is then sent again. Kind is 'password' when the bot asks and this is empty or wrong.
     .PARAMETER EnoughResults
     Called with the results gathered so far; returning true stops paging (an exact hit cannot be improved on by later pages). Without it every page up to -MaxPages is read.
     .PARAMETER AllPages
@@ -99,15 +101,25 @@ function Find-TgRomResults {
     [CmdletBinding()]
     param(
         $Peer, [string]$Query, $Family, [string]$Platform = '',
-        [int]$TimeoutSec = 30, [int]$MaxPages = 4, [switch]$AllPages, [scriptblock]$EnoughResults
+        [int]$TimeoutSec = 30, [int]$MaxPages = 4, [switch]$AllPages, [scriptblock]$EnoughResults, [string]$Password = ''
     )
 
     $tgReader = $Family.Read
     $tgPlatform = $Platform
 
+    $understood = { param($m) ((& $tgReader $m.text $tgPlatform).Kind -ne 'other') }
+
     $after = Send-TgBotText -Peer $Peer -Text $Query
-    $msg = Wait-TgReply -Peer $Peer -AfterId $after -TimeoutSec $TimeoutSec -Predicate {
-        param($m) ((& $tgReader $m.text $tgPlatform).Kind -ne 'other')
+    $msg = Wait-TgReply -Peer $Peer -AfterId $after -TimeoutSec $TimeoutSec -Predicate $understood
+    if ($Password -and $msg -and (& $tgReader $msg.text $Platform).Kind -eq $script:NSWTL_KIND_PASSWORD) {
+        Write-DlLog -Level INFO -Message 'The bot asked for its password; sending the configured one.'
+        $after = Send-TgBotText -Peer $Peer -Text $Password
+        $msg = Wait-TgReply -Peer $Peer -AfterId $after -TimeoutSec $TimeoutSec
+        # Still asking means the password was wrong: stop there, the bot would read the query as another guess.
+        if (-not $msg -or (& $tgReader $msg.text $Platform).Kind -ne $script:NSWTL_KIND_PASSWORD) {
+            $after = Send-TgBotText -Peer $Peer -Text $Query
+            $msg = Wait-TgReply -Peer $Peer -AfterId $after -TimeoutSec $TimeoutSec -Predicate $understood
+        }
     }
     if (-not $msg) {
         # A reply the reader does not know (e.g. "Minimum request length - 3 characters.") is not silence: quote it.

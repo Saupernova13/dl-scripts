@@ -158,6 +158,11 @@ Describe 'NSWTL reply parser' {
         (Read-NswtlReply -Text '').Kind | Should -Be 'other'
     }
 
+    It 'recognises the request for a password, and its refusal' {
+        (Get-FixtureReply 'password-required.txt').Kind | Should -Be 'password'
+        (Get-FixtureReply 'password-incorrect.txt').Kind | Should -Be 'password'
+    }
+
     It 'converts size text to bytes' {
         ConvertTo-NswtlSizeBytes '1 KB'    | Should -Be 1024
         ConvertTo-NswtlSizeBytes '27.8 MB' | Should -Be ([long][Math]::Round(27.8 * 1MB))
@@ -325,6 +330,80 @@ Describe 'The conversation' {
             Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
             Mock -ModuleName DlScripts Invoke-TgApi { throw (New-TgError 'MESSAGE_ID_INVALID') }
             { Find-TgRomResults -Peer $script:Peer -Query 'zzz nothing' -Family $script:Family -TimeoutSec 5 } | Should -Throw '*MESSAGE_ID_INVALID*'
+        }
+    }
+
+    Context 'a bot that asks for a password' {
+
+        BeforeEach {
+            # Like the real bot: until it has heard the password, every message counts as an attempt.
+            $global:TgUnlocked = $false
+            $global:TgInbox = @()
+            Mock -ModuleName DlScripts Send-TgMessage {
+                $global:TgSent.Add($Text)
+                $id = 100 * $global:TgSent.Count
+                $name = if ($global:TgUnlocked) { 'results-danganronpa.txt' }
+                elseif ($global:TgSent.Count -eq 1) { 'password-required.txt' }
+                else { 'password-incorrect.txt' }
+                $reply = Get-Fixture $name
+                if (-not $global:TgUnlocked -and $Text -ceq 'open sesame') { $global:TgUnlocked = $true; $reply = "Authorization was successful.`nTo start your search, just enter your request" }
+                $global:TgInbox += New-BotMessage ($id + 1) $reply
+                return @{ Id = $id; RandomId = 1 }
+            }
+            Mock -ModuleName DlScripts Wait-TgReply {
+                foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (-not $Predicate -or (& $Predicate $m))) { return $m } }
+                return $null
+            }
+        }
+
+        It 'answers with the password, then asks the query again' {
+            $s = Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5 -Password 'open sesame'
+            $global:TgSent | Should -Be @('Danganronpa', 'open sesame', 'Danganronpa')
+            $s.Kind | Should -Be 'results'
+            $s.Results.Count | Should -Be 5
+        }
+
+        It 'stops after a wrong password instead of sending the query as another guess' {
+            $s = Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5 -Password 'wrong'
+            $global:TgSent | Should -Be @('Danganronpa', 'wrong')
+            $s.Kind | Should -Be 'password'
+        }
+
+        It 'sends nothing more when no password is configured' {
+            $s = Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5
+            $global:TgSent | Should -Be @('Danganronpa')
+            $s.Kind | Should -Be 'password'
+        }
+    }
+
+    Context 'Search-RomTelegram' {
+
+        BeforeEach {
+            Mock -ModuleName DlScripts Initialize-RomTelegram { }
+            Mock -ModuleName DlScripts Get-TgSession { return @{ userId = '1' } }
+            Mock -ModuleName DlScripts Connect-Telegram { }
+            Mock -ModuleName DlScripts Resolve-TgPeer { return @{ _ = 'inputPeerUser' } }
+            Mock -ModuleName DlScripts Find-TgRomResults { return [pscustomobject]@{ Kind = 'password'; Total = -1; Results = @(); Pages = 0; Text = 'Please enter the password you know.' } }
+            $script:ConfigFile = Join-Path $env:DL_CONFIG_HOME 'config.json'
+            New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+            $script:Plan = @{ Bot = 'PSX_library_bot'; Folder = 'psx' }
+        }
+        AfterEach {
+            Remove-Item -LiteralPath $script:ConfigFile -Force -ErrorAction SilentlyContinue
+            InModuleScope DlScripts { Clear-DlConfigCache }
+        }
+
+        It 'passes rom.telegramBotPassword on, and says when the bot refuses it' {
+            [System.IO.File]::WriteAllText($script:ConfigFile, '{ "rom": { "telegramBotPassword": "open sesame" } }')
+            InModuleScope DlScripts { Clear-DlConfigCache }
+            { InModuleScope DlScripts -Parameters @{ Plan = $script:Plan } { Search-RomTelegram -Query 'x' -Plan $Plan } } | Should -Throw '*PSX_library_bot refused the password in rom.telegramBotPassword*'
+            Should -Invoke -ModuleName DlScripts Find-TgRomResults -Times 1 -Exactly -ParameterFilter { $Password -ceq 'open sesame' }
+        }
+
+        It 'names the setting when the bot asks and none is set' {
+            [System.IO.File]::WriteAllText($script:ConfigFile, '{ "rom": { "telegramBotPassword": "" } }')
+            InModuleScope DlScripts { Clear-DlConfigCache }
+            { InModuleScope DlScripts -Parameters @{ Plan = $script:Plan } { Search-RomTelegram -Query 'x' -Plan $Plan } } | Should -Throw '*asks for a password and rom.telegramBotPassword is not set*'
         }
     }
 

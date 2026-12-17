@@ -129,8 +129,11 @@ verification). `dl telegram status` exits 2 when nobody is logged in. The sessio
 The bots do not share one layout (`Title [size]`, a multi-line `Title / Size: / Download:` block, a size-less form);
 the parser reads all of them. Search is fuzzy; the bot pages long lists (12 per page) and the next page is read only
 while no entry holds every word of the query, up to `telegramMaxPages` (`--list` reads them all). Messages are sent
-at a human pace (`telegramMinSendGapSec`) and never repeated. A subscription gate or rate limit is reported in the
-bot's own words. A bot is chosen per console; `telegramBots` overrides the built-in table, e.g.
+at a human pace (`telegramMinSendGapSec`) and repeated only after a password: a bot that asks for one gets
+`telegramBotPassword`, then the query again. A wrong password is reported, never retried. The bots' official chat says
+how to get the current password. It is not a login of yours, so it lives in `config.json` and not in the credential
+store. A subscription gate or rate limit is reported in the bot's own words. A bot is chosen per console;
+`telegramBots` overrides the built-in table, e.g.
 `{ "ps4": "PS4_libr_bot" }`.
 
 ## Steam and the Steam Deck
@@ -181,6 +184,7 @@ missing or its infohash differs from the torrent's. No Python is involved.
 | `ps2TorrentEnabled`, `ps2TorrentPath`, `ps2TorrentTimeoutSec` | The PS2 archive source (`true`, bundled, `14400`). |
 | `ps2GameIndexPath` | PCSX2 `GameIndex.yaml` for the handoff serial; blank auto-detects. |
 | `telegramBots` | Per-console bot overrides (empty). |
+| `telegramBotPassword` | What to answer when a bot asks for its password (empty). |
 | `telegramFallback` | Retry a failed Repo search on Telegram (`true`). |
 | `telegramReplyTimeoutSec`, `telegramMinSendGapSec`, `telegramMaxPages` | Bot conversation pacing (`30`, `3`, `4`). |
 | `telegramTorrentTimeoutSec`, `telegramStallTimeoutSec` | Torrent wait limits (`86400`, `3600`). |
