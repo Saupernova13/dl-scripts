@@ -19,8 +19,11 @@ function Initialize-TgNative {
     if ($script:TG_NATIVE_TYPE -as [type]) {
         return
     }
+    # PowerShell 7 references the whole framework by default; naming any assembly drops that default.
+    $references = @{}
     if ($PSVersionTable.PSVersion.Major -lt 6) {
         Add-Type -AssemblyName System.Numerics
+        $references.ReferencedAssemblies = @([System.Numerics.BigInteger].Assembly.Location)
     }
-    Add-Type -Path $script:TG_NATIVE_SOURCE -ReferencedAssemblies @([System.Numerics.BigInteger].Assembly.Location)
+    Add-Type -Path $script:TG_NATIVE_SOURCE @references
 }
