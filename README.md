@@ -37,7 +37,7 @@ system-wide - extract the tarball into your home directory:
 ```sh
 mkdir -p ~/.local/pwsh ~/.local/bin
 url=$(curl -fsSL https://api.github.com/repos/PowerShell/PowerShell/releases/latest \
-  | grep -o 'https://[^"]*-linux-x64\.tar\.gz')
+  | grep -o 'https://[^" ]*-linux-x64\.tar\.gz')
 curl -fsSL "$url" | tar zx -C ~/.local/pwsh
 chmod +x ~/.local/pwsh/pwsh
 ```
