@@ -147,7 +147,9 @@ function Invoke-DlComics {
         return (New-DlResult -Tool 'comics' -Status notFound -Title $text -Message "Nothing found for $text on GetComics.")
     }
     if (-not $selection.Pick) {
-        return (New-DlResult -Tool 'comics' -Status notFound -Title $text -Message "No direct download on $($selection.Ranked[0].Url) (external hosts only).")
+        $number = [Math]::Min([Math]::Max([int]$chosen, 1), @($selection.Ranked).Count)
+        $tried = @($selection.Ranked)[$number - 1]
+        return (New-DlResult -Tool 'comics' -Status notFound -Title $text -Message "No direct download on $($tried.Url) (external hosts only).")
     }
     $posts = @($selection.Pick.Post)
     if ($All -and @($selection.Results).Count -gt 0) {
