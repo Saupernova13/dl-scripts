@@ -215,7 +215,7 @@ Settings live in `%LOCALAPPDATA%\dlScripts\config.json`, one section per script:
   "qbittorrent": { "url": "" },
   "game":   { "maxResults": 10, "baseUrl": "https://appnetica.com" },
   "subs":   { "language": "eng", "maxTries": 5, "openSubtitlesUrl": "https://rest.opensubtitles.org", "yifyUrl": "https://yts-subs.com", "yifyDownloadUrl": "https://subtitles.yts-subs.com/subtitles" },
-  "rom":    { "maxResults": 10, "vitaBuild": "emu", "steamSync": true, "srmExe": "", "srmWrapperCmd": "", "srmRestartSteam": "auto", "srmEnableParser": true, "srmDeferInGameMode": true, "srmReturnToGameMode": true, "srmAutoSwitchSession": true, "ps2TorrentEnabled": true, "ps2TorrentPath": "", "ps2TorrentTimeoutSec": 14400, "ps2GameIndexPath": "", "telegramBots": {}, "telegramFallback": true, "telegramReplyTimeoutSec": 30, "telegramMinSendGapSec": 3, "telegramMaxPages": 4, "telegramTorrentTimeoutSec": 86400, "telegramStallTimeoutSec": 3600 }
+  "rom":    { "maxResults": 10, "vitaBuild": "emu", "steamSync": true, "srmExe": "", "srmWrapperCmd": "", "srmRestartSteam": "auto", "srmEnableParser": true, "srmDeferInGameMode": true, "srmReturnToGameMode": true, "srmAutoSwitchSession": true, "ps2TorrentEnabled": true, "ps2TorrentPath": "", "ps2TorrentTimeoutSec": 14400, "ps2GameIndexPath": "", "telegramBots": {}, "telegramBotPassword": "", "telegramFallback": true, "telegramReplyTimeoutSec": 30, "telegramMinSendGapSec": 3, "telegramMaxPages": 4, "telegramTorrentTimeoutSec": 86400, "telegramStallTimeoutSec": 3600 }
 }
 ```
 

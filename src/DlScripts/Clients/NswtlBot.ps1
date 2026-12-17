@@ -25,18 +25,21 @@
 # Reply kinds the conversation layer waits for:
 #   results    a result list (Results filled)
 #   notfound   "Found torrents: 0" / "No torrents found ..."
+#   password   the bot wants its access password; it reads the next message, whatever it is, as the answer
 #   gate       the bot wants a channel subscription (text not captured yet - heuristic)
 #   ratelimit  too many requests (text not captured yet - heuristic)
 #   other      anything else: broadcasts, "Your torrent is ready!", /start banners. Ignored.
 
 $script:NSWTL_KIND_RESULTS   = 'results'
 $script:NSWTL_KIND_NOTFOUND  = 'notfound'
+$script:NSWTL_KIND_PASSWORD  = 'password'
 $script:NSWTL_KIND_GATE      = 'gate'
 $script:NSWTL_KIND_RATELIMIT = 'ratelimit'
 $script:NSWTL_KIND_OTHER     = 'other'
 
 $script:NSWTL_HEADER_RX   = '(?i)\bFound\s+(?:torrents|games)(?:\s+for\s+you)?\s*:\s*(\d+)'
 $script:NSWTL_NOTFOUND_RX = '(?i)\bno\s+(?:torrents|games|results)\s+found\b|\bnothing\s+(?:was\s+)?found\b'
+$script:NSWTL_PASSWORD_RX = '(?i)\bplease\s+enter\s+the\s+(?:correct\s+)?password\b'
 $script:NSWTL_GATE_RX     = '(?i)\bsubscribe\b|\bjoin\s+(?:our|the|my)\s+(?:channel|group)\b|\bmember\s+of\s+(?:our|the)\s+channel\b|\bto\s+use\s+(?:this|the)\s+bot\b.*\bchannel\b'
 $script:NSWTL_LIMIT_RX    = '(?i)\btoo\s+many\s+(?:requests|messages|queries|downloads)\b|\brate.?limit|\bflood\b|\bslow\s+down\b|\btry\s+again\s+(?:later|in)\b|\b(?:daily|download)\s+limit\b|\blimit\s+(?:reached|exceeded)\b'
 
@@ -122,7 +125,7 @@ function ConvertFrom-NswtlResults {
 }
 
 # Classify a bot message and, for a result list, parse it.
-#   Kind     results | notfound | gate | ratelimit | other
+#   Kind     results | notfound | password | gate | ratelimit | other
 #   Total    the count the bot announced (all pages), or -1 when it announced none
 #   Results  the entries on THIS message
 function Read-NswtlReply {
@@ -139,6 +142,7 @@ function Read-NswtlReply {
         return $reply
     }
     if ($Text -match $script:NSWTL_NOTFOUND_RX) { $reply.Kind = $script:NSWTL_KIND_NOTFOUND;  return $reply }
+    if ($Text -match $script:NSWTL_PASSWORD_RX) { $reply.Kind = $script:NSWTL_KIND_PASSWORD;  return $reply }
     if ($Text -match $script:NSWTL_GATE_RX)     { $reply.Kind = $script:NSWTL_KIND_GATE;      return $reply }
     if ($Text -match $script:NSWTL_LIMIT_RX)    { $reply.Kind = $script:NSWTL_KIND_RATELIMIT; return $reply }
     return $reply

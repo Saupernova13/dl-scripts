@@ -9,7 +9,8 @@ function Search-RomTelegram {
     .SYNOPSIS
     Asks the platform's bot for the query; returns @{ Results; Total; Pages; Context } (empty Results when the bot has nothing).
     .DESCRIPTION
-    Throws with the bot's own words when it wants a channel subscription or rate-limits the account, and
+    Answers a bot that asks for its password with rom.telegramBotPassword. Throws when that is unset or
+    refused, with the bot's own words when it wants a channel subscription or rate-limits the account, and
     when the account is not logged in (naming dl telegram login). Context carries what the pick needs
     later: the bot's peer and family. -All reads every page instead of stopping at the first that covers
     the query.
@@ -29,8 +30,12 @@ function Search-RomTelegram {
     $romQuery = $Query
     $covers = { param($results) Test-TgResultsCoverQuery -Results $results -Query $romQuery }
     $search = Find-TgRomResults -Peer $peer -Query $Query -Family $family -Platform $Plan.Folder -TimeoutSec ([int]$config.telegramReplyTimeoutSec) `
-        -MaxPages ([int]$config.telegramMaxPages) -AllPages:$All -EnoughResults $covers
+        -MaxPages ([int]$config.telegramMaxPages) -AllPages:$All -EnoughResults $covers -Password ([string]$config.telegramBotPassword)
     $words = ($search.Text -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' '
+    if ($search.Kind -eq 'password') {
+        $problem = if ($config.telegramBotPassword) { 'refused the password in rom.telegramBotPassword' } else { 'asks for a password and rom.telegramBotPassword is not set' }
+        throw "@$($Plan.Bot) $problem. Set it in $(Get-DlConfigPath). The bot says: $($search.Text -replace '\s+', ' ')"
+    }
     if ($search.Kind -eq 'gate') { throw "@$($Plan.Bot) wants a channel subscription before it will answer: $words" }
     if ($search.Kind -eq 'ratelimit') { throw "@$($Plan.Bot) is rate-limiting this account: $words" }
     $results = if ($search.Kind -eq 'results') { @($search.Results) } else { @() }

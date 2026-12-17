@@ -19,6 +19,7 @@ Register-DlConfigDefaults -Section 'rom' -Values @{
     ps2TorrentTimeoutSec = 14400
     ps2GameIndexPath = ''
     telegramBots = [pscustomobject]@{}
+    telegramBotPassword = ''
     telegramFallback = $true
     telegramReplyTimeoutSec = 30
     telegramMinSendGapSec = 3
