@@ -49,6 +49,18 @@ Describe 'Get-MovieTitleMatch' {
     }
 }
 
+Describe 'Get-MovieTitleMatch with a year' {
+    It 'drops the movie''s own trailing year from the query' -ForEach @(
+        @{ Title = 'Ant-Man'; Query = 'Ant-Man 2015'; Year = 2015; Score = 2 }
+        @{ Title = '1984'; Query = '1984'; Year = 1984; Score = 2 }
+        @{ Title = 'Blade Runner 2049'; Query = 'Blade Runner 2049'; Year = 2017; Score = 2 }
+        @{ Title = 'Batman'; Query = 'Batman 1989'; Year = 2022; Score = 0 }
+        @{ Title = 'Doomsday Avengers'; Query = 'Avengers Doomsday 2026'; Year = 2026; Score = 0 }
+    ) {
+        InModuleScope DlScripts -Parameters @{ Title = $Title; Query = $Query; Year = $Year } { Get-MovieTitleMatch -Title $Title -Query $Query -Year $Year } | Should -Be $Score
+    }
+}
+
 Describe 'Get-MovieCandidate' {
     It 'gives one candidate per movie, most seeded first when the titles match equally' {
         $candidates = @(Get-Candidates)
@@ -74,13 +86,26 @@ Describe 'Get-MovieCandidate' {
         # YTS sometimes lists one film twice: a 720p-only entry next to the real multi-quality one.
         $torrent = { param($quality, $seeds) [pscustomobject]@{ Quality = $quality; Type = 'bluray'; Size = '1 GB'; SizeBytes = 1GB; Seeds = $seeds; Peers = 0; Hash = "h$quality$seeds"; Url = ''; Magnet = "magnet:?xt=urn:btih:h$quality$seeds" } }
         $duplicates = @(
-            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Torrents = @(& $torrent '720p' 50) },
-            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Torrents = @((& $torrent '720p' 3), (& $torrent '1080p' 5)) }
+            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Imdb = ''; Plot = ''; Torrents = @(& $torrent '720p' 50) },
+            [pscustomobject]@{ Title = 'Heat'; Year = 1995; Imdb = ''; Plot = ''; Torrents = @((& $torrent '720p' 3), (& $torrent '1080p' 5)) }
         )
         $candidates = @(InModuleScope DlScripts -Parameters @{ Movies = $duplicates } { Get-MovieCandidate -Movie $Movies -Query 'Heat' -Quality '1080p' -Max 5 })
         $candidates[0].Label | Should -Be '1080p BluRay'
         $candidates[0].FellBack | Should -BeFalse
         $candidates[1].FellBack | Should -BeTrue
+    }
+
+    It 'ranks an exact title with a year in the query before a better-seeded other film' {
+        $torrent = { param($seeds) [pscustomobject]@{ Quality = '1080p'; Type = 'bluray'; Size = '1 GB'; SizeBytes = 1GB; Seeds = $seeds; Peers = 0; Hash = "h$seeds"; Url = ''; Magnet = "magnet:?xt=urn:btih:h$seeds" } }
+        $films = @(
+            [pscustomobject]@{ Title = 'Ant-Man and the Wasp'; Year = 2018; Imdb = ''; Plot = ''; Torrents = @(& $torrent 500) },
+            [pscustomobject]@{ Title = 'Ant-Man'; Year = 2015; Imdb = 'tt0478970'; Plot = 'A thief.'; Torrents = @(& $torrent 5) }
+        )
+        $candidates = @(InModuleScope DlScripts -Parameters @{ Movies = $films } { Get-MovieCandidate -Movie $Movies -Query 'Ant-Man 2015' -Quality '1080p' -Max 5 })
+        $candidates[0].Title | Should -Be 'Ant-Man (2015)'
+        $candidates[0].Match | Should -Be 2
+        $candidates[0].Imdb | Should -Be 'tt0478970'
+        $candidates[0].Plot | Should -Be 'A thief.'
     }
 
     It 'keeps only the first -Max' {
