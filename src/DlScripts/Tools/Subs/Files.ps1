@@ -35,7 +35,7 @@ function Get-SubsVideo {
 function Get-SubsSidecar {
     <#
     .SYNOPSIS
-    The subtitle files next to a video that hold real dialogue in the wanted language, as File and Cues; a release group's advert file does not count.
+    The subtitle files named after a video that hold real dialogue in the wanted language, as File and Cues; a release group's advert file does not count.
     #>
     [CmdletBinding()]
     param(
@@ -45,15 +45,17 @@ function Get-SubsSidecar {
     )
 
     $directory = $Video.Directory
-    $videosHere = @($directory.GetFiles() | Where-Object { Test-SubsVideoFile -File $_ })
+    # Shorts have few lines: 20 is enough for a six-minute film.
+    $minCues = [Math]::Min($script:SUBS_MIN_SIDECAR_CUES, $Duration / 20)
     $tag = "(?i)(^|[._ -])($Language|$($Language.Substring(0, 2))|english)([._ -]|$)"
     foreach ($file in $directory.GetFiles()) {
         if ($script:SUBS_SUBTITLE_EXTENSIONS -notcontains $file.Extension.ToLowerInvariant()) { continue }
-        if ($videosHere.Count -gt 1 -and -not $file.Name.StartsWith($Video.BaseName, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        # Jellyfin only lists a subtitle whose name starts with the video's.
+        if (-not $file.Name.StartsWith($Video.BaseName, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $text = ConvertFrom-DlSubtitleBytes -Bytes ([System.IO.File]::ReadAllBytes($file.FullName))
         $cues = @(Get-DlCleanCues -Cues @(ConvertFrom-DlSubtitle -Text $text))
-        if ($cues.Count -lt $script:SUBS_MIN_SIDECAR_CUES -or $cues[-1].End -lt 0.5 * $Duration) { continue }
-        $tagged = $file.BaseName.Substring([Math]::Min($file.BaseName.Length, $Video.BaseName.Length)) -match $tag
+        if ($cues.Count -lt $minCues -or $cues[-1].End -lt 0.5 * $Duration) { continue }
+        $tagged = $file.BaseName.Substring($Video.BaseName.Length) -match $tag
         if (-not $tagged -and ($Language -ne 'eng' -or (Get-DlEnglishScore -Text (($cues | ForEach-Object { $_.Text }) -join ' ')) -lt $script:SUBS_MIN_ENGLISH_SCORE)) { continue }
         [pscustomobject]@{ File = $file; Cues = $cues }
     }
