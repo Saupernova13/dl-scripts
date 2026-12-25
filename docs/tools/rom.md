@@ -91,7 +91,7 @@ back to waiting on the same torrent. `dl status <id>` shows progress and, for a 
   fails with the reason and the data stays where it is (never deleted by the job). After a good install a file of 1 MB
   or more that was not filed is kept, and the note names it and the folder.
 
-### Where each console's torrent is filed
+### Where each console's download is filed
 
 Rules per console folder (`Tools/Rom/RomInstall.ps1`); anything not listed uses the generic rule. The same rules file
 web downloads, torrents and the PS2 archive.

@@ -439,4 +439,4 @@ failed or orphaned job. Details: `docs/job-store.md`.
   ranking. To change how drives are ranked, or to add a drive, edit the
   [drive-registry](../drive-registry) policy, not these scripts.
 - All code logs through `Write-DlLog` with the levels `INFO`, `SUCCESS`, `WARN`, `ERROR` and `DEBUG`;
-  `--verbose` shows `DEBUG` and `--quiet` hides routine `INFO`.
+  `--verbose` shows `DEBUG` and `--quiet` hides routine `INFO`.
