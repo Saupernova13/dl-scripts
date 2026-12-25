@@ -1,14 +1,6 @@
 # The rom tool's tables and the small vocabulary helpers built on them (regions, PS Vita builds).
 # One list of each: link selection, the PS2 matcher and the filing code all read these.
 
-# Magic numbers, most specific first. One table says both "is this really an archive?" and "which
-# extractor does it need?".
-$script:ROM_ARCHIVE_SIGNATURES = @(
-    @{ Type = 'zip'; Hex = @('504B0304', '504B0506', '504B0708') }
-    @{ Type = '7z'; Hex = @('377ABCAF271C') }
-    @{ Type = 'rar'; Hex = @('526172211A07') }
-)
-
 # Extensions The Repo serves: archives plus raw disc images. Redump torrent entries are always one of the
 # archive formats.
 $script:ROM_DOWNLOAD_EXTS = @('7z', 'zip', 'rar', 'iso', 'bin', 'img', 'chd', 'pbp')

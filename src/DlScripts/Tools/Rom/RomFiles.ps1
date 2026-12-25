@@ -1,66 +1,6 @@
 # The local-file side of a rom install: spotting and extracting archives, finding the ROM inside one,
 # cleaning file names so Steam launch commands do not choke, and filing the ROM into its console folder.
 
-function Get-RomFileHeaderHex {
-    # The leading bytes of a file as upper-case hex; '' when unreadable.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Path, [int]$Length = 8)
-
-    try {
-        $stream = [System.IO.File]::OpenRead($Path)
-        try {
-            $buffer = New-Object byte[] $Length
-            $count = $stream.Read($buffer, 0, $Length)
-        } finally {
-            $stream.Dispose()
-        }
-        if ($count -le 0) { return '' }
-        return (($buffer[0..($count - 1)] | ForEach-Object { $_.ToString('X2') }) -join '')
-    } catch {
-        return ''
-    }
-}
-
-function Get-RomArchiveType {
-    # 'zip' | '7z' | 'rar' by signature, '' when the file is not an archive. Never guessed from the
-    # extension: a ROM named .zip that is not one has to be filed, not extracted.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Path)
-
-    $hex = Get-RomFileHeaderHex -Path $Path
-    foreach ($signature in $script:ROM_ARCHIVE_SIGNATURES) {
-        foreach ($prefix in $signature.Hex) {
-            if ($hex -and $hex.StartsWith($prefix)) { return $signature.Type }
-        }
-    }
-    return ''
-}
-
-function Expand-RomArchive {
-    # Unpacks an archive into OutDir: 7-Zip for every format, the built-in zip reader when 7-Zip is absent.
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$ArchivePath, [Parameter(Mandatory)][string]$OutDir)
-
-    Initialize-DlDirectory -Path $OutDir | Out-Null
-    $type = Get-RomArchiveType -Path $ArchivePath
-    Write-DlLog -Level INFO -Message "Extracting the .$type archive"
-    $sevenZip = $null
-    try {
-        $sevenZip = Find-DlNativeTool -Name '7z'
-    } catch {
-        if ($type -ne 'zip') { throw "7-Zip is required to extract .$type archives: $($_.Exception.Message)" }
-    }
-    if ($sevenZip) {
-        $run = Invoke-DlNativeTool -Path $sevenZip -ArgumentList @('x', "-o$OutDir", '-y', $ArchivePath)
-        if ($run.ExitCode -ne 0) { throw "7z exited with code $($run.ExitCode)" }
-        return
-    }
-    Write-DlLog -Level WARN -Message '7z not found; using the built-in zip reader'
-    [void](Expand-DlZipArchive -Path $ArchivePath -Destination $OutDir)
-}
-
 function Find-RomFile {
     # The biggest ROM-shaped file under a folder; almost always the ROM.
     [CmdletBinding()]
@@ -150,7 +90,7 @@ function Install-RomFromDownload {
         return $null
     }
     $report = { param($Step) if ($OnStep) { & $OnStep $Step } }
-    if ($NoExtract -or -not (Get-RomArchiveType -Path $DownloadedPath)) {
+    if ($NoExtract -or -not (Get-DlArchiveType -Path $DownloadedPath)) {
         & $report 'filing'
         return (Move-RomToDest -SourcePath $DownloadedPath -DestDir $RomDest)
     }
@@ -159,7 +99,7 @@ function Install-RomFromDownload {
     $extractDir = Join-Path (Join-Path $WorkDir 'extracted') ('{0}_{1}' -f $stem, [guid]::NewGuid().ToString('N').Substring(0, 8))
     try {
         & $report 'extracting'
-        Expand-RomArchive -ArchivePath $DownloadedPath -OutDir $extractDir
+        Expand-DlArchive -Path $DownloadedPath -Destination $extractDir
         $rom = Find-RomFile -Folder $extractDir
         if (-not $rom) {
             Write-DlLog -Level WARN -Message 'No ROM file found after extraction.'

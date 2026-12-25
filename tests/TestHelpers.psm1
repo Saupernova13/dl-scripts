@@ -174,6 +174,32 @@ function Invoke-DlCliCaptured {
     return [pscustomobject]@{ ExitCode = $exitCode; StdOut = $out.ToString(); StdErr = $err.ToString() }
 }
 
+function New-DlTestZip {
+    <#
+    .SYNOPSIS
+    Writes a real zip of the given entries (name to string or byte array), creating the folder when missing.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][hashtable]$Entries
+    )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+    $zip = [System.IO.Compression.ZipFile]::Open($Path, 'Create')
+    try {
+        foreach ($name in $Entries.Keys) {
+            $bytes = if ($Entries[$name] -is [byte[]]) { $Entries[$name] } else { [System.Text.Encoding]::UTF8.GetBytes([string]$Entries[$name]) }
+            $stream = $zip.CreateEntry($name).Open()
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Dispose()
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
 function Publish-DlModuleFunction {
     <#
     .SYNOPSIS
@@ -212,4 +238,4 @@ function Get-DlModuleVariable {
 
 Export-ModuleMember -Function Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
-    Set-DlModuleVariable, Get-DlModuleVariable
+    Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip

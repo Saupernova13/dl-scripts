@@ -116,21 +116,21 @@ Describe 'Install strategies' {
             $r.ManualNote | Should -BeNullOrEmpty
         }
         It 'extracts an archive when it holds the game (move mode consumes the archive)' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Inner.3ds') -Value 'x'
+            Mock -ModuleName DlScripts Expand-DlArchive {
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Destination 'Inner.3ds') -Value 'x'
             }
             $content = Join-Path $script:C.Src 'Pack'
             $zip = New-TZip (Join-Path $content 'Game.zip')
             $r = Install-T $script:C $content 'n3ds'
             $r.Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'n3ds') 'Inner.3ds'))
             $zip | Should -Not -Exist
-            Should -Invoke -ModuleName DlScripts Expand-RomArchive -Times 1
+            Should -Invoke -ModuleName DlScripts Expand-DlArchive -Times 1
         }
         It 'keeps the archive when copying' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Inner.3ds') -Value 'x'
+            Mock -ModuleName DlScripts Expand-DlArchive {
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Destination 'Inner.3ds') -Value 'x'
             }
             $zip = New-TZip (Join-Path $script:C.Src 'Pack\Game.zip')
             $r = Install-T $script:C (Join-Path $script:C.Src 'Pack') 'n3ds' -Mode copy
@@ -258,9 +258,9 @@ Describe 'Install strategies' {
 
     Context 'generic' {
         It 'unpacks a single archive file through the web pipeline filing' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Game.nds') -Value 'rom'
+            Mock -ModuleName DlScripts Expand-DlArchive {
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Destination 'Game.nds') -Value 'rom'
             }
             $zip = New-TZip (Join-Path $script:C.Src 'Game.zip')
             $r = Install-T $script:C $zip 'nds'
@@ -273,9 +273,9 @@ Describe 'Install strategies' {
             (Install-T $script:C $f 'nds').Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'nds') 'Game.nds'))
         }
         It 'uses the one archive in a folder' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Game.gba') -Value 'rom'
+            Mock -ModuleName DlScripts Expand-DlArchive {
+                New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $Destination 'Game.gba') -Value 'rom'
             }
             $null = New-TZip (Join-Path $script:C.Src 'Pack\Game.zip'); $null = New-TFile (Join-Path $script:C.Src 'Pack\readme.txt')
             $r = Install-T $script:C (Join-Path $script:C.Src 'Pack') 'gba'

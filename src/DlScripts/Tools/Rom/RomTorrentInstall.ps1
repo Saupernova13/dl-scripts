@@ -131,10 +131,10 @@ function Expand-TorrentArchives {
     param([string]$Path, [string]$WorkDir, [scriptblock]$OnStep)
 
     $out = @()
-    foreach ($file in @(Get-TorrentFiles -Path $Path | Where-Object { Get-RomArchiveType -Path $_.FullName })) {
+    foreach ($file in @(Get-TorrentFiles -Path $Path | Where-Object { Get-DlArchiveType -Path $_.FullName })) {
         Send-TorrentStep -OnStep $OnStep -Step 'extracting'
         $dir = Join-Path (Join-Path $WorkDir 'extracted') ('{0}_{1}' -f [System.IO.Path]::GetFileNameWithoutExtension($file.Name), [guid]::NewGuid().ToString('N').Substring(0, 8))
-        Expand-RomArchive -ArchivePath $file.FullName -OutDir $dir
+        Expand-DlArchive -Path $file.FullName -Destination $dir
         $out += @{ Archive = $file.FullName; Dir = $dir }
     }
     return @($out)

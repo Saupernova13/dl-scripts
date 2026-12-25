@@ -1,9 +1,9 @@
-# Tests for Tools/Rom/RomFiles.ps1 - archive detection, file name safety and filing a download.
+# Tests for Tools/Rom/RomFiles.ps1 - file name safety and filing a download.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Publish-DlModuleFunction -Name 'Get-RomArchiveType', 'Get-SafeRomName', 'Install-RomFromDownload', 'Move-RomToDest', 'Remove-RomEmptyDirectory', 'Expand-RomArchive', 'Find-RomFile'
+    Publish-DlModuleFunction -Name 'Get-SafeRomName', 'Install-RomFromDownload', 'Move-RomToDest', 'Remove-RomEmptyDirectory', 'Expand-DlArchive', 'Find-RomFile'
     Mock -ModuleName DlScripts Write-DlLog { }
     $script:TestRoot = New-DlTestRoot
 
@@ -19,27 +19,6 @@ BeforeAll {
 }
 
 AfterAll { Remove-DlTestRoot $script:TestRoot }
-
-Describe 'Archive detection' {
-
-    It 'recognises each signature it claims to support' {
-        Get-RomArchiveType -Path (New-SignedFile 'a.dat' $script:SigZip) | Should -BeExactly 'zip'
-        Get-RomArchiveType -Path (New-SignedFile 'b.dat' $script:Sig7z) | Should -BeExactly '7z'
-        Get-RomArchiveType -Path (New-SignedFile 'c.dat' $script:SigRar) | Should -BeExactly 'rar'
-    }
-
-    It 'does not call a raw ROM an archive, whatever it is named' {
-        Get-RomArchiveType -Path (New-SignedFile 'game.iso' ([byte[]](1, 2, 3, 4))) | Should -BeExactly ''
-        Get-RomArchiveType -Path (New-SignedFile 'actually-a-rom.zip' ([byte[]](0xDE, 0xAD, 0xBE, 0xEF))) | Should -BeExactly ''
-    }
-
-    It 'reports no archive for a missing or empty file' {
-        Get-RomArchiveType -Path (Join-Path $script:TestRoot 'does-not-exist.7z') | Should -BeExactly ''
-        $empty = Join-Path $script:TestRoot 'empty.7z'
-        New-Item -ItemType File -Path $empty -Force | Out-Null
-        Get-RomArchiveType -Path $empty | Should -BeExactly ''
-    }
-}
 
 Describe 'Filename safety' {
 
@@ -80,10 +59,10 @@ Describe 'Install-RomFromDownload' {
     }
 
     It 'extracts an archive, files the biggest ROM in it and cleans up, reporting the steps in order' {
-        Mock -ModuleName DlScripts Expand-RomArchive {
-            New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $OutDir 'small.gba') -Value 'x'
-            Set-Content -LiteralPath (Join-Path $OutDir 'Big Game.gba') -Value 'xxxxxxxxxx'
+        Mock -ModuleName DlScripts Expand-DlArchive {
+            New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Destination 'small.gba') -Value 'x'
+            Set-Content -LiteralPath (Join-Path $Destination 'Big Game.gba') -Value 'xxxxxxxxxx'
         }
         $archive = New-SignedFile 'pack.zip' $script:SigZip
         $installed = Install-RomFromDownload -DownloadedPath $archive -RomDest $script:Dest -WorkDir $script:Work -OnStep { param($s) $global:RomSteps += $s }
@@ -94,9 +73,9 @@ Describe 'Install-RomFromDownload' {
     }
 
     It 'returns nothing when the archive holds no ROM' {
-        Mock -ModuleName DlScripts Expand-RomArchive {
-            New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $OutDir 'readme.txt') -Value 'x'
+        Mock -ModuleName DlScripts Expand-DlArchive {
+            New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Destination 'readme.txt') -Value 'x'
         }
         Install-RomFromDownload -DownloadedPath (New-SignedFile 'empty-pack.zip' $script:SigZip) -RomDest $script:Dest -WorkDir $script:Work | Should -BeNullOrEmpty
     }

@@ -138,7 +138,7 @@ function Install-TorrentGeneric {
     if (-not (Test-TorrentIsDir -Path $ContentPath)) {
         $single = $ContentPath
     } else {
-        $archives = @(Get-TorrentFiles -Path $ContentPath | Where-Object { Get-RomArchiveType -Path $_.FullName })
+        $archives = @(Get-TorrentFiles -Path $ContentPath | Where-Object { Get-DlArchiveType -Path $_.FullName })
         if ($archives.Count -eq 1) { $single = $archives[0].FullName }
     }
     if ($single) {
