@@ -1,10 +1,10 @@
-# Tests for Tools/Rom/RomTorrentInstall.ps1 - how a finished torrent is filed per console. Strategies run against
+# Tests for Tools/Rom/RomInstall.ps1 - how a finished torrent is filed per console. Strategies run against
 # real temp folders; 7-Zip is mocked. Nothing touches qBittorrent or a real library.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Publish-DlModuleFunction -Name 'Invoke-TorrentInstall', 'Get-TorrentInstallRule'
+    Publish-DlModuleFunction -Name 'Invoke-RomInstall', 'Get-RomInstallRule'
     Mock -ModuleName DlScripts Write-DlLog { }
 
     $script:Scratch = New-DlTestRoot
@@ -27,7 +27,7 @@ BeforeAll {
     }
     function Install-T {
         param($Case, [string]$Content, [string]$Folder, [string]$Title = 'Game Title', [string]$Mode = 'move')
-        return (Invoke-TorrentInstall -ContentPath $Content -RomDest (Join-Path $Case.Roms $Folder) -Title $Title `
+        return (Invoke-RomInstall -ContentPath $Content -RomDest (Join-Path $Case.Roms $Folder) -Title $Title `
                 -Folder $Folder -Mode $Mode -WorkDir $Case.Work)
     }
 }
@@ -38,12 +38,12 @@ Describe 'Torrent install rules' {
 
     It 'names only strategies that exist' {
         InModuleScope DlScripts {
-            foreach ($key in $script:TORRENT_INSTALL_RULES.Keys) {
-                $rule = $script:TORRENT_INSTALL_RULES[$key]
-                $script:TORRENT_INSTALL_STRATEGIES.ContainsKey($rule.Strategy) | Should -BeTrue -Because $key
-                if ($rule.ContainsKey('Then')) { $script:TORRENT_INSTALL_STRATEGIES.ContainsKey($rule.Then) | Should -BeTrue -Because "$key Then" }
+            foreach ($key in $script:ROM_INSTALL_RULES.Keys) {
+                $rule = $script:ROM_INSTALL_RULES[$key]
+                $script:ROM_INSTALL_STRATEGIES.ContainsKey($rule.Strategy) | Should -BeTrue -Because $key
+                if ($rule.ContainsKey('Then')) { $script:ROM_INSTALL_STRATEGIES.ContainsKey($rule.Then) | Should -BeTrue -Because "$key Then" }
             }
-            foreach ($name in $script:TORRENT_INSTALL_STRATEGIES.Values) {
+            foreach ($name in $script:ROM_INSTALL_STRATEGIES.Values) {
                 Get-Command -Name $name -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
             }
         }
@@ -52,10 +52,10 @@ Describe 'Torrent install rules' {
     It 'covers every Telegram-only console and falls back to generic for the rest' {
         InModuleScope DlScripts {
             foreach ($folder in 'switch', 'n3ds', 'ps3', 'xbox360', 'xbox', 'wiiu', 'psvita', 'ps4', 'ps5') {
-                $script:TORRENT_INSTALL_RULES.ContainsKey($folder) | Should -BeTrue -Because $folder
+                $script:ROM_INSTALL_RULES.ContainsKey($folder) | Should -BeTrue -Because $folder
             }
             foreach ($folder in 'nds', 'psx', 'ps2', 'psp', 'gc', 'wii', 'dreamcast', 'unknown') {
-                (Get-TorrentInstallRule -Folder $folder).Strategy | Should -Be 'generic' -Because $folder
+                (Get-RomInstallRule -Folder $folder).Strategy | Should -Be 'generic' -Because $folder
             }
         }
     }
@@ -63,8 +63,8 @@ Describe 'Torrent install rules' {
     It 'marks the manual consoles as not Steam-syncable' {
         InModuleScope DlScripts {
             foreach ($folder in 'psvita', 'ps4', 'ps5') {
-                $script:TORRENT_INSTALL_RULES[$folder].SteamSync | Should -BeFalse
-                $script:TORRENT_INSTALL_RULES[$folder].Note | Should -Not -BeNullOrEmpty
+                $script:ROM_INSTALL_RULES[$folder].SteamSync | Should -BeFalse
+                $script:ROM_INSTALL_RULES[$folder].Note | Should -Not -BeNullOrEmpty
             }
         }
     }

@@ -93,7 +93,7 @@ function Invoke-RomTelegramJob {
     if ($owned) {
         try { Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash } catch { Write-DlLog -Level WARN -Message "Could not remove the torrent entry: $($_.Exception.Message)" }
     }
-    $result = Invoke-TorrentInstall -ContentPath $content -RomDest $Job.destination -Title $Job.title -Folder ([string]$state.platform) -Mode $mode -WorkDir $work -OnStep (Get-RomOnStep)
+    $result = Invoke-RomInstall -ContentPath $content -RomDest $Job.destination -Title $Job.title -Folder ([string]$state.platform) -Mode $mode -WorkDir $work -OnStep (Get-RomOnStep)
     if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
     if ($owned) { Remove-Item -LiteralPath $content -Recurse -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

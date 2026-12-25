@@ -1,25 +1,25 @@
-# The per-console install strategies behind RomTorrentInstall.ps1: each files one shape of finished torrent and
+# The per-console install strategies behind RomInstall.ps1: each files one shape of finished torrent and
 # returns @{ Installed; ManualNote; SteamSync; Reason } (see that file for the rule table and the contract).
 
-function Install-TorrentFolder {
+function Install-RomFolder {
     # switch: a folder keeps base game, updates and DLC together; a lone .nsp/.xci is filed flat.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
     $exts = @($Rule.Exts)
-    if (@(Get-TorrentFiles -Path $ContentPath -Exts $exts).Count -eq 0) {
-        return (New-TorrentFailure -Reason "No $($exts -join '/') files found in the torrent.")
+    if (@(Get-RomContentFile -Path $ContentPath -Exts $exts).Count -eq 0) {
+        return (New-RomInstallFailure -Reason "No $($exts -join '/') files found in the torrent.")
     }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
-    $placed = if (Test-TorrentIsDir -Path $ContentPath) {
-        Move-TorrentItem -Source $ContentPath -Dir $RomDest -Name (Get-TorrentTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
+    Send-RomStep -OnStep $OnStep -Step 'filing'
+    $placed = if (Test-RomIsDir -Path $ContentPath) {
+        Move-RomItem -Source $ContentPath -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     } else {
-        Move-TorrentFile -Source $ContentPath -Dir $RomDest -Mode $Mode
+        Move-RomFile -Source $ContentPath -Dir $RomDest -Mode $Mode
     }
-    return (New-TorrentInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
+    return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
 }
 
-function Get-TorrentExtNote {
+function Get-RomExtNote {
     [CmdletBinding()]
     param($Rule, [string[]]$Paths)
 
@@ -31,103 +31,103 @@ function Get-TorrentExtNote {
     return [string]$Rule.ExtNotes[$exts[0]]
 }
 
-function Install-TorrentFiles {
+function Install-RomFiles {
     # n3ds, xbox360, xbox, wiiu: matching files filed flat; archives unpacked when none match; Rule.Then next.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
     $exts = @($Rule.Exts)
-    $found = @(Get-TorrentFiles -Path $ContentPath -Exts $exts)
+    $found = @(Get-RomContentFile -Path $ContentPath -Exts $exts)
     $unpacked = @()
     if ($found.Count -eq 0) {
-        $unpacked = @(Expand-TorrentArchives -Path $ContentPath -WorkDir $WorkDir -OnStep $OnStep)
-        foreach ($entry in $unpacked) { $found += @(Get-TorrentFiles -Path $entry.Dir -Exts $exts) }
+        $unpacked = @(Expand-RomContent -Path $ContentPath -WorkDir $WorkDir -OnStep $OnStep)
+        foreach ($entry in $unpacked) { $found += @(Get-RomContentFile -Path $entry.Dir -Exts $exts) }
     }
     if ($found.Count -eq 0) {
         foreach ($entry in $unpacked) { Remove-Item -LiteralPath $entry.Dir -Recurse -Force -ErrorAction SilentlyContinue }
         if ($Rule.ContainsKey('Then')) {
-            $next = $script:TORRENT_INSTALL_STRATEGIES[[string]$Rule.Then]
+            $next = $script:ROM_INSTALL_STRATEGIES[[string]$Rule.Then]
             return (& $next -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule $Rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep)
         }
-        return (New-TorrentFailure -Reason "No $($exts -join '/') files found in the torrent.")
+        return (New-RomInstallFailure -Reason "No $($exts -join '/') files found in the torrent.")
     }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step 'filing'
     $placed = @()
     foreach ($file in $found) {
         $fromWork = $file.FullName.StartsWith((Join-Path $WorkDir 'extracted'), [System.StringComparison]::OrdinalIgnoreCase)
-        $placed += Move-TorrentFile -Source $file.FullName -Dir $RomDest -Mode $(if ($fromWork) { 'move' } else { $Mode })
+        $placed += Move-RomFile -Source $file.FullName -Dir $RomDest -Mode $(if ($fromWork) { 'move' } else { $Mode })
     }
     foreach ($entry in $unpacked) {
         Remove-Item -LiteralPath $entry.Dir -Recurse -Force -ErrorAction SilentlyContinue
         if ($Mode -ne 'copy') { Remove-Item -LiteralPath $entry.Archive -Force -ErrorAction SilentlyContinue }
     }
     Remove-RomEmptyDirectory -Path (Join-Path $WorkDir 'extracted')
-    return (New-TorrentInstallResult -Installed $placed -SteamSync ([bool]$Rule.SteamSync) -ManualNote (Get-TorrentExtNote -Rule $Rule -Paths $placed))
+    return (New-RomInstallResult -Installed $placed -SteamSync ([bool]$Rule.SteamSync) -ManualNote (Get-RomExtNote -Rule $Rule -Paths $placed))
 }
 
-function Install-TorrentContainer {
+function Install-RomContainer {
     # xbox360 fallback: a GOD/XBLA container folder goes under <console>\<Rule.Sub>\<Title>.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
-    if (-not (Test-TorrentIsDir -Path $ContentPath) -or @(Get-TorrentFiles -Path $ContentPath).Count -eq 0) {
-        return (New-TorrentFailure -Reason 'Nothing installable: no matching file and no content folder in the torrent.')
+    if (-not (Test-RomIsDir -Path $ContentPath) -or @(Get-RomContentFile -Path $ContentPath).Count -eq 0) {
+        return (New-RomInstallFailure -Reason 'Nothing installable: no matching file and no content folder in the torrent.')
     }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
-    $placed = Move-TorrentItem -Source $ContentPath -Dir (Join-Path $RomDest ([string]$Rule.Sub)) `
-        -Name (Get-TorrentTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
-    return (New-TorrentInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
+    Send-RomStep -OnStep $OnStep -Step 'filing'
+    $placed = Move-RomItem -Source $ContentPath -Dir (Join-Path $RomDest ([string]$Rule.Sub)) `
+        -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
+    return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
 }
 
-function Install-TorrentRpxDir {
+function Install-RomRpxDir {
     # wiiu fallback: the game directory is the parent of a `code` folder holding an .rpx.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
-    $rpx = @(Get-TorrentFiles -Path $ContentPath -Exts @('.rpx') | Where-Object { $_.Directory.Name -ieq 'code' } |
+    $rpx = @(Get-RomContentFile -Path $ContentPath -Exts @('.rpx') | Where-Object { $_.Directory.Name -ieq 'code' } |
             Sort-Object { ($_.FullName -split '[\\/]').Count }, FullName) | Select-Object -First 1
-    if (-not $rpx) { return (New-TorrentFailure -Reason 'Nothing installable: no game file and no code\*.rpx folder in the torrent.') }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
-    $placed = Move-TorrentItem -Source $rpx.Directory.Parent.FullName -Dir $RomDest `
-        -Name (Get-TorrentTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
-    return (New-TorrentInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
+    if (-not $rpx) { return (New-RomInstallFailure -Reason 'Nothing installable: no game file and no code\*.rpx folder in the torrent.') }
+    Send-RomStep -OnStep $OnStep -Step 'filing'
+    $placed = Move-RomItem -Source $rpx.Directory.Parent.FullName -Dir $RomDest `
+        -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
+    return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
 }
 
-function Install-TorrentManual {
+function Install-RomManual {
     # Keeps the content as it is under <console>\<Title>\ (a lone file goes flat); the user finishes by hand.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
-    if (@(Get-TorrentFiles -Path $ContentPath).Count -eq 0) { return (New-TorrentFailure -Reason 'The torrent holds no files.') }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
-    $placed = if (Test-TorrentIsDir -Path $ContentPath) {
-        Move-TorrentItem -Source $ContentPath -Dir $RomDest -Name (Get-TorrentTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
+    if (@(Get-RomContentFile -Path $ContentPath).Count -eq 0) { return (New-RomInstallFailure -Reason 'The torrent holds no files.') }
+    Send-RomStep -OnStep $OnStep -Step 'filing'
+    $placed = if (Test-RomIsDir -Path $ContentPath) {
+        Move-RomItem -Source $ContentPath -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     } else {
-        Move-TorrentFile -Source $ContentPath -Dir $RomDest -Mode $Mode
+        Move-RomFile -Source $ContentPath -Dir $RomDest -Mode $Mode
     }
-    return (New-TorrentInstallResult -Installed @($placed) -ManualNote $Rule.Note -SteamSync $false)
+    return (New-RomInstallResult -Installed @($placed) -ManualNote $Rule.Note -SteamSync $false)
 }
 
-function Install-TorrentGameDir {
+function Install-RomGameDir {
     # ps3: the directory holding PS3_GAME becomes <console>\<Title>.ps3; without one a .pkg/.iso is kept for hand install.
     [CmdletBinding()]
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
-    $game = Find-TorrentMarkerDir -Path $ContentPath -Marker ([string]$Rule.Marker)
+    $game = Find-RomMarkerDir -Path $ContentPath -Marker ([string]$Rule.Marker)
     if ($game) {
-        Send-TorrentStep -OnStep $OnStep -Step 'filing'
-        $placed = Move-TorrentItem -Source $game -Dir $RomDest -Name (Get-TorrentTitleName -Title $Title -ContentPath $ContentPath) `
+        Send-RomStep -OnStep $OnStep -Step 'filing'
+        $placed = Move-RomItem -Source $game -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) `
             -Suffix ([string]$Rule.Suffix) -Mode $Mode
-        return (New-TorrentInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
+        return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
     }
-    if (@(Get-TorrentFiles -Path $ContentPath -Exts @($Rule.ManualExts)).Count -gt 0) {
-        return (Install-TorrentManual -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule @{ Note = $Rule.ManualNote } `
+    if (@(Get-RomContentFile -Path $ContentPath -Exts @($Rule.ManualExts)).Count -gt 0) {
+        return (Install-RomManual -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule @{ Note = $Rule.ManualNote } `
                 -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep)
     }
-    return (New-TorrentFailure -Reason "No $($Rule.Marker) folder (and no $(@($Rule.ManualExts) -join '/') file) found in the torrent.")
+    return (New-RomInstallFailure -Reason "No $($Rule.Marker) folder (and no $(@($Rule.ManualExts) -join '/') file) found in the torrent.")
 }
 
-function Install-TorrentGeneric {
+function Install-RomGeneric {
     # Everything else: a file or lone archive goes through the web filing; otherwise a .cue with its .bin files,
     # or the largest ROM file.
     [CmdletBinding()]
@@ -135,20 +135,20 @@ function Install-TorrentGeneric {
 
     $steam = [bool]$Rule.SteamSync
     $single = $null
-    if (-not (Test-TorrentIsDir -Path $ContentPath)) {
+    if (-not (Test-RomIsDir -Path $ContentPath)) {
         $single = $ContentPath
     } else {
-        $archives = @(Get-TorrentFiles -Path $ContentPath | Where-Object { Get-DlArchiveType -Path $_.FullName })
+        $archives = @(Get-RomContentFile -Path $ContentPath | Where-Object { Get-DlArchiveType -Path $_.FullName })
         if ($archives.Count -eq 1) { $single = $archives[0].FullName }
     }
     if ($single) {
         $source = Get-TorrentWorkCopy -Path $single -Mode $Mode -WorkDir $WorkDir
         $placed = @(Install-RomFromDownload -DownloadedPath $source -RomDest $RomDest -WorkDir $WorkDir -OnStep $OnStep)[-1]
-        if (-not $placed) { return (New-TorrentFailure -Reason 'No ROM file found in the download.') }
-        return (New-TorrentInstallResult -Installed @($placed) -SteamSync $steam)
+        if (-not $placed) { return (New-RomInstallFailure -Reason 'No ROM file found in the download.') }
+        return (New-RomInstallResult -Installed @($placed) -SteamSync $steam)
     }
-    $roms = @(Get-TorrentFiles -Path $ContentPath -Exts $script:ROM_EXTS)
-    if ($roms.Count -eq 0) { return (New-TorrentFailure -Reason 'No ROM file found in the torrent.') }
+    $roms = @(Get-RomContentFile -Path $ContentPath -Exts $script:ROM_EXTS)
+    if ($roms.Count -eq 0) { return (New-RomInstallFailure -Reason 'No ROM file found in the torrent.') }
     $cues = @($roms | Where-Object { $_.Extension -ieq '.cue' })
     $pick = if ($cues.Count -gt 0) {
         $dirs = @($cues | ForEach-Object { $_.DirectoryName } | Select-Object -Unique)
@@ -156,7 +156,7 @@ function Install-TorrentGeneric {
     } else {
         @($roms | Sort-Object Length -Descending | Select-Object -First 1)
     }
-    Send-TorrentStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step 'filing'
     # Copying: stage every file first, so a .cue and its .bin files sit together when filed.
     $dirIndex = @{}
     $sources = @()
@@ -170,5 +170,5 @@ function Install-TorrentGeneric {
         # A .bin already moved along with its .cue is gone from here.
         if (Test-Path -LiteralPath $source) { $placed += @(Move-RomToDest -SourcePath $source -DestDir $RomDest)[-1] }
     }
-    return (New-TorrentInstallResult -Installed $placed -SteamSync $steam)
+    return (New-RomInstallResult -Installed $placed -SteamSync $steam)
 }

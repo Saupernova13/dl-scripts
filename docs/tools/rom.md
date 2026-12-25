@@ -89,7 +89,7 @@ back to waiting on the same torrent. `dl status <id>` shows progress and, for a 
 
 ### Where each console's torrent is filed
 
-Rules per console folder (`Tools/Rom/RomTorrentInstall.ps1`); anything not listed uses the generic rule.
+Rules per console folder (`Tools/Rom/RomInstall.ps1`); anything not listed uses the generic rule.
 
 | Folder | Strategy | Result | Steam |
 |---|---|---|---|

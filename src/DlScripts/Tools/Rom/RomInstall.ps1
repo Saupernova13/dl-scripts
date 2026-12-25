@@ -1,7 +1,7 @@
 # Filing a finished torrent's content into a console's ROM folder.
 #
 # Torrents arrive in every shape (a Switch folder, a lone .iso, an extracted PS3 game dir), so what to do
-# with one is data: $script:TORRENT_INSTALL_RULES maps the console folder to a rule, the rule names a
+# with one is data: $script:ROM_INSTALL_RULES maps the console folder to a rule, the rule names a
 # strategy, and the strategy table maps that name to its function.
 #
 #   Strategy    folder | files | gamedir | container | rpxdir | manual | generic
@@ -20,8 +20,8 @@
 # whose files must stay. Except generic (which replaces a same-named ROM), nothing overwrites: a taken
 # destination gets " (2)", " (3)", ...
 
-$script:TORRENT_INSTALL_DEFAULT = @{ Strategy = 'generic'; SteamSync = $true }
-$script:TORRENT_INSTALL_RULES = @{
+$script:ROM_INSTALL_DEFAULT = @{ Strategy = 'generic'; SteamSync = $true }
+$script:ROM_INSTALL_RULES = @{
     'switch' = @{ Strategy = 'folder'; Exts = @('.nsp', '.xci', '.nsz', '.xcz'); SteamSync = $true }
     'n3ds' = @{ Strategy = 'files'; Exts = @('.3ds', '.cci', '.cxi', '.3dsx', '.app', '.cia'); SteamSync = $true
         ExtNotes = @{ '.cia' = 'install the .cia in Azahar (File > Install CIA); Steam ROM Manager does not list .cia' } }
@@ -34,36 +34,36 @@ $script:TORRENT_INSTALL_RULES = @{
     'ps4' = @{ Strategy = 'manual'; SteamSync = $false; Note = 'install the .pkg in shadPS4 and add a shortcut under ps4\shortcuts' }
     'ps5' = @{ Strategy = 'manual'; SteamSync = $false; Note = 'no emulator; kept for reference' }
 }
-$script:TORRENT_INSTALL_STRATEGIES = @{
-    folder = 'Install-TorrentFolder'; files = 'Install-TorrentFiles'; gamedir = 'Install-TorrentGameDir'
-    container = 'Install-TorrentContainer'; rpxdir = 'Install-TorrentRpxDir'; manual = 'Install-TorrentManual'
-    generic = 'Install-TorrentGeneric'
+$script:ROM_INSTALL_STRATEGIES = @{
+    folder = 'Install-RomFolder'; files = 'Install-RomFiles'; gamedir = 'Install-RomGameDir'
+    container = 'Install-RomContainer'; rpxdir = 'Install-RomRpxDir'; manual = 'Install-RomManual'
+    generic = 'Install-RomGeneric'
 }
 
-function New-TorrentInstallResult {
+function New-RomInstallResult {
     [CmdletBinding()]
     param([string[]]$Installed = @(), $ManualNote = $null, [bool]$SteamSync = $true, [string]$Reason = $null)
 
     return @{ Installed = @($Installed); ManualNote = $ManualNote; SteamSync = $SteamSync; Reason = $Reason }
 }
 
-function New-TorrentFailure {
+function New-RomInstallFailure {
     [CmdletBinding()]
     param([string]$Reason)
 
-    return (New-TorrentInstallResult -SteamSync $false -Reason $Reason)
+    return (New-RomInstallResult -SteamSync $false -Reason $Reason)
 }
 
-function Get-TorrentInstallRule {
+function Get-RomInstallRule {
     [CmdletBinding()]
     param([string]$Folder)
 
     $key = ([string]$Folder).ToLowerInvariant()
-    if ($script:TORRENT_INSTALL_RULES.ContainsKey($key)) { return $script:TORRENT_INSTALL_RULES[$key] }
-    return $script:TORRENT_INSTALL_DEFAULT
+    if ($script:ROM_INSTALL_RULES.ContainsKey($key)) { return $script:ROM_INSTALL_RULES[$key] }
+    return $script:ROM_INSTALL_DEFAULT
 }
 
-function Get-TorrentTitleName {
+function Get-RomTitleName {
     # The folder or file name a title files under; the content's own name when the title leaves nothing.
     [CmdletBinding()]
     [OutputType([string])]
@@ -75,7 +75,7 @@ function Get-TorrentTitleName {
     return $name
 }
 
-function Move-TorrentItem {
+function Move-RomItem {
     # Places a file or folder at a free path under Dir ("<Name> (n)<Suffix>" when taken) and returns where it landed.
     [CmdletBinding()]
     param([string]$Source, [string]$Dir, [string]$Name, [string]$Suffix = '', [string]$Mode = 'move')
@@ -92,16 +92,16 @@ function Move-TorrentItem {
     return $dest
 }
 
-function Move-TorrentFile {
+function Move-RomFile {
     [CmdletBinding()]
     param([string]$Source, [string]$Dir, [string]$Mode = 'move')
 
     $leaf = Get-SafeRomName -Name ([System.IO.Path]::GetFileName($Source))
-    return (Move-TorrentItem -Source $Source -Dir $Dir -Name ([System.IO.Path]::GetFileNameWithoutExtension($leaf)) `
+    return (Move-RomItem -Source $Source -Dir $Dir -Name ([System.IO.Path]::GetFileNameWithoutExtension($leaf)) `
             -Suffix ([System.IO.Path]::GetExtension($leaf)) -Mode $Mode)
 }
 
-function Get-TorrentFiles {
+function Get-RomContentFile {
     # Files under Path (or Path itself when it is a file) with an extension in Exts; all when Exts is empty.
     [CmdletBinding()]
     param([string]$Path, [string[]]$Exts = @())
@@ -111,28 +111,28 @@ function Get-TorrentFiles {
     return @($items | Where-Object { -not $Exts -or $Exts -contains $_.Extension.ToLowerInvariant() } | Sort-Object FullName)
 }
 
-function Test-TorrentIsDir {
+function Test-RomIsDir {
     [CmdletBinding()]
     param([string]$Path)
 
     return (Test-Path -LiteralPath $Path -PathType Container)
 }
 
-function Send-TorrentStep {
+function Send-RomStep {
     [CmdletBinding()]
     param([scriptblock]$OnStep, [string]$Step)
 
     if ($OnStep) { & $OnStep $Step }
 }
 
-function Expand-TorrentArchives {
+function Expand-RomContent {
     # Unpacks every archive under Path into WorkDir; returns @{ Archive; Dir } per archive.
     [CmdletBinding()]
     param([string]$Path, [string]$WorkDir, [scriptblock]$OnStep)
 
     $out = @()
-    foreach ($file in @(Get-TorrentFiles -Path $Path | Where-Object { Get-DlArchiveType -Path $_.FullName })) {
-        Send-TorrentStep -OnStep $OnStep -Step 'extracting'
+    foreach ($file in @(Get-RomContentFile -Path $Path | Where-Object { Get-DlArchiveType -Path $_.FullName })) {
+        Send-RomStep -OnStep $OnStep -Step 'extracting'
         $dir = Join-Path (Join-Path $WorkDir 'extracted') ('{0}_{1}' -f [System.IO.Path]::GetFileNameWithoutExtension($file.Name), [guid]::NewGuid().ToString('N').Substring(0, 8))
         Expand-DlArchive -Path $file.FullName -Destination $dir
         $out += @{ Archive = $file.FullName; Dir = $dir }
@@ -152,12 +152,12 @@ function Get-TorrentWorkCopy {
     return $dest
 }
 
-function Find-TorrentMarkerDir {
+function Find-RomMarkerDir {
     # The shallowest directory under Path (Path included) that has a child directory named Marker.
     [CmdletBinding()]
     param([string]$Path, [string]$Marker)
 
-    if (-not (Test-TorrentIsDir -Path $Path)) { return $null }
+    if (-not (Test-RomIsDir -Path $Path)) { return $null }
     if (Test-Path -LiteralPath (Join-Path $Path $Marker) -PathType Container) { return $Path }
     $hit = @(Get-ChildItem -LiteralPath $Path -Recurse -Directory -Force -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -ieq $Marker } |
@@ -166,7 +166,7 @@ function Find-TorrentMarkerDir {
     return $null
 }
 
-function Invoke-TorrentInstall {
+function Invoke-RomInstall {
     # Installs ContentPath per the rule for Folder. Never throws: a failure is a result with a Reason.
     [CmdletBinding()]
     param(
@@ -179,13 +179,13 @@ function Invoke-TorrentInstall {
         [scriptblock]$OnStep
     )
 
-    if (-not (Test-Path -LiteralPath $ContentPath)) { return (New-TorrentFailure -Reason "Downloaded content not found: $ContentPath") }
-    $rule = Get-TorrentInstallRule -Folder $Folder
-    $function = $script:TORRENT_INSTALL_STRATEGIES[[string]$rule.Strategy]
+    if (-not (Test-Path -LiteralPath $ContentPath)) { return (New-RomInstallFailure -Reason "Downloaded content not found: $ContentPath") }
+    $rule = Get-RomInstallRule -Folder $Folder
+    $function = $script:ROM_INSTALL_STRATEGIES[[string]$rule.Strategy]
     try {
         $result = @(& $function -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule $rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep)
         return $result[-1]
     } catch {
-        return (New-TorrentFailure -Reason "Install failed: $($_.Exception.Message)")
+        return (New-RomInstallFailure -Reason "Install failed: $($_.Exception.Message)")
     }
 }
