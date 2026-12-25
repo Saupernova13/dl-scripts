@@ -239,6 +239,29 @@ Describe 'Invoke-DlSubs' {
             [System.IO.File]::ReadAllText("$($script:Srt).orig") | Should -Be 'old'
         }
 
+        It 'never writes into an .ass that is off, and fetches an .srt instead' {
+            $ass = [System.IO.Path]::ChangeExtension($script:Srt, '.ass')
+            [System.IO.File]::WriteAllText($ass, 'styled')
+            Remove-Item -LiteralPath $script:Srt
+            $script:Sidecars[0].File = [System.IO.FileInfo]$ass
+            $result = Invoke-Subs @{ Check = $true }
+            $result.status | Should -Be 'saved'
+            $result.paths | Should -Be @($script:Srt)
+            [System.IO.File]::ReadAllText($ass) | Should -Be 'styled'
+            "$ass.orig" | Should -Not -Exist
+        }
+
+        It 'fetches nothing for an .ass that is off when an .srt beside it is in sync' {
+            $ass = [System.IO.Path]::ChangeExtension($script:Srt, '.ass')
+            $script:Sidecars += [pscustomobject]@{ File = [System.IO.FileInfo]$ass; Cues = @([pscustomobject]@{ Start = 99.0; End = 100.0; Text = 'Hi.' }) }
+            Mock -ModuleName DlScripts Measure-SubsSyncAuto { New-Sync -InSync ($Cue[0].Start -eq 10.0) }
+            $result = Invoke-Subs @{ Check = $true }
+            $result.status | Should -Be 'upToDate'
+            $result.items[0].message | Should -BeLike 'Film.eng.srt in sync*Film.eng.ass not in sync, left as it is*'
+            $script:Calls.Os.Count | Should -Be 0
+            [System.IO.File]::ReadAllText($script:Srt) | Should -Be 'old'
+        }
+
         It 'with --list only says it would retime' {
             $result = Invoke-Subs @{ Check = $true; List = $true }
             $result.status | Should -Be 'listed'

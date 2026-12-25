@@ -16,6 +16,29 @@ Describe 'ConvertFrom-DlSrt' {
         $cues[2].Start | Should -Be 3600
         $cues[2].Text | Should -Be '42'
     }
+
+    It 'reads .vtt stamps without hours' {
+        $text = "WEBVTT`n`n00:01.500 --> 00:03.000 align:start`nHello.`n`n59:59.000 --> 1:00:01.000`nLate.`n"
+        $cues = @(InModuleScope DlScripts -Parameters @{ Text = $text } { ConvertFrom-DlSubtitle -Text $Text })
+        $cues.Start | Should -Be @(1.5, 3599)
+        $cues.End | Should -Be @(3, 3601)
+        $cues[0].Text | Should -Be 'Hello.'
+    }
+}
+
+Describe 'ConvertFrom-DlSubtitle' {
+    It 'reads the dialogue of an .ass or .ssa file without its styling, comments or drawings' {
+        $text = "[Script Info]`r`nTitle: x`r`n`r`n[Events]`r`nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`r`n" +
+        "Dialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\i1}Well, hello{\i0}\Nthere.`r`n" +
+        "Comment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,A note`r`n" +
+        "Dialogue: 0,0:00:06.00,0:00:07.00,Sign,,0,0,0,,{\an7\p1}m 0 0 l 100 0`r`n" +
+        "Dialogue: Marked=0,1:00:00.25,1:00:02.00,Default,Bob,0000,0000,0000,,Bye.`r`n"
+        $cues = @(InModuleScope DlScripts -Parameters @{ Text = $text } { ConvertFrom-DlSubtitle -Text $Text })
+        $cues.Text | Should -Be @("Well, hello`nthere.", 'Bye.')
+        $cues[0].Start | Should -Be 1.5
+        $cues[0].End | Should -Be 3
+        $cues[1].Start | Should -Be 3600.25
+    }
 }
 
 Describe 'Get-DlCleanCues' {

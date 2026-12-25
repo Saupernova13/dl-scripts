@@ -60,7 +60,7 @@ function Test-SubsCandidate {
         $Tried.Add("${name}: $($_.Exception.Message)")
         return $null
     }
-    $cues = @(Get-DlCleanCues -Cues @(ConvertFrom-DlSrt -Text $text))
+    $cues = @(Get-DlCleanCues -Cues @(ConvertFrom-DlSubtitle -Text $text))
     if ($cues.Count -lt 20) {
         $Tried.Add("${name}: unreadable")
         return $null

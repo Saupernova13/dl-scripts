@@ -65,6 +65,16 @@ Describe 'Get-SubsSidecar' {
         $found[0].Cues.Count | Should -Be 50
     }
 
+    It 'accepts an .ass file and a .vtt without hours' {
+        $lines = 0..49 | ForEach-Object { 'Dialogue: 0,0:{0:00}:30.00,0:{0:00}:32.00,Default,,0,0,0,,I do not know what you are talking about.' -f $_ }
+        [System.IO.File]::WriteAllText((Join-Path $script:Root 'Film.eng.ass'), ("[Events]`r`n" + ($lines -join "`r`n")))
+        $cues = 0..49 | ForEach-Object { "{0:00}:30.000 --> {0:00}:32.000`nI do not know what you are talking about.`n" -f $_ }
+        [System.IO.File]::WriteAllText((Join-Path $script:Root 'Film.eng.vtt'), ("WEBVTT`n`n" + ($cues -join "`n")))
+        $found = @(Find-Sidecar)
+        @($found | ForEach-Object { $_.File.Name } | Sort-Object) | Should -Be @('Film.eng.ass', 'Film.eng.vtt')
+        $found | ForEach-Object { $_.Cues.Count | Should -Be 50 }
+    }
+
     It 'ignores an advert file, one that stops early, and one tagged for another language' {
         [System.IO.File]::WriteAllText((Join-Path $script:Root 'Film.eng.srt'), (New-SrtText -Count 3))
         [System.IO.File]::WriteAllText((Join-Path $script:Root 'Film.short.eng.srt'), (New-SrtText -Count 45 -Gap 5))
