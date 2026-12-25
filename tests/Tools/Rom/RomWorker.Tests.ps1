@@ -213,6 +213,21 @@ Describe 'The telegram job' {
         (Join-Path $global:RomContent 'extras.pkg') | Should -Exist
     }
 
+    It 'files both discs of a two-disc game' {
+        $job = New-TgJob -Folder 'gc' -Files @('Game (Disc 1).iso', 'Game (Disc 2).iso')
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $job.destination -Recurse -File | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('Game (Disc 1).iso', 'Game (Disc 2).iso')
+    }
+
+    It 'files an unpacked Xbox 360 game with every file it came with' {
+        $job = New-TgJob -Folder 'xbox360' -Files @('default.xex', 'media\intro.bik', 'data\level1.pak')
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        $dir = Join-Path $job.destination 'Game Title'
+        foreach ($file in 'default.xex', 'media\intro.bik', 'data\level1.pak') { Join-Path $dir $file | Should -Exist }
+    }
+
     It 'hands the worker a progress callback and completes' {
         Mock -ModuleName DlScripts Wait-RomTorrent {
             & $OnProgress 500 1000 'Game'
