@@ -1,15 +1,8 @@
-# The local-file side of a rom install: spotting and extracting archives, finding the ROM inside one,
-# cleaning file names so Steam launch commands do not choke, and filing the ROM into its console folder.
+# The local-file side of a rom install: finding the files that make up a game, cleaning file names so Steam launch
+# commands do not choke, filing the game into its console folder, and clearing what is left of a download.
 
-function Find-RomFile {
-    # The biggest ROM-shaped file under a folder; almost always the ROM.
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Folder)
-
-    return (Get-ChildItem -LiteralPath $Folder -Recurse -File |
-            Where-Object { $script:ROM_EXTS -contains $_.Extension.ToLowerInvariant() } |
-            Sort-Object Length -Descending | Select-Object -First 1)
-}
+# A readme, cover or .nfo is smaller; anything bigger that was not filed is kept, not deleted.
+$script:ROM_LEFTOVER_MIN_BYTES = 1MB
 
 function Get-SafeRomName {
     # Drops characters illegal in file names or that break Steam launches. SRM wraps each launch path in a
@@ -24,102 +17,109 @@ function Get-SafeRomName {
     return (($Name -replace '\s+', ' ').Trim())
 }
 
-function Repair-CueFileRef {
-    # Keeps a .cue's FILE "name" lines in step with data tracks renamed by Get-SafeRomName.
+function Get-RomGameFile {
+    # The files that make up the game under a folder: every sheet with the tracks beside it, else every file
+    # that shares the extension of the biggest ROM-shaped one (that keeps disc 2, disk B...).
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$CuePath)
+    param([Parameter(Mandatory)][string]$Folder)
 
-    try {
-        $changed = $false
-        $lines = foreach ($line in @(Get-Content -LiteralPath $CuePath -ErrorAction Stop)) {
-            $match = [regex]::Match($line, '^(?<pre>\s*FILE\s+")(?<f>[^"]+)(?<post>".*)$', 'IgnoreCase')
-            if (-not $match.Success) { $line; continue }
-            $safe = Get-SafeRomName -Name $match.Groups['f'].Value
-            if ($safe -ne $match.Groups['f'].Value) { $changed = $true }
-            $match.Groups['pre'].Value + $safe + $match.Groups['post'].Value
-        }
-        if ($changed) {
-            Set-Content -LiteralPath $CuePath -Value $lines -Encoding ASCII
-        }
-    } catch {
-        Write-DlLog -Level WARN -Message "Could not patch .cue references: $($_.Exception.Message)"
+    $files = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | Where-Object { -not $_.Name.StartsWith('._') } | Sort-Object FullName)
+    $sheets = @($files | Where-Object { $script:ROM_SHEET_EXTS -contains $_.Extension.ToLowerInvariant() })
+    if ($sheets.Count -gt 0) {
+        $folders = @($sheets | ForEach-Object { $_.DirectoryName })
+        $wanted = @($script:ROM_SHEET_EXTS) + @($script:ROM_TRACK_EXTS)
+        return @($files | Where-Object { $folders -contains $_.DirectoryName -and $wanted -contains $_.Extension.ToLowerInvariant() })
     }
+    $biggest = @($files | Where-Object { $script:ROM_EXTS -contains $_.Extension.ToLowerInvariant() } | Sort-Object Length -Descending) | Select-Object -First 1
+    if (-not $biggest) { return @() }
+    return @($files | Where-Object { $_.Extension -ieq $biggest.Extension })
 }
 
-function Move-RomToDest {
-    # Moves one ROM into the console folder under a safe name, with a paired .cue/.bin; returns its path.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][string]$SourcePath, [Parameter(Mandatory)][string]$DestDir)
-
-    Initialize-DlDirectory -Path $DestDir | Out-Null
-    $original = [System.IO.Path]::GetFileName($SourcePath)
-    $name = Get-SafeRomName -Name $original
-    $final = Join-Path $DestDir $name
-    Move-Item -LiteralPath $SourcePath -Destination $final -Force -ErrorAction Stop
-    if (-not (Test-Path -LiteralPath $final)) { throw "ROM did not appear at destination: $final" }
-    Write-DlLog -Level SUCCESS -Message "ROM saved to: $final"
-    $extension = [System.IO.Path]::GetExtension($name).ToLowerInvariant()
-    if ($extension -in '.bin', '.cue') {
-        $pairExtension = if ($extension -eq '.bin') { '.cue' } else { '.bin' }
-        $pair = [System.IO.Path]::ChangeExtension($SourcePath, $pairExtension)
-        if (Test-Path -LiteralPath $pair) {
-            $pairDest = Join-Path $DestDir (Get-SafeRomName -Name ([System.IO.Path]::GetFileName($pair)))
-            Move-Item -LiteralPath $pair -Destination $pairDest -Force -ErrorAction SilentlyContinue
-            $cue = if ($extension -eq '.cue') { $final } else { $pairDest }
-            if (Test-Path -LiteralPath $cue) { Repair-CueFileRef -CuePath $cue }
-        }
-    }
-    return $final
-}
-
-function Install-RomFromDownload {
-    # Turns one completed download into an installed ROM and returns its path, or $null when nothing could be
-    # installed. -NoExtract files the archive as downloaded. Cleanup always runs otherwise.
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$DownloadedPath,
-        [Parameter(Mandatory)][string]$RomDest,
-        [string]$WorkDir,
-        [switch]$NoExtract,
-        [scriptblock]$OnStep
-    )
-
-    if (-not (Test-Path -LiteralPath $DownloadedPath)) {
-        Write-DlLog -Level ERROR -Message "Downloaded file not found at: $DownloadedPath"
-        return $null
-    }
-    $report = { param($Step) if ($OnStep) { & $OnStep $Step } }
-    if ($NoExtract -or -not (Get-DlArchiveType -Path $DownloadedPath)) {
-        & $report 'filing'
-        return (Move-RomToDest -SourcePath $DownloadedPath -DestDir $RomDest)
-    }
-    if (-not $WorkDir) { $WorkDir = [System.IO.Path]::GetDirectoryName($DownloadedPath) }
-    $stem = [System.IO.Path]::GetFileNameWithoutExtension($DownloadedPath)
-    $extractDir = Join-Path (Join-Path $WorkDir 'extracted') ('{0}_{1}' -f $stem, [guid]::NewGuid().ToString('N').Substring(0, 8))
-    try {
-        & $report 'extracting'
-        Expand-DlArchive -Path $DownloadedPath -Destination $extractDir
-        $rom = Find-RomFile -Folder $extractDir
-        if (-not $rom) {
-            Write-DlLog -Level WARN -Message 'No ROM file found after extraction.'
-            return $null
-        }
-        & $report 'filing'
-        return (Move-RomToDest -SourcePath $rom.FullName -DestDir $RomDest)
-    } finally {
-        Remove-Item -LiteralPath $DownloadedPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-RomEmptyDirectory -Path (Join-Path $WorkDir 'extracted')
-    }
-}
-
-function Remove-RomEmptyDirectory {
-    # Removes a folder only when nothing is left in it.
+function Repair-RomSheet {
+    # Keeps a .cue or .gdi in step with tracks renamed by Get-SafeRomName, in the sheet's own encoding.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
 
-    if ((Test-Path -LiteralPath $Path -PathType Container) -and -not @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)) {
-        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ([System.IO.Path]::GetExtension($Path).ToLowerInvariant() -notin '.cue', '.gdi') { return }
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $encoding = New-Object System.Text.UTF8Encoding($false, $true)
+    try {
+        $text = $encoding.GetString($bytes)
+    } catch {
+        $encoding = [System.Text.Encoding]::GetEncoding(28591)
+        $text = $encoding.GetString($bytes)
     }
+    $evaluator = [System.Text.RegularExpressions.MatchEvaluator]{ param($Match) $Match.Groups['pre'].Value + (Get-SafeRomName -Name $Match.Groups['name'].Value) }
+    $fixed = [regex]::Replace($text, '(?im)^(?<pre>\s*(?:FILE|\d+\s+\d+\s+\d+\s+\d+)\s+")(?<name>[^"\r\n]+)', $evaluator)
+    if ($fixed -cne $text) { [System.IO.File]::WriteAllBytes($Path, $encoding.GetBytes($fixed)) }
+}
+
+function Move-RomGame {
+    <#
+    .SYNOPSIS
+    Files a game's files into DestDir under safe names and returns what an emulator opens: the sheets, else every file.
+    .DESCRIPTION
+    Files go flat, replacing a same-named file. They go into DestDir\<Name> instead when two share a safe name
+    (each then keeps its sub-folder path under Root) or when one is nameless (Track 01, disc, eboot): the next
+    game's would overwrite it. Copy mode never touches the source.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][System.IO.FileInfo[]]$File,
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$DestDir,
+        [Parameter(Mandatory)][string]$Name,
+        [ValidateSet('move', 'copy')][string]$Mode = 'move'
+    )
+
+    $safe = @($File | ForEach-Object { (Get-SafeRomName -Name $_.Name).ToLowerInvariant() })
+    $shared = @($safe | Select-Object -Unique).Count -lt $safe.Count
+    $nameless = @($File | Where-Object { $_.BaseName -match $script:ROM_NAMELESS_RX }).Count -gt 0
+    $target = if ($shared -or $nameless) { Join-Path $DestDir $Name } else { $DestDir }
+    $rootLength = $Root.TrimEnd('\', '/').Length
+    $placed = @()
+    foreach ($item in $File) {
+        $folder = $target
+        if ($shared) {
+            foreach ($segment in @($item.DirectoryName.Substring($rootLength) -split '[\\/]' | Where-Object { $_ })) {
+                $folder = Join-Path $folder (Get-SafeRomName -Name $segment)
+            }
+        }
+        Initialize-DlDirectory -Path $folder | Out-Null
+        $path = Join-Path $folder (Get-SafeRomName -Name $item.Name)
+        if ($Mode -eq 'copy') { Copy-Item -LiteralPath $item.FullName -Destination $path -Force -ErrorAction Stop }
+        else { Move-Item -LiteralPath $item.FullName -Destination $path -Force -ErrorAction Stop }
+        $placed += $path
+    }
+    $sheets = @($placed | Where-Object { $script:ROM_SHEET_EXTS -contains [System.IO.Path]::GetExtension($_).ToLowerInvariant() })
+    foreach ($sheet in $sheets) { Repair-RomSheet -Path $sheet }
+    $opens = if ($sheets.Count -gt 0) { $sheets } else { $placed }
+    foreach ($path in $opens) { Write-DlLog -Level SUCCESS -Message "ROM saved to: $path" }
+    return @($opens)
+}
+
+function Get-RomLeftover {
+    # The files under Path big enough to be part of a game; empty when Path is missing.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    return @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force | Where-Object { $_.Length -ge $script:ROM_LEFTOVER_MIN_BYTES })
+}
+
+function Remove-RomLeftover {
+    # Deletes Path and returns ''; when a big file is still in it, deletes nothing and returns a sentence saying so.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $left = @(Get-RomLeftover -Path $Path)
+    if ($left.Count -eq 0) {
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        return ''
+    }
+    $note = "$($left.Count) file(s) were not filed and are kept in ${Path}: $(($left | ForEach-Object { $_.Name }) -join ', ')"
+    Write-DlLog -Level WARN -Message $note
+    return $note
 }

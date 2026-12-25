@@ -48,7 +48,7 @@ is stricter).
 | Marker in the file name | Runs on | Installed |
 |---|---|---|
 | `[Vita3K]` | the Vita3K emulator | as the downloaded `.zip`, never unpacked (Vita3K imports the zip) |
-| `[NoNpDrm]` | a modded Vita | unpacked like any other ROM |
+| `[NoNpDrm]` | a modded Vita | unpacked and kept whole in `psvita\<Title>\` |
 
 `--vita emu` (default, `rom.vitaBuild`), `console` or `any`. Without `--platform`, `--vita` implies the Vita
 catalogue. When the build asked for does not exist the other one is taken with a warning; whether the zip is kept
@@ -61,8 +61,9 @@ only serves NoNpDrm builds: `--vita emu` there proceeds with a warning and recor
 `~/emudeck/settings.sh`) when that folder exists, then the drive registry (`rom_path` in `drive-meta.json`) and the
 home fallback (`Resolve-DlDestination -Media rom`). The ROM goes to `<root>\<console folder>`.
 
-Web downloads stage under `<data root>\rom-work\<jobId>`. Torrents stage under `<root>\.dl-rom-torrent\<folder>`,
-beside the ROMs, so the final move is a rename. A name is cleaned of characters that break Steam launch commands.
+Every job works in `<root>\.dl-rom-torrent\<jobId>` and a torrent downloads to `<root>\.dl-rom-torrent\<folder>`,
+both beside the ROMs, so the final move is a rename. A name is cleaned of characters that break Steam launch commands;
+the track names inside a `.cue` or `.gdi` follow.
 
 ## The job
 
@@ -70,41 +71,56 @@ beside the ROMs, so the final move is a rename. A name is cleaned of characters 
 worker is `Invoke-DlRomJob` (registered with the command); `dl resume <id>` re-runs a failed or orphaned job and goes
 back to waiting on the same torrent. `dl status <id>` shows progress and, for a PS2 game, the handoff line.
 
-- **Web:** each link is downloaded with the module's HTTP engine (resumable), unpacked with 7-Zip (zip falls back to
-  .NET) by its signature, not its extension, and the ROM is filed. Done links are not fetched again on a resume. One
-  failed link fails the job with the name of the link.
+- **Web:** each link is downloaded with the module's HTTP engine (resumable) and filed by the console's rule (below).
+  Done links are not fetched again on a resume. A link that cannot be installed fails the job with its name and the
+  reason, and the download stays in the job's working folder; `dl resume` tries it again.
 - **Torrent (PS2 archive):** the torrent is added stopped, only the one file is selected, and the entry is removed
-  afterwards (data kept). A torrent qBittorrent already had only gets that file's priority raised, the file is
-  copied, and the entry is never touched.
+  afterwards (data kept). The file is filed like a web download. A failed install deletes nothing: `dl resume` adds
+  the torrent again and it finds its data. A torrent qBittorrent already had only gets that file's priority raised,
+  the file is copied, and the entry is never touched.
 - **Telegram:** qBittorrent must be running with its Web UI enabled (the job does not start it; the job fails with
   `qBittorrent is not reachable` and `dl resume` retries). The worker waits for the whole torrent; it fails on the
   `error`/`missingFiles` state, when the torrent is removed, after `telegramStallTimeoutSec` without new bytes
   (`stalled: no progress for ...`) or at `telegramTorrentTimeoutSec`. A stalled torrent stays in qBittorrent. A torrent
   the job added is removed from qBittorrent (data kept) before the content is moved into place, so nothing seeds; a
-  torrent qBittorrent already had is copied and left alone.
+  torrent qBittorrent already had is copied and left alone. The content's path is saved on the job before the entry is
+  removed, so `dl resume` after a failed install files from it without waiting.
 - **Steam:** the console folder is added to Steam unless `--no-steam`, `rom.steamSync` is off or the console has no
   Steam parser. A failure is only a warning.
 - **Result:** `Installed: <path>`, or `Installed - manual step: <note>`. When nothing could be installed the job
-  fails with the reason and the data stays in staging (never deleted by the job).
+  fails with the reason and the data stays where it is (never deleted by the job). After a good install a file of 1 MB
+  or more that was not filed is kept, and the note names it and the folder.
 
 ### Where each console's torrent is filed
 
-Rules per console folder (`Tools/Rom/RomInstall.ps1`); anything not listed uses the generic rule.
+Rules per console folder (`Tools/Rom/RomInstall.ps1`); anything not listed uses the generic rule. The same rules file
+web downloads, torrents and the PS2 archive.
 
 | Folder | Strategy | Result | Steam |
 |---|---|---|---|
 | `switch` | folder | A folder (base, updates, DLC) moves whole to `switch\<Title>\`; a lone `.nsp/.xci/.nsz/.xcz` is filed flat. | yes |
 | `n3ds` | files | `.3ds .cci .cxi .3dsx .app .cia` flat in `n3ds\`, archives unpacked; a `.cia`-only torrent carries a note (install it in Azahar). | yes |
 | `ps3` | gamedir | The shallowest folder holding `PS3_GAME` becomes `ps3\<Title>.ps3\`; only a `.pkg`/`.iso` is kept as a manual step. | extracted game only |
-| `xbox360` | files | `.iso/.xex` flat; otherwise a GOD/XBLA folder in `xbox360\xbla\<Title>\`. | yes |
+| `xbox360` | files | `.iso` flat; otherwise the folder holding `default.xex` (else any `.xex`) in `xbox360\<Title>\` with a note to open `default.xex` in Xenia, as Steam ROM Manager only lists `.iso` games and `xbla` folders; a lone `.xex` is filed flat; otherwise a GOD/XBLA folder in `xbox360\xbla\<Title>\`. | `.iso`, lone `.xex` and `xbla` only |
 | `xbox` | files | `.iso` flat. | yes |
 | `wiiu` | files | `.wua .wux .wud .iso` flat; otherwise the folder holding `code\*.rpx` in `wiiu\<Title>\`. | yes |
 | `psvita` | manual | Kept in `psvita\<Title>\` with a note (install in Vita3K or copy `app\<TITLEID>` to `ux0:app`). | no |
 | `ps4` | manual | Kept with a note (install the `.pkg` in shadPS4). | no |
 | `ps5` | manual | Kept for reference. | no |
-| other | generic | One file or archive goes through the web filing; a folder with one archive uses it, else a `.cue` with its `.bin`s, else the largest ROM. | yes |
+| `arcade`, `dos`, `windows`, `scummvm` | folder | Kept exactly as downloaded: these emulators open the archive themselves. | yes |
+| other | generic | A lone file is filed as it is. From a folder: every sheet (`.cue .gdi .ccd .mds`) with the tracks beside it, else every file with the extension of the largest ROM (so disc 2 is kept). Files go flat; a game whose tracks are nameless (`track01.bin`, `disc`, `eboot`) or that has two files with one name goes in `<console>\<Title>\`. | yes |
 
-A destination that already exists is never overwritten: the new one is named `<Title> (2)`.
+A folder or a file filed by a rule other than generic never replaces what is there: the new one is named `<Title> (2)`.
+The generic rule replaces a file of the same name in the console folder.
+
+### Archives
+
+Archives are found by signature, not by extension: zip, 7z, rar, and the parts of a split archive (`.part1.rar`,
+`.rar` with `.r00`, `.7z.001`). A rule files the content as it is first. Only when that finds nothing (or the folder
+is still packed) is every archive unpacked into `<root>\.dl-rom-torrent\<jobId>\extracted` and the rule run again on
+what came out; several archives each get a folder named after them. Strategies never unpack. `.vpk` files are zip files
+that are the ROM, so they stay as they are, and so does everything under `--no-extract`. The archives are deleted after a
+good install, unless a file of 1 MB or more in them was not filed; a torrent the user already had is never touched.
 
 ### PS2 handoff
 
@@ -158,8 +174,8 @@ bounces the Deck back to Game Mode.
 
 ## Cleaning up
 
-`dl clean --list` shows, `dl clean` removes: interrupted working folders in `<data root>\rom-work`, leftovers in
-`<root>\.dl-rom-torrent`, the bots' `.torrent` files in `<data root>\telegram\torrents`, the saved `rom-debug.html`
+`dl clean --list` shows, `dl clean` removes: the old working folder `<data root>\rom-work` (where downloads staged before),
+leftovers in `<root>\.dl-rom-torrent` (job working folders and torrent staging), the bots' `.torrent` files in `<data root>\telegram\torrents`, the saved `rom-debug.html`
 and the caches `cache\ps2-index.json` and `cache\ps2-gamedb.json` (rebuilt on demand). It never touches the working
 or staging folder or the `.torrent` of a job that is not completed (running, orphaned or failed and resumable); `--all` also removes finished job records and logs of every
 tool, never a running job.

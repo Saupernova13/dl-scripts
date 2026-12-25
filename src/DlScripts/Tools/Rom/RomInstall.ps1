@@ -1,10 +1,11 @@
-# Filing a finished torrent's content into a console's ROM folder.
+# Filing a finished download into a console's ROM folder: a web download, a torrent's content or one file of
+# one. Invoke-RomInstall is the one entry point.
 #
-# Torrents arrive in every shape (a Switch folder, a lone .iso, an extracted PS3 game dir), so what to do
-# with one is data: $script:ROM_INSTALL_RULES maps the console folder to a rule, the rule names a
-# strategy, and the strategy table maps that name to its function.
+# Downloads arrive in every shape (a Switch folder, a lone .iso, a zip, split rar parts), so what to do with
+# one is data: $script:ROM_INSTALL_RULES maps the console folder to a rule, the rule names a strategy, and the
+# strategy table maps that name to its function.
 #
-#   Strategy    folder | files | gamedir | container | rpxdir | manual | generic
+#   Strategy    folder | files | gamedir | container | rpxdir | xexdir | manual | generic
 #   Exts        extensions the strategy files (files, folder)
 #   ExtNotes    ext -> note, shown when every filed file has one of those extensions
 #   Then        strategy to try when `files` finds none of Exts
@@ -12,22 +13,34 @@
 #   Marker      directory name that marks a game dir (gamedir); Suffix is added to its name
 #   ManualExts  gamedir: files that mean "install by hand" when no Marker dir exists
 #   Note        manual: what the user still has to do
+#   FolderNote  xexdir: what the user still has to do with a folder that holds a .xex
 #   SteamSync   whether Steam ROM Manager has a parser for the result
+#   KeepZipped  the emulator opens the archive itself: nothing is unpacked
 #
 # Strategies are pure filesystem and take -ContentPath -RomDest -Title -Rule -Mode (move|copy) -WorkDir
-# [-OnStep]; each returns @{ Installed; ManualNote; SteamSync; Reason }. Nothing installed means Reason says
-# why and the downloaded data is untouched. 'move' renames; 'copy' is for a torrent the user already had,
-# whose files must stay. Except generic (which replaces a same-named ROM), nothing overwrites: a taken
-# destination gets " (2)", " (3)", ...
+# [-OnStep]; each returns @{ Installed; ManualNote; SteamSync; Reason }. They never unpack: with nothing to file
+# (or a folder still packed) they fail, and Invoke-RomInstall unpacks every archive in the content into
+# <WorkDir>\extracted and runs the strategy again on that, always moving. Nothing installed means Reason says
+# why and the downloaded data is untouched; the archives are deleted only when the install worked and no file
+# of 1 MB or more was left unfiled. 'move' renames; 'copy' is for a torrent the user already had, whose files
+# must stay. A game's files replace same-named files already in the console folder (generic); a folder or a
+# file filed under a name that is taken gets " (2)", " (3)", ...
 
 $script:ROM_INSTALL_DEFAULT = @{ Strategy = 'generic'; SteamSync = $true }
+# Kept exactly as downloaded: these emulators open the archive themselves.
+$script:ROM_INSTALL_AS_IS = @{ Strategy = 'folder'; Exts = @(); KeepZipped = $true; SteamSync = $true }
 $script:ROM_INSTALL_RULES = @{
+    'arcade' = $script:ROM_INSTALL_AS_IS
+    'dos' = $script:ROM_INSTALL_AS_IS
+    'windows' = $script:ROM_INSTALL_AS_IS
+    'scummvm' = $script:ROM_INSTALL_AS_IS
     'switch' = @{ Strategy = 'folder'; Exts = @('.nsp', '.xci', '.nsz', '.xcz'); SteamSync = $true }
     'n3ds' = @{ Strategy = 'files'; Exts = @('.3ds', '.cci', '.cxi', '.3dsx', '.app', '.cia'); SteamSync = $true
         ExtNotes = @{ '.cia' = 'install the .cia in Azahar (File > Install CIA); Steam ROM Manager does not list .cia' } }
     'ps3' = @{ Strategy = 'gamedir'; Marker = 'PS3_GAME'; Suffix = '.ps3'; SteamSync = $true; ManualExts = @('.iso', '.pkg')
         ManualNote = 'RPCS3 must install the .pkg (File > Install Packages); the Steam parser only sees extracted games' }
-    'xbox360' = @{ Strategy = 'files'; Exts = @('.iso', '.xex'); Then = 'container'; Sub = 'xbla'; SteamSync = $true }
+    'xbox360' = @{ Strategy = 'files'; Exts = @('.iso'); Then = 'xexdir'; Sub = 'xbla'; SteamSync = $true
+        FolderNote = 'open default.xex in Xenia: Steam ROM Manager only lists .iso games and xbla folders' }
     'xbox' = @{ Strategy = 'files'; Exts = @('.iso'); SteamSync = $true }
     'wiiu' = @{ Strategy = 'files'; Exts = @('.wua', '.wux', '.wud', '.iso'); Then = 'rpxdir'; SteamSync = $true }
     'psvita' = @{ Strategy = 'manual'; SteamSync = $false; Note = 'NoNpDrm dump: install it in Vita3K, or copy app\<TITLEID> to ux0:app on a Vita' }
@@ -36,7 +49,7 @@ $script:ROM_INSTALL_RULES = @{
 }
 $script:ROM_INSTALL_STRATEGIES = @{
     folder = 'Install-RomFolder'; files = 'Install-RomFiles'; gamedir = 'Install-RomGameDir'
-    container = 'Install-RomContainer'; rpxdir = 'Install-RomRpxDir'; manual = 'Install-RomManual'
+    container = 'Install-RomContainer'; rpxdir = 'Install-RomRpxDir'; xexdir = 'Install-RomXexDir'; manual = 'Install-RomManual'
     generic = 'Install-RomGeneric'
 }
 
@@ -108,7 +121,7 @@ function Get-RomContentFile {
 
     $items = if (Test-Path -LiteralPath $Path -PathType Leaf) { @(Get-Item -LiteralPath $Path -Force) }
     else { @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue) }
-    return @($items | Where-Object { -not $Exts -or $Exts -contains $_.Extension.ToLowerInvariant() } | Sort-Object FullName)
+    return @($items | Where-Object { -not $_.Name.StartsWith('._') -and (-not $Exts -or $Exts -contains $_.Extension.ToLowerInvariant()) } | Sort-Object FullName)
 }
 
 function Test-RomIsDir {
@@ -126,30 +139,19 @@ function Send-RomStep {
 }
 
 function Expand-RomContent {
-    # Unpacks every archive under Path into WorkDir; returns @{ Archive; Dir } per archive.
+    # Unpacks archive sets into Folder: one straight into it, several each into a folder named after the archive.
     [CmdletBinding()]
-    param([string]$Path, [string]$WorkDir, [scriptblock]$OnStep)
+    param([Parameter(Mandatory)][object[]]$Archive, [Parameter(Mandatory)][string]$Folder)
 
-    $out = @()
-    foreach ($file in @(Get-RomContentFile -Path $Path | Where-Object { Get-DlArchiveType -Path $_.FullName })) {
-        Send-RomStep -OnStep $OnStep -Step 'extracting'
-        $dir = Join-Path (Join-Path $WorkDir 'extracted') ('{0}_{1}' -f [System.IO.Path]::GetFileNameWithoutExtension($file.Name), [guid]::NewGuid().ToString('N').Substring(0, 8))
-        Expand-DlArchive -Path $file.FullName -Destination $dir
-        $out += @{ Archive = $file.FullName; Dir = $dir }
+    foreach ($set in $Archive) {
+        $target = $Folder
+        if ($Archive.Count -gt 1) {
+            $name = [System.IO.Path]::GetFileNameWithoutExtension((Get-DlArchiveVolume -Name ([System.IO.Path]::GetFileName($set.First))).Key)
+            $target = Join-Path $Folder $name
+            for ($n = 2; Test-Path -LiteralPath $target; $n++) { $target = Join-Path $Folder "$name ($n)" }
+        }
+        Expand-DlArchive -Path $set.First -Destination $target
     }
-    return @($out)
-}
-
-function Get-TorrentWorkCopy {
-    # A copy of Path inside WorkDir when copying (so the filing code may consume it), else Path itself.
-    [CmdletBinding()]
-    param([string]$Path, [string]$Mode, [string]$WorkDir, [string]$Tag = '0')
-
-    if ($Mode -ne 'copy') { return $Path }
-    $dir = Initialize-DlDirectory -Path (Join-Path (Join-Path $WorkDir 'copy') $Tag)
-    $dest = Join-Path $dir ([System.IO.Path]::GetFileName($Path))
-    Copy-Item -LiteralPath $Path -Destination $dest -ErrorAction Stop
-    return $dest
 }
 
 function Find-RomMarkerDir {
@@ -166,8 +168,36 @@ function Find-RomMarkerDir {
     return $null
 }
 
+function Invoke-RomStrategy {
+    # Runs the rule's strategy; a throw is a failure result, so the entry point never throws.
+    [CmdletBinding()]
+    param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
+
+    $function = $script:ROM_INSTALL_STRATEGIES[[string]$Rule.Strategy]
+    try {
+        $result = @(& $function -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule $Rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep)
+        return $result[-1]
+    } catch {
+        return (New-RomInstallFailure -Reason "Install failed: $($_.Exception.Message)")
+    }
+}
+
+function Remove-RomArchive {
+    # Deletes the unpacked archives once their content is filed, unless a big file was left unfiled: then the archive stays.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object[]]$Archive, [Parameter(Mandatory)][string]$Extracted)
+
+    $left = @(Get-RomLeftover -Path $Extracted)
+    if ($left.Count -gt 0) {
+        Write-DlLog -Level WARN -Message "Kept the archive: not filed from it: $(($left | ForEach-Object { $_.Name }) -join ', ')"
+        return
+    }
+    foreach ($set in $Archive) { Remove-Item -LiteralPath $set.Files -Force -ErrorAction SilentlyContinue }
+}
+
 function Invoke-RomInstall {
-    # Installs ContentPath per the rule for Folder. Never throws: a failure is a result with a Reason.
+    # Installs ContentPath per the rule for Folder, unpacking archives when the content as it is has nothing to file.
+    # Never throws: a failure is a result with a Reason.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ContentPath,
@@ -176,16 +206,38 @@ function Invoke-RomInstall {
         [string]$Folder = '',
         [string]$Mode = 'move',
         [Parameter(Mandatory)][string]$WorkDir,
+        [switch]$NoExtract,
         [scriptblock]$OnStep
     )
 
     if (-not (Test-Path -LiteralPath $ContentPath)) { return (New-RomInstallFailure -Reason "Downloaded content not found: $ContentPath") }
     $rule = Get-RomInstallRule -Folder $Folder
-    $function = $script:ROM_INSTALL_STRATEGIES[[string]$rule.Strategy]
+    if ($NoExtract) { $rule = @{} + $script:ROM_INSTALL_AS_IS; $rule.SteamSync = [bool](Get-RomInstallRule -Folder $Folder).SteamSync }
+    $archives = @()
+    if (-not $rule.ContainsKey('KeepZipped')) {
+        $archives = @(Get-DlArchiveSet -Path $ContentPath | Where-Object { $script:ROM_ZIP_FORMATS -notcontains [System.IO.Path]::GetExtension($_.First).ToLowerInvariant() })
+    }
+    $title = Get-RomTitleName -Title $Title -ContentPath $ContentPath
+    $extracted = Join-Path $WorkDir 'extracted'
     try {
-        $result = @(& $function -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule $rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep)
-        return $result[-1]
-    } catch {
-        return (New-RomInstallFailure -Reason "Install failed: $($_.Exception.Message)")
+        $result = $null
+        $isArchive = $archives.Count -gt 0 -and (Test-Path -LiteralPath $ContentPath -PathType Leaf)
+        if (-not $isArchive) {
+            $result = Invoke-RomStrategy -ContentPath $ContentPath -RomDest $RomDest -Title $title -Rule $rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep
+        }
+        if ($archives.Count -gt 0 -and (-not $result -or $result.Reason)) {
+            Send-RomStep -OnStep $OnStep -Step 'extracting'
+            Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue
+            try {
+                Expand-RomContent -Archive $archives -Folder $extracted
+            } catch {
+                return (New-RomInstallFailure -Reason "Could not unpack the download: $($_.Exception.Message)")
+            }
+            $result = Invoke-RomStrategy -ContentPath $extracted -RomDest $RomDest -Title $title -Rule $rule -Mode 'move' -WorkDir $WorkDir -OnStep $OnStep
+            if (-not $result.Reason -and $Mode -eq 'move') { Remove-RomArchive -Archive $archives -Extracted $extracted }
+        }
+        return $result
+    } finally {
+        Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

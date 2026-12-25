@@ -77,7 +77,7 @@ layer to its left, or when a client calls config, job or destination functions.
 | Config | `Core/Config.ps1` | Merges defaults that tools register with the user's file. Never writes on load |
 | Credentials | `Core/Credentials.ps1` | Per-user secret store (DPAPI on Windows, a 0600 file on Linux) |
 | Text | `Core/Text.ps1` | Match keys, safe file and folder names, size, speed and duration formatting, size parsing |
-| Archive | `Core/Archive.ps1` | Zip listing and unpacking that never writes outside the destination, and a zip writer that goes through a `.part` file |
+| Archive | `Core/Archive.ps1` | An archive's type by signature, the volumes of a split archive, unpacking (7-Zip, or the built-in reader for a zip; a zip entry never lands outside the destination), and a zip writer that goes through a `.part` file |
 | Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, retries |
 | HttpDownload | `Core/HttpDownload.ps1` | Resumable streamed downloads on the HTTP engine |
 | HttpLength | `Core/HttpLength.ps1` | The length of a remote file without downloading it (HEAD, then a one-byte Range) |

@@ -26,7 +26,7 @@ function Invoke-RomPs2Job {
     $state = $Job.state
     $baseUrl = Get-DlQBittorrentUrl
     if (-not (Test-QBittorrentRunning -BaseUrl $baseUrl)) { throw "qBittorrent is not reachable at $baseUrl. Start it, then run: dl resume $($Job.id)" }
-    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -JobId $Job.id)
+    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
     $hash = [string]$state.hash
     $existing = @(Get-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash)
     $owned = [bool]$state.owned
@@ -52,19 +52,17 @@ function Invoke-RomPs2Job {
     $wait = Get-RomWaitOptions -TimeoutSec ([int](Get-DlConfig -Section 'rom').ps2TorrentTimeoutSec)
     $torrent = Wait-RomTorrent -Hash $hash -FileIndex $index -OwnsTorrent:$owned -OnProgress (Get-RomProgressBlock) @wait
     $downloaded = Join-Path ([string]$torrent.save_path) ([string]$files[$index].name)
-    if ($owned) {
-        Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash
-    } else {
-        $copy = Join-Path $work ([System.IO.Path]::GetFileName($downloaded))
-        Copy-Item -LiteralPath $downloaded -Destination $copy -Force
-        $downloaded = $copy
-    }
+    if ($owned) { Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash }
     $romStepJob = $Job
-    $placed = Install-RomFromDownload -DownloadedPath $downloaded -RomDest $Job.destination -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (Get-RomOnStep)
-    if ($owned) { Remove-Item -LiteralPath ([string]$state.savePath) -Recurse -Force -ErrorAction SilentlyContinue }
+    $result = Invoke-RomInstall -ContentPath $downloaded -RomDest $Job.destination -Title ([System.IO.Path]::GetFileNameWithoutExtension($downloaded)) -Folder ([string]$state.platform) `
+        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (Get-RomOnStep)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-    $reason = if ($placed) { $null } else { 'No ROM file found in the download.' }
-    return @{ Installed = @($placed | Where-Object { $_ }); ManualNote = ''; SteamSync = $true; Reason = $reason }
+    # A failed install deletes nothing: dl resume adds the torrent again and it finds its data.
+    if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
+    $left = ''
+    # The torrent's own top folder, not the save path every torrent of ours shares.
+    if ($owned) { $left = Remove-RomLeftover -Path (Join-Path ([string]$torrent.save_path) (([string]$files[$index].name -split '[\\/]')[0])) }
+    return @{ Installed = @($result.Installed); ManualNote = (Join-RomNote -Note @([string]$result.ManualNote, $left)); SteamSync = [bool]$result.SteamSync; Reason = $null }
 }
 
 function Invoke-RomTelegramJob {
@@ -76,26 +74,34 @@ function Invoke-RomTelegramJob {
     if (-not (Test-QBittorrentRunning -BaseUrl $baseUrl)) { throw "qBittorrent is not reachable at $baseUrl. Start it, then run: dl resume $($Job.id)" }
     $hash = [string]$state.hash
     $owned = [bool]$state.owned
-    $config = Get-DlConfig -Section 'rom'
-    $romProgressJob = $Job
-    $wait = Get-RomWaitOptions -TimeoutSec ([int]$config.telegramTorrentTimeoutSec) -StallSec ([double]$config.telegramStallTimeoutSec)
-    $torrent = Wait-RomTorrent -Hash $hash -OwnsTorrent:$owned -OnProgress (Get-RomProgressBlock) @wait
-    $content = [string]$torrent.content_path
-    $save = [string]$torrent.save_path
-    # Without a folder of its own the content is the save path itself, and filing it would move everything beside it.
-    if (-not $content -or $content.TrimEnd('\', '/') -eq $save.TrimEnd('\', '/')) {
-        return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "The torrent has no folder of its own under $save; left in place." }
+    $content = ''
+    # After a failed install our torrent's entry is gone and only its data is left: install from there, no waiting.
+    if ($owned -and $state.PSObject.Properties['contentPath'] -and $state.contentPath -and (Test-Path -LiteralPath ([string]$state.contentPath))) {
+        $content = [string]$state.contentPath
+    } else {
+        $config = Get-DlConfig -Section 'rom'
+        $romProgressJob = $Job
+        $wait = Get-RomWaitOptions -TimeoutSec ([int]$config.telegramTorrentTimeoutSec) -StallSec ([double]$config.telegramStallTimeoutSec)
+        $torrent = Wait-RomTorrent -Hash $hash -OwnsTorrent:$owned -OnProgress (Get-RomProgressBlock) @wait
+        $content = [string]$torrent.content_path
+        $save = [string]$torrent.save_path
+        # Without a folder of its own the content is the save path itself, and filing it would move everything beside it.
+        if (-not $content -or $content.TrimEnd('\', '/') -eq $save.TrimEnd('\', '/')) {
+            return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "The torrent has no folder of its own under $save; left in place." }
+        }
+        # Our own torrent is released first, while its data is still in staging, so qBittorrent never sees files vanish.
+        if ($owned) {
+            Add-Member -InputObject $state -NotePropertyName contentPath -NotePropertyValue $content -Force
+            Save-DlJob -Job $Job
+            try { Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash } catch { Write-DlLog -Level WARN -Message "Could not remove the torrent entry: $($_.Exception.Message)" }
+        }
     }
-    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -JobId $Job.id)
+    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
     $romStepJob = $Job
-    $mode = if ($owned) { 'move' } else { 'copy' }
-    # Our own torrent is released first, while its data is still in staging, so qBittorrent never sees files vanish.
-    if ($owned) {
-        try { Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash } catch { Write-DlLog -Level WARN -Message "Could not remove the torrent entry: $($_.Exception.Message)" }
-    }
-    $result = Invoke-RomInstall -ContentPath $content -RomDest $Job.destination -Title $Job.title -Folder ([string]$state.platform) -Mode $mode -WorkDir $work -OnStep (Get-RomOnStep)
-    if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
-    if ($owned) { Remove-Item -LiteralPath $content -Recurse -Force -ErrorAction SilentlyContinue }
+    $result = Invoke-RomInstall -ContentPath $content -RomDest $Job.destination -Title $Job.title -Folder ([string]$state.platform) `
+        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (Get-RomOnStep)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
-    return @{ Installed = @($result.Installed); ManualNote = $result.ManualNote; SteamSync = [bool]$result.SteamSync; Reason = $null }
+    if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
+    $left = if ($owned) { Remove-RomLeftover -Path $content } else { '' }
+    return @{ Installed = @($result.Installed); ManualNote = (Join-RomNote -Note @([string]$result.ManualNote, $left)); SteamSync = [bool]$result.SteamSync; Reason = $null }
 }

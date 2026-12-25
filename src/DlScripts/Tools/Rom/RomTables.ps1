@@ -16,6 +16,14 @@ $script:ROM_EXTS = @(
     '.ws', '.wsc', '.ngp', '.ngc', '.pce', '.vpk', '.adf', '.d88', '.fdi', '.rom', '.dsk'
 )
 
+# A sheet names the data tracks of a disc image; neither works without the other.
+$script:ROM_SHEET_EXTS = @('.cue', '.gdi', '.ccd', '.mds')
+$script:ROM_TRACK_EXTS = @('.bin', '.img', '.iso', '.mdf', '.sub', '.raw', '.wav', '.mp3', '.ogg', '.flac')
+# Base names that do not say which game they are: filed flat, the next game's would overwrite them.
+$script:ROM_NAMELESS_RX = '(?i)^(track\s*\d+|disc|eboot)$'
+# Zip files that are the ROM itself, never unpacked.
+$script:ROM_ZIP_FORMATS = @('.vpk')
+
 # One reject list: link selection, the torrent matcher and serial resolution all mean "not the game you asked for".
 $script:ROM_DEMO_RX = '(?i)\b(demo|trade\s*demo|beta|proto|prototype|sample|sampler|kiosk|promo|trial|preview|test\s*disc)\b'
 # Different content from the base release: only wanted when the query asks for it.
