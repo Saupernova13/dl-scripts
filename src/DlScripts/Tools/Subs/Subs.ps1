@@ -25,12 +25,19 @@ function Invoke-SubsCheck {
     $retimed = New-Object System.Collections.Generic.List[string]
     $planned = $false
     $bad = $false
+    $inSync = $false
+    $unfit = $false
     foreach ($entry in $Sidecar) {
         $sync = Measure-SubsSyncAuto -Cue $entry.Cues -Audio $Audio
         $summary = Format-SubsSyncSummary -Sync $sync
         $name = $entry.File.Name
         if ($sync.InSync) {
+            $inSync = $true
             $notes.Add("$name in sync ($summary)")
+        } elseif ($entry.File.Extension -ne '.srt') {
+            # Only .srt can be written: another kind is never overwritten.
+            $unfit = $true
+            $notes.Add("$name not in sync, left as it is ($summary)")
         } elseif ($sync.Ok -and $Run.List) {
             $planned = $true
             $notes.Add("$name would be retimed ($summary)")
@@ -42,6 +49,10 @@ function Invoke-SubsCheck {
             $bad = $true
             $notes.Add("$name unverified ($summary)")
         }
+    }
+    # It needs a replacement only when no other file fits; otherwise every check would fetch one again.
+    if ($unfit -and -not ($inSync -or $planned -or $retimed.Count -gt 0)) {
+        $bad = $true
     }
     $text = $notes -join ' | '
     if ($bad -and $Embedded) {
@@ -137,7 +148,7 @@ function Invoke-DlSubs {
     .PARAMETER Path
     A video file, or a folder searched recursively. Spaces need no quotes.
     .PARAMETER Check
-    Also verify the subtitle files already there: retime them in place (the original kept as <name>.orig), or replace one that cannot be verified.
+    Also verify the subtitle files already there: retime an .srt in place (the original kept as <name>.orig), or fetch a new one when a file cannot be verified or is out of sync and not an .srt.
     .PARAMETER Force
     Fetch a new subtitle even when the video already has one.
     .PARAMETER ImdbId

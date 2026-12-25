@@ -1,4 +1,4 @@
-# SubRip (.srt) reading, cleaning and writing for dl subs.
+# Subtitle text for dl subs: reading .srt, .vtt, .ass and .ssa, cleaning cues, and writing .srt.
 
 # Cue text that is an advert or a credit, not dialogue. Matched against a whole cue.
 $script:SUBS_AD_PATTERN = '(?i)opensubtitles|osdb|\byts\b|yify|subscene|addic7ed|podnapisi|www\.|https?://|' +
@@ -31,10 +31,10 @@ function ConvertFrom-DlSrtTime {
 }
 
 # Cues as objects with Start and End in seconds and Text. Tolerates missing or wrong cue
-# numbers, '.' for ',', and stray blank lines inside a cue.
+# numbers, '.' for ',', no hours (.vtt), and stray blank lines inside a cue.
 function ConvertFrom-DlSrt {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
-    $time = '(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{1,2}):(\d{1,2})[,.](\d{1,3})'
+    $time = '(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})'
     $lines = $Text -split '\r?\n'
     $cues = New-Object System.Collections.Generic.List[object]
     $current = $null
@@ -60,6 +60,29 @@ function ConvertFrom-DlSrt {
     foreach ($c in $cues) {
         [pscustomobject]@{ Start = $c.Start; End = $c.End; Text = ($c.Lines -join "`n") }
     }
+}
+
+# The same cues from the Dialogue lines of an .ass or .ssa file, without styling. Drawings are left out.
+function ConvertFrom-DlAss {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    # Layer, Start, End, six style fields, then the text, which may hold commas itself.
+    $line = '(?m)^Dialogue:[^,\n]*,\s*(\d+):(\d{1,2}):(\d{1,2})\.(\d{1,3})\s*,\s*(\d+):(\d{1,2}):(\d{1,2})\.(\d{1,3})\s*,(?:[^,\n]*,){6}([^\r\n]*)'
+    foreach ($m in [regex]::Matches($Text, $line)) {
+        $g = $m.Groups
+        if ($g[9].Value -match '\{[^}]*\\p[1-9]') { continue }
+        [pscustomobject]@{
+            Start = ConvertFrom-DlSrtTime $g[1].Value $g[2].Value $g[3].Value $g[4].Value
+            End   = ConvertFrom-DlSrtTime $g[5].Value $g[6].Value $g[7].Value $g[8].Value
+            Text  = ($g[9].Value -replace '\{[^}]*\}' -creplace '\\[Nn]', "`n" -replace '\\h', ' ').Trim()
+        }
+    }
+}
+
+# The cues of a subtitle file of any supported kind, told apart by its text: the name can lie.
+function ConvertFrom-DlSubtitle {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    if ($Text -match '(?m)^\s*\[Events\]') { return (ConvertFrom-DlAss -Text $Text) }
+    return (ConvertFrom-DlSrt -Text $Text)
 }
 
 # Drops adverts, credits and empty cues, and sorts by start time.

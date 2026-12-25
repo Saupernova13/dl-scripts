@@ -51,7 +51,7 @@ function Get-SubsSidecar {
         if ($script:SUBS_SUBTITLE_EXTENSIONS -notcontains $file.Extension.ToLowerInvariant()) { continue }
         if ($videosHere.Count -gt 1 -and -not $file.Name.StartsWith($Video.BaseName, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $text = ConvertFrom-DlSubtitleBytes -Bytes ([System.IO.File]::ReadAllBytes($file.FullName))
-        $cues = @(Get-DlCleanCues -Cues @(ConvertFrom-DlSrt -Text $text))
+        $cues = @(Get-DlCleanCues -Cues @(ConvertFrom-DlSubtitle -Text $text))
         if ($cues.Count -lt $script:SUBS_MIN_SIDECAR_CUES -or $cues[-1].End -lt 0.5 * $Duration) { continue }
         $tagged = $file.BaseName.Substring([Math]::Min($file.BaseName.Length, $Video.BaseName.Length)) -match $tag
         if (-not $tagged -and ($Language -ne 'eng' -or (Get-DlEnglishScore -Text (($cues | ForEach-Object { $_.Text }) -join ' ')) -lt $script:SUBS_MIN_ENGLISH_SCORE)) { continue }
