@@ -38,26 +38,6 @@ function Open-DlZip {
     return [System.IO.Compression.ZipFile]::OpenRead($Path)
 }
 
-function Get-DlZipEntryName {
-    <#
-    .SYNOPSIS
-    Lists the names of the files in a zip (folders and macOS junk left out), optionally only those with the given extensions.
-    #>
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [string[]]$Filter
-    )
-
-    $zip = Open-DlZip -Path $Path
-    try {
-        return @($zip.Entries | Where-Object { Test-DlZipEntryWanted -Entry $_ -Filter $Filter } | ForEach-Object { $_.FullName })
-    } finally {
-        $zip.Dispose()
-    }
-}
-
 function Get-DlZipTarget {
     # Where an entry goes, or a throw when that is outside -Root (a zip-slip name such as ../../x).
     [CmdletBinding()]

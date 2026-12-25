@@ -72,12 +72,6 @@ Describe 'Expand-DlZipArchive' {
         $written = Expand-Test $script:Zip $script:Out -Flatten
         $written | Should -Be @((Join-Path $script:Out 'evil.txt'))
     }
-
-    It 'lists the file names of a zip, with the same filters' {
-        New-DlTestZip $script:Zip @{ 'd/a.cbz' = '1'; 'd/b.jpg' = '2'; '__MACOSX/d/._a.cbz' = 'x' }
-        @(InModuleScope DlScripts -Parameters @{ Zip = $script:Zip } { Get-DlZipEntryName -Path $Zip } | Sort-Object) | Should -Be @('d/a.cbz', 'd/b.jpg')
-        @(InModuleScope DlScripts -Parameters @{ Zip = $script:Zip } { Get-DlZipEntryName -Path $Zip -Filter @('.jpg') }) | Should -Be @('d/b.jpg')
-    }
 }
 
 Describe 'Save-DlZipArchive' {
@@ -121,7 +115,8 @@ Describe 'Save-DlZipArchive' {
         [System.IO.File]::WriteAllBytes($script:Zip, [byte[]](9, 9))
         $entries = [ordered]@{ 'a.txt' = [byte[]](1) }
         InModuleScope DlScripts -Parameters @{ Zip = $script:Zip; Entries = $entries } { Save-DlZipArchive -Path $Zip -Entries $Entries }
-        @(InModuleScope DlScripts -Parameters @{ Zip = $script:Zip } { Get-DlZipEntryName -Path $Zip }) | Should -Be @('a.txt')
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($script:Zip)
+        try { @($zip.Entries.FullName) | Should -Be @('a.txt') } finally { $zip.Dispose() }
     }
 }
 
