@@ -86,6 +86,30 @@ Describe 'Invoke-DlMovie' {
         $script:Started | Should -BeNullOrEmpty
     }
 
+    It 'flags a title that does not match, with imdb and plot, warns and still queues' {
+        $listed = Invoke-Movie @{ Query = 'Avengers Doomsday 2026'; List = $true }
+        $listed.items[0].titleMatch | Should -BeFalse
+        $listed.items[0].imdb | Should -Be 'tt32333324'
+        $listed.items[0].plot | Should -BeLike 'When the mysterious behemoth k*'
+        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -ParameterFilter { $Level -eq 'WARN' -and $Message -like 'YTS has no title matching "Avengers Doomsday 2026". Batman: Knightfall, Part 1 (2026) may be a different film: When the mysterious*(https://www.imdb.com/title/tt32333324/)' }
+        $script:Started | Should -BeNullOrEmpty
+        $result = Invoke-Movie @{ Query = 'Avengers Doomsday 2026' }
+        $result.status | Should -Be 'queued'
+        $script:Started.Data.titleMatch | Should -BeFalse
+        $script:Started.Data.imdb | Should -Be 'tt32333324'
+        $script:Started.Data.plot | Should -BeLike 'When the mysterious behemoth k*'
+        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*no title matching*' }
+    }
+
+    It 'marks a matching title and does not warn' {
+        $listed = Invoke-Movie @{ List = $true }
+        $listed.items[0].titleMatch | Should -BeTrue
+        $listed.items[0].imdb | Should -Be 'tt32333324'
+        Invoke-Movie | Out-Null
+        $script:Started.Data.titleMatch | Should -BeTrue
+        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*no title matching*' }
+    }
+
     It '--pick n queues candidate n from the same numbering' {
         $listed = Invoke-Movie @{ List = $true }
         Invoke-Movie @{ Pick = 3 } | Out-Null

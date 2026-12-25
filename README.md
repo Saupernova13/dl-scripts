@@ -148,7 +148,7 @@ dl subs "D:\Movies" --list
 dl rom "Crash Bandicoot" --platform ps1 --list
 ```
 
-`dl anime Frieren --list` shows the numbered torrents (score, tags, where each would be filed) and `--pick <n>` queues one; it has no `--dry-run`. `dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts. `dl movie "Inception" --list` works the same way (one numbered line per movie, the default marked), with `--quality` choosing the preferred resolution.
+`dl anime Frieren --list` shows the numbered torrents (score, tags, where each would be filed) and `--pick <n>` queues one; it has no `--dry-run`. `dl book` has no `--dry-run`: `dl book "Gods and Generals Shaara" --list` shows the numbered candidates and where each would be filed, and `--pick <n>` downloads one of them. It never prompts. `dl movie "Inception" --list` works the same way (one numbered line per movie, the default marked), with `--quality` choosing the preferred resolution. Each item carries `titleMatch` (false when the title does not contain the query), `imdb` and `plot`, and a download whose title does not match logs a warning with the plot and IMDb link but still goes ahead.
 
 `dl subs "D:\Movies" --list` shows per film what it would download or retime and writes nothing; it has no `--dry-run` either.
 

@@ -39,16 +39,18 @@ function Select-MovieTorrent {
 }
 
 function Get-MovieTitleMatch {
-    # 2 when the title is the query, 1 when it contains it, else 0 (year and punctuation ignored).
+    # 2 when the title is the query, 1 when it contains it, else 0 (punctuation ignored, and the movie's own year when it ends the query after other words).
     [CmdletBinding()]
     [OutputType([int])]
     param(
         [Parameter(Mandatory)][string]$Title,
-        [Parameter(Mandatory)][string]$Query
+        [Parameter(Mandatory)][string]$Query,
+        [int]$Year
     )
 
     $key = ConvertTo-DlMatchKey -Text $Title
     $wanted = ConvertTo-DlMatchKey -Text $Query
+    if ($Year -and $wanted -like "* $Year") { $wanted = $wanted.Substring(0, $wanted.Length - "$Year".Length).TrimEnd() }
     if (-not $wanted) { return 0 }
     if ($key -eq $wanted) { return 2 }
     if (" $key " -like "* $wanted *") { return 1 }
@@ -83,7 +85,9 @@ function Get-MovieCandidate {
             Size     = $torrent.Size
             Seeds    = $torrent.Seeds
             Magnet   = $torrent.Magnet
-            Match    = Get-MovieTitleMatch -Title $movie.Title -Query $Query
+            Match    = Get-MovieTitleMatch -Title $movie.Title -Query $Query -Year $movie.Year
+            Imdb     = $movie.Imdb
+            Plot     = $movie.Plot
             FellBack = $choice.FellBack
         }
     })

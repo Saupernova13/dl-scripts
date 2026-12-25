@@ -44,7 +44,7 @@ function New-YtsMagnet {
 function ConvertFrom-YtsJson {
     <#
     .SYNOPSIS
-    Parses a list_movies answer into movies: Title, Year, Rating, Torrents (Quality, Type, Size, SizeBytes, Seeds, Peers, Hash, Url, Magnet). Movies without torrents are left out; an API status other than ok throws.
+    Parses a list_movies answer into movies: Title, Year, Rating, Imdb (the IMDb id), Plot, Torrents (Quality, Type, Size, SizeBytes, Seeds, Peers, Hash, Url, Magnet). Movies without torrents are left out; an API status other than ok throws.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Json)
@@ -76,7 +76,9 @@ function ConvertFrom-YtsJson {
         if ($torrents.Count -eq 0) {
             continue
         }
-        [pscustomobject]@{ Title = $title; Year = $year; Rating = [double]$movie.rating; Torrents = $torrents }
+        $imdb = if ($movie.PSObject.Properties['imdb_code']) { [string]$movie.imdb_code } else { '' }
+        $plot = if ($movie.PSObject.Properties['summary']) { [string]$movie.summary } else { '' }
+        [pscustomobject]@{ Title = $title; Year = $year; Rating = [double]$movie.rating; Imdb = $imdb; Plot = $plot; Torrents = $torrents }
     })
     return @($movies)
 }

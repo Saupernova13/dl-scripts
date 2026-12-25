@@ -37,6 +37,15 @@ Describe 'ConvertFrom-YtsJson' {
         $torrent.Magnet | Should -BeLike '*&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce*'
     }
 
+    It 'reads the IMDb id and plot, and leaves them empty when the API omits them' {
+        $script:Movies[0].Imdb | Should -Be 'tt32333324'
+        $script:Movies[0].Plot | Should -BeLike 'When the mysterious behemoth k*'
+        $json = '{"status":"ok","data":{"movie_count":1,"movies":[{"title":"B","year":2001,"rating":1,"torrents":[{"quality":"720p","type":"web","size":"1 GB","size_bytes":1,"seeds":2,"peers":1,"hash":"AB","url":"u"}]}]}}'
+        $movie = @(InModuleScope DlScripts -Parameters @{ Json = $json } { ConvertFrom-YtsJson -Json $Json })[0]
+        $movie.Imdb | Should -Be ''
+        $movie.Plot | Should -Be ''
+    }
+
     It 'treats an answer without movies as nothing' {
         @(InModuleScope DlScripts -Parameters @{ Json = (Get-DlFixture -Area yts -Name 'search-empty.json' -Raw) } { ConvertFrom-YtsJson -Json $Json }).Count | Should -Be 0
     }
