@@ -50,9 +50,9 @@ Describe 'Get-SubsSidecar' {
         $script:Video = Join-Path $script:Root 'Film.mkv'
         New-BigFile $script:Video
         function script:Find-Sidecar {
-            param([string]$Language = 'eng')
+            param([string]$Language = 'eng', [double]$Duration = 3000)
             $file = Get-Item -LiteralPath $script:Video
-            @(InModuleScope DlScripts -Parameters @{ File = $file; Language = $Language } { Get-SubsSidecar -Video $File -Duration 3000 -Language $Language })
+            @(InModuleScope DlScripts -Parameters @{ File = $file; Language = $Language; Duration = $Duration } { Get-SubsSidecar -Video $File -Duration $Duration -Language $Language })
         }
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
@@ -87,10 +87,15 @@ Describe 'Get-SubsSidecar' {
         @(Find-Sidecar).Count | Should -Be 1
     }
 
-    It 'with several videos in the folder, takes only the files named after this one' {
-        New-BigFile (Join-Path $script:Root 'Other.mkv')
+    It 'ignores a file not named after the video, which Jellyfin would not list' {
         [System.IO.File]::WriteAllText((Join-Path $script:Root 'Other.eng.srt'), (New-SrtText -Count 50))
         Find-Sidecar | Should -BeNullOrEmpty
+    }
+
+    It 'takes a short film''s file with few lines, but not the same file for a long film' {
+        [System.IO.File]::WriteAllText((Join-Path $script:Root 'Film.eng.srt'), (New-SrtText -Count 25 -Gap 13))
+        @(Find-Sidecar -Duration 390).Count | Should -Be 1
+        Find-Sidecar -Duration 600 | Should -BeNullOrEmpty
     }
 }
 

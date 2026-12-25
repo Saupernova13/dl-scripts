@@ -135,7 +135,7 @@ function Invoke-DlSubs {
     Subtitles for films that have none, timed against the film's own audio; with --check, also verifies and fixes the ones already there.
     .DESCRIPTION
     Every video under the path with no subtitles in the language (an embedded stream, or a subtitle
-    file beside it with real dialogue) gets one from OpenSubtitles or YIFY Subtitles, written as
+    file named after it with real dialogue) gets one from OpenSubtitles or YIFY Subtitles, written as
     <video>.<language>.srt. A candidate is written only when its timing is confirmed across the
     whole film; a wrong film's subtitle fails that. OpenSubtitles limits anonymous downloads (about
     200 a day); once it refuses, the rest of the run and the next 24 hours use YIFY Subtitles only.
