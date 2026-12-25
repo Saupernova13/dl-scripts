@@ -285,8 +285,11 @@ Manager expect those names.
 Without `--platform`, the console is taken from the search result. So a bare
 `dl rom "Game"` still lands in the right folder, not a generic `\roms`.
 
-**Unpacking.** Real archives (zip, 7z, rar, detected by file signature) are
-unpacked. A raw ROM download is installed as-is instead of failing.
+**Unpacking.** Real archives (zip, 7z, rar and split parts such as `.part1.rar`, detected by file
+signature) are unpacked when there is nothing in the download to file as it is. Every file of the
+game is kept: a disc image's `.cue` with all its tracks, every disc of a set. A download that cannot
+be filed stays on disk, and the job says where. Arcade, DOS, Windows and ScummVM games stay zipped.
+A raw ROM download is installed as-is instead of failing.
 
 **PS Vita has two versions of every game.** `[Vita3K]` is for the emulator.
 `[NoNpDrm]` is for a modded console. They are not interchangeable, and picking

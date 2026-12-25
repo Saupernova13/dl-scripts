@@ -223,18 +223,22 @@ Describe 'The rom cleaner' {
         $targets = InModuleScope DlScripts {
             $running = New-DlJob -Tool 'rom' -Title 'R' -Destination (Join-Path $global:RomLib 'ps2') -Unit bytes -State @{ savePath = (Join-Path (Join-Path $global:RomLib '.dl-rom-torrent') 'ps2') }
             $running.status = 'running'; $running.pid = $PID; Save-DlJob -Job $running
-            $work = Join-Path (Get-DlDataRoot) 'rom-work'
-            foreach ($name in $running.id, 'deadjob') { New-Item -ItemType Directory -Path (Join-Path $work $name) -Force | Out-Null }
-            foreach ($name in 'ps2', 'n3ds') { New-Item -ItemType Directory -Path (Join-Path (Join-Path $global:RomLib '.dl-rom-torrent') $name) -Force | Out-Null }
+            $old = Join-Path (Get-DlDataRoot) 'rom-work'
+            foreach ($name in $running.id, 'deadjob') { New-Item -ItemType Directory -Path (Join-Path $old $name) -Force | Out-Null }
+            foreach ($name in 'ps2', 'n3ds', $running.id, 'deadwork') { New-Item -ItemType Directory -Path (Join-Path (Join-Path $global:RomLib '.dl-rom-torrent') $name) -Force | Out-Null }
             New-Item -ItemType Directory -Path (Join-Path (Get-DlDataRoot) 'cache') -Force | Out-Null
             Set-Content -LiteralPath (Join-Path (Get-DlDataRoot) 'cache/ps2-index.json') -Value '{}'
-            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
+            @{ Paths = @(Get-RomCleanTarget | ForEach-Object { $_.Path }); Id = $running.id }
         }
-        ($targets -join "|") | Should -Match "deadjob"
-        ($targets -join '|') | Should -Match 'ps2-index.json'
-        ($targets | Where-Object { $_ -like '*.dl-rom-torrent*n3ds' }).Count | Should -Be 1
-        ($targets | Where-Object { $_ -like '*.dl-rom-torrent*ps2' }).Count | Should -Be 0
-        ($targets | Where-Object { $_ -like '*rom-work*' -and $_ -notlike '*deadjob' }).Count | Should -Be 0
+        $paths = $targets.Paths
+        ($paths -join "|") | Should -Match "deadjob"
+        ($paths -join '|') | Should -Match 'ps2-index.json'
+        ($paths | Where-Object { $_ -like '*.dl-rom-torrent*n3ds' }).Count | Should -Be 1
+        ($paths | Where-Object { $_ -like '*.dl-rom-torrent*deadwork' }).Count | Should -Be 1
+        ($paths | Where-Object { $_ -like '*.dl-rom-torrent*ps2' }).Count | Should -Be 0
+        # The running job's working folder is beside the ROMs now; what is left in the old folder is nobody's.
+        ($paths | Where-Object { $_ -like "*.dl-rom-torrent*$($targets.Id)" }).Count | Should -Be 0
+        ($paths | Where-Object { $_ -like "*rom-work*$($targets.Id)" }).Count | Should -Be 1
     }
 
     It 'offers bot .torrent files of finished jobs and keeps the one a resumable job re-adds from' {

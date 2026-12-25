@@ -1,14 +1,6 @@
 # The rom tool's tables and the small vocabulary helpers built on them (regions, PS Vita builds).
 # One list of each: link selection, the PS2 matcher and the filing code all read these.
 
-# Magic numbers, most specific first. One table says both "is this really an archive?" and "which
-# extractor does it need?".
-$script:ROM_ARCHIVE_SIGNATURES = @(
-    @{ Type = 'zip'; Hex = @('504B0304', '504B0506', '504B0708') }
-    @{ Type = '7z'; Hex = @('377ABCAF271C') }
-    @{ Type = 'rar'; Hex = @('526172211A07') }
-)
-
 # Extensions The Repo serves: archives plus raw disc images. Redump torrent entries are always one of the
 # archive formats.
 $script:ROM_DOWNLOAD_EXTS = @('7z', 'zip', 'rar', 'iso', 'bin', 'img', 'chd', 'pbp')
@@ -23,6 +15,14 @@ $script:ROM_EXTS = @(
     '.md', '.gen', '.smd', '.32x', '.sms', '.gg',
     '.ws', '.wsc', '.ngp', '.ngc', '.pce', '.vpk', '.adf', '.d88', '.fdi', '.rom', '.dsk'
 )
+
+# A sheet names the data tracks of a disc image; neither works without the other.
+$script:ROM_SHEET_EXTS = @('.cue', '.gdi', '.ccd', '.mds')
+$script:ROM_TRACK_EXTS = @('.bin', '.img', '.iso', '.mdf', '.sub', '.raw', '.wav', '.mp3', '.ogg', '.flac')
+# Base names that do not say which game they are: filed flat, the next game's would overwrite them.
+$script:ROM_NAMELESS_RX = '(?i)^(track\s*\d+|disc|eboot)$'
+# Zip files that are the ROM itself, never unpacked.
+$script:ROM_ZIP_FORMATS = @('.vpk')
 
 # One reject list: link selection, the torrent matcher and serial resolution all mean "not the game you asked for".
 $script:ROM_DEMO_RX = '(?i)\b(demo|trade\s*demo|beta|proto|prototype|sample|sampler|kiosk|promo|trial|preview|test\s*disc)\b'

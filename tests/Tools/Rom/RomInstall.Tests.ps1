@@ -1,10 +1,10 @@
-# Tests for Tools/Rom/RomTorrentInstall.ps1 - how a finished torrent is filed per console. Strategies run against
+# Tests for Tools/Rom/RomInstall.ps1 - how a finished torrent is filed per console. Strategies run against
 # real temp folders; 7-Zip is mocked. Nothing touches qBittorrent or a real library.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Publish-DlModuleFunction -Name 'Invoke-TorrentInstall', 'Get-TorrentInstallRule'
+    Publish-DlModuleFunction -Name 'Invoke-RomInstall', 'Get-RomInstallRule'
     Mock -ModuleName DlScripts Write-DlLog { }
 
     $script:Scratch = New-DlTestRoot
@@ -27,23 +27,23 @@ BeforeAll {
     }
     function Install-T {
         param($Case, [string]$Content, [string]$Folder, [string]$Title = 'Game Title', [string]$Mode = 'move')
-        return (Invoke-TorrentInstall -ContentPath $Content -RomDest (Join-Path $Case.Roms $Folder) -Title $Title `
+        return (Invoke-RomInstall -ContentPath $Content -RomDest (Join-Path $Case.Roms $Folder) -Title $Title `
                 -Folder $Folder -Mode $Mode -WorkDir $Case.Work)
     }
 }
 
 AfterAll { Remove-DlTestRoot $script:Scratch }
 
-Describe 'Torrent install rules' {
+Describe 'Install rules' {
 
     It 'names only strategies that exist' {
         InModuleScope DlScripts {
-            foreach ($key in $script:TORRENT_INSTALL_RULES.Keys) {
-                $rule = $script:TORRENT_INSTALL_RULES[$key]
-                $script:TORRENT_INSTALL_STRATEGIES.ContainsKey($rule.Strategy) | Should -BeTrue -Because $key
-                if ($rule.ContainsKey('Then')) { $script:TORRENT_INSTALL_STRATEGIES.ContainsKey($rule.Then) | Should -BeTrue -Because "$key Then" }
+            foreach ($key in $script:ROM_INSTALL_RULES.Keys) {
+                $rule = $script:ROM_INSTALL_RULES[$key]
+                $script:ROM_INSTALL_STRATEGIES.ContainsKey($rule.Strategy) | Should -BeTrue -Because $key
+                if ($rule.ContainsKey('Then')) { $script:ROM_INSTALL_STRATEGIES.ContainsKey($rule.Then) | Should -BeTrue -Because "$key Then" }
             }
-            foreach ($name in $script:TORRENT_INSTALL_STRATEGIES.Values) {
+            foreach ($name in $script:ROM_INSTALL_STRATEGIES.Values) {
                 Get-Command -Name $name -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
             }
         }
@@ -52,10 +52,18 @@ Describe 'Torrent install rules' {
     It 'covers every Telegram-only console and falls back to generic for the rest' {
         InModuleScope DlScripts {
             foreach ($folder in 'switch', 'n3ds', 'ps3', 'xbox360', 'xbox', 'wiiu', 'psvita', 'ps4', 'ps5') {
-                $script:TORRENT_INSTALL_RULES.ContainsKey($folder) | Should -BeTrue -Because $folder
+                $script:ROM_INSTALL_RULES.ContainsKey($folder) | Should -BeTrue -Because $folder
             }
             foreach ($folder in 'nds', 'psx', 'ps2', 'psp', 'gc', 'wii', 'dreamcast', 'unknown') {
-                (Get-TorrentInstallRule -Folder $folder).Strategy | Should -Be 'generic' -Because $folder
+                (Get-RomInstallRule -Folder $folder).Strategy | Should -Be 'generic' -Because $folder
+            }
+        }
+    }
+
+    It 'keeps the consoles whose emulator opens the archive as they are downloaded' {
+        InModuleScope DlScripts {
+            foreach ($folder in 'arcade', 'dos', 'windows', 'scummvm') {
+                $script:ROM_INSTALL_RULES[$folder].KeepZipped | Should -BeTrue -Because $folder
             }
         }
     }
@@ -63,8 +71,8 @@ Describe 'Torrent install rules' {
     It 'marks the manual consoles as not Steam-syncable' {
         InModuleScope DlScripts {
             foreach ($folder in 'psvita', 'ps4', 'ps5') {
-                $script:TORRENT_INSTALL_RULES[$folder].SteamSync | Should -BeFalse
-                $script:TORRENT_INSTALL_RULES[$folder].Note | Should -Not -BeNullOrEmpty
+                $script:ROM_INSTALL_RULES[$folder].SteamSync | Should -BeFalse
+                $script:ROM_INSTALL_RULES[$folder].Note | Should -Not -BeNullOrEmpty
             }
         }
     }
@@ -116,28 +124,21 @@ Describe 'Install strategies' {
             $r.ManualNote | Should -BeNullOrEmpty
         }
         It 'extracts an archive when it holds the game (move mode consumes the archive)' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Inner.3ds') -Value 'x'
-            }
             $content = Join-Path $script:C.Src 'Pack'
-            $zip = New-TZip (Join-Path $content 'Game.zip')
+            $zip = Join-Path $content 'Game.zip'
+            New-DlTestZip -Path $zip -Entries @{ 'Inner.3ds' = 'x'; 'readme.txt' = 'y' }
             $r = Install-T $script:C $content 'n3ds'
             $r.Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'n3ds') 'Inner.3ds'))
             $zip | Should -Not -Exist
-            Should -Invoke -ModuleName DlScripts Expand-RomArchive -Times 1
         }
         It 'keeps the archive when copying' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Inner.3ds') -Value 'x'
-            }
-            $zip = New-TZip (Join-Path $script:C.Src 'Pack\Game.zip')
-            $r = Install-T $script:C (Join-Path $script:C.Src 'Pack') 'n3ds' -Mode copy
+            $zip = Join-Path $script:C.Src 'Pack\Game.zip'
+            New-DlTestZip -Path $zip -Entries @{ 'Inner.3ds' = 'x' }
+            $null = Install-T $script:C (Join-Path $script:C.Src 'Pack') 'n3ds' -Mode copy
             (Join-Path (Join-Path $script:C.Roms 'n3ds') 'Inner.3ds') | Should -Exist
             $zip | Should -Exist
         }
-        It 'files a .cia-only torrent and says to install it in Azahar' {
+        It 'files a .cia-only download and says to install it in Azahar' {
             $content = Join-Path $script:C.Src 'Pack'
             $null = New-TFile (Join-Path $content 'Game.cia')
             $r = Install-T $script:C $content 'n3ds'
@@ -257,27 +258,23 @@ Describe 'Install strategies' {
     }
 
     Context 'generic' {
-        It 'unpacks a single archive file through the web pipeline filing' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Game.nds') -Value 'rom'
-            }
-            $zip = New-TZip (Join-Path $script:C.Src 'Game.zip')
+        It 'unpacks a single archive file' {
+            $zip = Join-Path $script:C.Src 'Game.zip'
+            New-DlTestZip -Path $zip -Entries @{ 'Game.nds' = 'rom' }
             $r = Install-T $script:C $zip 'nds'
             $r.Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'nds') 'Game.nds'))
             $r.SteamSync | Should -BeTrue
             $zip | Should -Not -Exist
         }
-        It 'files a raw ROM file' {
+        It 'files a raw ROM file whatever its extension' {
             $f = New-TFile (Join-Path $script:C.Src 'Game.nds')
             (Install-T $script:C $f 'nds').Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'nds') 'Game.nds'))
+            $g = New-TFile (Join-Path $script:C.Src 'Odd.xyz')
+            (Install-T $script:C $g 'nds').Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'nds') 'Odd.xyz'))
         }
         It 'uses the one archive in a folder' {
-            Mock -ModuleName DlScripts Expand-RomArchive {
-                New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-                Set-Content -LiteralPath (Join-Path $OutDir 'Game.gba') -Value 'rom'
-            }
-            $null = New-TZip (Join-Path $script:C.Src 'Pack\Game.zip'); $null = New-TFile (Join-Path $script:C.Src 'Pack\readme.txt')
+            New-DlTestZip -Path (Join-Path $script:C.Src 'Pack\Game.zip') -Entries @{ 'Game.gba' = 'rom' }
+            $null = New-TFile (Join-Path $script:C.Src 'Pack\readme.txt')
             $r = Install-T $script:C (Join-Path $script:C.Src 'Pack') 'gba'
             $r.Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'gba') 'Game.gba'))
         }
@@ -291,12 +288,13 @@ Describe 'Install strategies' {
             (Join-Path $dir 'Game.bin') | Should -Exist
             (Join-Path $dir 'readme.txt') | Should -Not -Exist
         }
-        It 'picks the largest ROM file otherwise' {
+        It 'files every file with the extension of the largest ROM file, and nothing else' {
             $content = Join-Path $script:C.Src 'Pack'
             $null = New-TFile (Join-Path $content 'small.nds') -Size 10; $null = New-TFile (Join-Path $content 'big.nds') -Size 100
+            $null = New-TFile (Join-Path $content 'other.gba') -Size 5
             $r = Install-T $script:C $content 'nds'
-            $r.Installed | Should -Be @((Join-Path (Join-Path $script:C.Roms 'nds') 'big.nds'))
-            (Join-Path $content 'small.nds') | Should -Exist
+            @($r.Installed | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object) | Should -Be @('big.nds', 'small.nds')
+            (Join-Path $content 'other.gba') | Should -Exist
         }
         It 'fails when nothing in the folder is a ROM and leaves the data in place' {
             $null = New-TFile (Join-Path $script:C.Src 'Pack\readme.txt')
@@ -362,4 +360,3 @@ Describe 'Install strategies' {
     }
 }
 
-# --- Worker -----------------------------------------------------------------------------------

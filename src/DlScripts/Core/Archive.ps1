@@ -1,4 +1,13 @@
-# Zip archives on System.IO.Compression: reading and unpacking (an entry never lands outside the destination folder) and writing.
+# Archives. Zip files on System.IO.Compression: reading and unpacking (an entry never lands outside the destination folder)
+# and writing. Any archive: its type by signature, the set of volumes a split archive is made of, and unpacking
+# with 7-Zip (the built-in zip reader when 7-Zip is absent).
+
+# Magic numbers, most specific first. One table says both "is this really an archive?" and "which extractor does it need?".
+$script:DL_ARCHIVE_SIGNATURES = @(
+    @{ Type = 'zip'; Hex = @('504B0304', '504B0506', '504B0708') }
+    @{ Type = '7z'; Hex = @('377ABCAF271C') }
+    @{ Type = 'rar'; Hex = @('526172211A07') }
+)
 
 $script:DL_ZIP_JUNK_PREFIX = '__MACOSX/'
 $script:DL_ZIP_JUNK_NAME = '._*'
@@ -27,26 +36,6 @@ function Open-DlZip {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     return [System.IO.Compression.ZipFile]::OpenRead($Path)
-}
-
-function Get-DlZipEntryName {
-    <#
-    .SYNOPSIS
-    Lists the names of the files in a zip (folders and macOS junk left out), optionally only those with the given extensions.
-    #>
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [string[]]$Filter
-    )
-
-    $zip = Open-DlZip -Path $Path
-    try {
-        return @($zip.Entries | Where-Object { Test-DlZipEntryWanted -Entry $_ -Filter $Filter } | ForEach-Object { $_.FullName })
-    } finally {
-        $zip.Dispose()
-    }
 }
 
 function Get-DlZipTarget {
@@ -195,4 +184,101 @@ function Save-DlZipArchive {
         Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
         throw
     }
+}
+
+function Get-DlArchiveType {
+    # 'zip' | '7z' | 'rar' by signature, '' when the file is not an archive (or is missing, empty or unreadable).
+    # Never guessed from the extension: a ROM named .zip that is not one has to be filed, not unpacked.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $buffer = New-Object byte[] 8
+            $count = $stream.Read($buffer, 0, 8)
+        } finally {
+            $stream.Dispose()
+        }
+    } catch {
+        return ''
+    }
+    if ($count -le 0) { return '' }
+    $hex = ($buffer[0..($count - 1)] | ForEach-Object { $_.ToString('X2') }) -join ''
+    foreach ($signature in $script:DL_ARCHIVE_SIGNATURES) {
+        foreach ($prefix in $signature.Hex) {
+            if ($hex.StartsWith($prefix)) { return $signature.Type }
+        }
+    }
+    return ''
+}
+
+function Get-DlArchiveVolume {
+    # Which archive a file name belongs to (Key) and its place in it (Number); a plain name is a set of one.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ($Name -match '^(.+)\.part(\d+)\.rar$') { return @{ Key = "$($Matches[1]).rar"; Number = [int]$Matches[2] } }
+    # Old style: .rar is volume 1, .r00 volume 2.
+    if ($Name -match '^(.+)\.r(\d{2,3})$') { return @{ Key = "$($Matches[1]).rar"; Number = [int]$Matches[2] + 2 } }
+    if ($Name -match '^(.+\.(?:7z|zip))\.(\d{3})$') { return @{ Key = $Matches[1]; Number = [int]$Matches[2] } }
+    return @{ Key = $Name; Number = 1 }
+}
+
+function Get-DlArchiveSet {
+    <#
+    .SYNOPSIS
+    The archives in a file or folder (searched recursively): one object per archive with First (its lowest volume) and Files (every volume, in order).
+    .DESCRIPTION
+    Volumes of one archive share a folder and a key (see Get-DlArchiveVolume). A group counts only when its
+    lowest volume has an archive signature, so a stray .r00 or a raw .001 file is not an archive.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $files = if (Test-Path -LiteralPath $Path -PathType Leaf) { @(Get-Item -LiteralPath $Path -Force) }
+    else { @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue) }
+    $groups = @{}
+    foreach ($file in $files) {
+        $volume = Get-DlArchiveVolume -Name $file.Name
+        $id = ($file.DirectoryName + '|' + $volume.Key).ToLowerInvariant()
+        if (-not $groups.ContainsKey($id)) { $groups[$id] = @() }
+        $groups[$id] += [pscustomobject]@{ Path = $file.FullName; Number = $volume.Number }
+    }
+    $sets = foreach ($id in $groups.Keys) {
+        $ordered = @($groups[$id] | Sort-Object Number, Path)
+        if (Get-DlArchiveType -Path $ordered[0].Path) {
+            [pscustomobject]@{ First = $ordered[0].Path; Files = @($ordered | ForEach-Object { $_.Path }) }
+        }
+    }
+    return @($sets | Sort-Object First)
+}
+
+function Expand-DlArchive {
+    # Unpacks an archive into Destination: 7-Zip for every format, the built-in zip reader when 7-Zip is absent.
+    # For a split archive give its first volume.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Destination)
+
+    $type = Get-DlArchiveType -Path $Path
+    if (-not $type) { throw "'$([System.IO.Path]::GetFileName($Path))' is not a zip, 7z or rar archive." }
+    Initialize-DlDirectory -Path $Destination | Out-Null
+    Write-DlLog -Level INFO -Message "Extracting the .$type archive"
+    $sevenZip = $null
+    try {
+        $sevenZip = Find-DlNativeTool -Name '7z'
+    } catch {
+        if ($type -ne 'zip') { throw "7-Zip is required to extract .$type archives: $($_.Exception.Message)" }
+    }
+    if ($sevenZip) {
+        $run = Invoke-DlNativeTool -Path $sevenZip -ArgumentList @('x', "-o$Destination", '-y', $Path)
+        if ($run.ExitCode -ne 0) {
+            $detail = @($run.StdErr -split '\r?\n' | Where-Object { $_.Trim() }) | Select-Object -First 1
+            throw ("7z exited with code $($run.ExitCode)" + $(if ($detail) { ": $detail" } else { '' }))
+        }
+        return
+    }
+    Write-DlLog -Level WARN -Message '7z not found; using the built-in zip reader'
+    [void](Expand-DlZipArchive -Path $Path -Destination $Destination)
 }

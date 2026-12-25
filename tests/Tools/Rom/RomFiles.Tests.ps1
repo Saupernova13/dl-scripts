@@ -1,45 +1,30 @@
-# Tests for Tools/Rom/RomFiles.ps1 - archive detection, file name safety and filing a download.
+# Tests for Tools/Rom/RomFiles.ps1 - file name safety, finding a game's files, filing them, sheets and leftovers.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Publish-DlModuleFunction -Name 'Get-RomArchiveType', 'Get-SafeRomName', 'Install-RomFromDownload', 'Move-RomToDest', 'Remove-RomEmptyDirectory', 'Expand-RomArchive', 'Find-RomFile'
+    Publish-DlModuleFunction -Name 'Get-SafeRomName', 'Get-RomGameFile', 'Move-RomGame', 'Repair-RomSheet', 'Get-RomLeftover', 'Remove-RomLeftover'
     Mock -ModuleName DlScripts Write-DlLog { }
     $script:TestRoot = New-DlTestRoot
 
-    function New-SignedFile {
-        param([string]$Name, [byte[]]$Signature, [int]$Pad = 64)
-        $path = Join-Path $script:TestRoot $Name
-        [System.IO.File]::WriteAllBytes($path, [byte[]](@($Signature) + @(0) * $Pad))
-        return $path
+    function New-TFile {
+        param([string]$Path, [string]$Text = 'x')
+        New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+        [System.IO.File]::WriteAllBytes($Path, [System.Text.Encoding]::UTF8.GetBytes($Text))
+        return $Path
     }
-    $script:SigZip = [byte[]](0x50, 0x4B, 0x03, 0x04)
-    $script:Sig7z = [byte[]](0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)
-    $script:SigRar = [byte[]](0x52, 0x61, 0x72, 0x21, 0x1A, 0x07)
+    function New-TCase {
+        $root = Join-Path $script:TestRoot ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        return @{ Src = (Join-Path $root 'src'); Dest = (Join-Path $root 'dest') }
+    }
+    function Get-TNames { param($Files) return @($Files | ForEach-Object { $_.Name } | Sort-Object) }
+    function Get-TTree {
+        param([string]$Dir)
+        return @(Get-ChildItem -LiteralPath $Dir -Recurse -File | ForEach-Object { $_.FullName.Substring($Dir.Length + 1).Replace('\', '/') } | Sort-Object)
+    }
 }
 
 AfterAll { Remove-DlTestRoot $script:TestRoot }
-
-Describe 'Archive detection' {
-
-    It 'recognises each signature it claims to support' {
-        Get-RomArchiveType -Path (New-SignedFile 'a.dat' $script:SigZip) | Should -BeExactly 'zip'
-        Get-RomArchiveType -Path (New-SignedFile 'b.dat' $script:Sig7z) | Should -BeExactly '7z'
-        Get-RomArchiveType -Path (New-SignedFile 'c.dat' $script:SigRar) | Should -BeExactly 'rar'
-    }
-
-    It 'does not call a raw ROM an archive, whatever it is named' {
-        Get-RomArchiveType -Path (New-SignedFile 'game.iso' ([byte[]](1, 2, 3, 4))) | Should -BeExactly ''
-        Get-RomArchiveType -Path (New-SignedFile 'actually-a-rom.zip' ([byte[]](0xDE, 0xAD, 0xBE, 0xEF))) | Should -BeExactly ''
-    }
-
-    It 'reports no archive for a missing or empty file' {
-        Get-RomArchiveType -Path (Join-Path $script:TestRoot 'does-not-exist.7z') | Should -BeExactly ''
-        $empty = Join-Path $script:TestRoot 'empty.7z'
-        New-Item -ItemType File -Path $empty -Force | Out-Null
-        Get-RomArchiveType -Path $empty | Should -BeExactly ''
-    }
-}
 
 Describe 'Filename safety' {
 
@@ -55,65 +40,114 @@ Describe 'Filename safety' {
     }
 }
 
-Describe 'Install-RomFromDownload' {
+Describe 'Get-RomGameFile' {
+    BeforeEach { $script:C = New-TCase }
 
-    BeforeEach {
-        $script:Dest = Join-Path $script:TestRoot "dest-$([guid]::NewGuid().ToString('N').Substring(0,6))"
-        $script:Work = Join-Path $script:TestRoot "work-$([guid]::NewGuid().ToString('N').Substring(0,6))"
-        New-Item -ItemType Directory -Path $script:Dest, $script:Work -Force | Out-Null
-        $global:RomSteps = @()
-    }
-    AfterAll { Remove-Variable RomSteps -Scope Global -ErrorAction SilentlyContinue }
-
-    It 'files a raw ROM without extracting it, under a sanitised name' {
-        $rom = Join-Path $script:Work "Lunatea's Veil.iso"
-        Set-Content -LiteralPath $rom -Value 'x'
-        $installed = Install-RomFromDownload -DownloadedPath $rom -RomDest $script:Dest -WorkDir $script:Work
-        [System.IO.Path]::GetFileName($installed) | Should -BeExactly 'Lunateas Veil.iso'
-        Test-Path -LiteralPath $installed | Should -BeTrue
+    It 'takes every sheet and the tracks beside it, and nothing else' {
+        $null = New-TFile (Join-Path $script:C.Src 'Game.cue'); $null = New-TFile (Join-Path $script:C.Src 'Game (Track 1).bin')
+        $null = New-TFile (Join-Path $script:C.Src 'Game (Track 2).bin'); $null = New-TFile (Join-Path $script:C.Src 'readme.txt')
+        $null = New-TFile (Join-Path $script:C.Src '._Game.cue'); $null = New-TFile (Join-Path $script:C.Src 'other\cover.bin')
+        Get-TNames (Get-RomGameFile -Folder $script:C.Src) | Should -Be @('Game (Track 1).bin', 'Game (Track 2).bin', 'Game.cue')
     }
 
-    It 'keeps the archive under -NoExtract' {
-        $archive = New-SignedFile 'keep-me.7z' $script:Sig7z
-        $installed = Install-RomFromDownload -DownloadedPath $archive -RomDest $script:Dest -WorkDir $script:Work -NoExtract
-        [System.IO.Path]::GetExtension($installed) | Should -BeExactly '.7z'
+    It 'takes every file with the extension of the biggest ROM file, so disc 2 is kept' {
+        $null = New-TFile (Join-Path $script:C.Src 'Disc 1.nds') 'xxxxxxxx'; $null = New-TFile (Join-Path $script:C.Src 'sub\Disc 2.nds') 'xx'
+        $null = New-TFile (Join-Path $script:C.Src 'readme.txt') 'xxxxxxxxxxxxxxxx'; $null = New-TFile (Join-Path $script:C.Src 'extra.gba') 'x'
+        Get-TNames (Get-RomGameFile -Folder $script:C.Src) | Should -Be @('Disc 1.nds', 'Disc 2.nds')
     }
 
-    It 'extracts an archive, files the biggest ROM in it and cleans up, reporting the steps in order' {
-        Mock -ModuleName DlScripts Expand-RomArchive {
-            New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $OutDir 'small.gba') -Value 'x'
-            Set-Content -LiteralPath (Join-Path $OutDir 'Big Game.gba') -Value 'xxxxxxxxxx'
-        }
-        $archive = New-SignedFile 'pack.zip' $script:SigZip
-        $installed = Install-RomFromDownload -DownloadedPath $archive -RomDest $script:Dest -WorkDir $script:Work -OnStep { param($s) $global:RomSteps += $s }
-        [System.IO.Path]::GetFileName($installed) | Should -BeExactly 'Big Game.gba'
-        $global:RomSteps | Should -Be @('extracting', 'filing')
-        $archive | Should -Not -Exist
-        (Join-Path $script:Work 'extracted') | Should -Not -Exist
+    It 'is empty when nothing is a ROM' {
+        $null = New-TFile (Join-Path $script:C.Src 'readme.txt')
+        @(Get-RomGameFile -Folder $script:C.Src).Count | Should -Be 0
+    }
+}
+
+Describe 'Move-RomGame' {
+    BeforeEach { $script:C = New-TCase }
+
+    It 'files flat under safe names, replacing a same-named file, and opens the sheet' {
+        $src = New-TFile (Join-Path $script:C.Src "Lunatea's Veil.cue") 'FILE "Lunatea''s Veil.bin" BINARY'
+        $null = New-TFile (Join-Path $script:C.Src "Lunatea's Veil.bin") 'new'
+        $null = New-TFile (Join-Path $script:C.Dest 'Lunateas Veil.bin') 'old'
+        $opens = @(Move-RomGame -File @(Get-ChildItem -LiteralPath $script:C.Src) -Root $script:C.Src -DestDir $script:C.Dest -Name 'Lunatea')
+        $opens | Should -Be @((Join-Path $script:C.Dest 'Lunateas Veil.cue'))
+        Get-TTree $script:C.Dest | Should -Be @('Lunateas Veil.bin', 'Lunateas Veil.cue')
+        Get-Content -LiteralPath (Join-Path $script:C.Dest 'Lunateas Veil.bin') -Raw | Should -Be 'new'
+        Get-Content -LiteralPath $opens[0] -Raw | Should -Be 'FILE "Lunateas Veil.bin" BINARY'
+        $src | Should -Not -Exist
     }
 
-    It 'returns nothing when the archive holds no ROM' {
-        Mock -ModuleName DlScripts Expand-RomArchive {
-            New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $OutDir 'readme.txt') -Value 'x'
-        }
-        Install-RomFromDownload -DownloadedPath (New-SignedFile 'empty-pack.zip' $script:SigZip) -RomDest $script:Dest -WorkDir $script:Work | Should -BeNullOrEmpty
+    It 'opens every file when there is no sheet' {
+        $null = New-TFile (Join-Path $script:C.Src 'a.iso'); $null = New-TFile (Join-Path $script:C.Src 'b.iso')
+        @(Move-RomGame -File @(Get-ChildItem -LiteralPath $script:C.Src) -Root $script:C.Src -DestDir $script:C.Dest -Name 'G').Count | Should -Be 2
     }
 
-    It 'returns null rather than throwing when the download is missing, and runs without a step callback' {
-        Install-RomFromDownload -DownloadedPath (Join-Path $script:Work 'nope.iso') -RomDest $script:Dest -WorkDir $script:Work | Should -BeNullOrEmpty
-        $rom = Join-Path $script:Work 'nocb.iso'
-        Set-Content -LiteralPath $rom -Value 'x'
-        { Install-RomFromDownload -DownloadedPath $rom -RomDest $script:Dest -WorkDir $script:Work } | Should -Not -Throw
+    It 'gives a nameless track set a folder of its own' {
+        $null = New-TFile (Join-Path $script:C.Src 'game.gdi'); $null = New-TFile (Join-Path $script:C.Src 'track01.bin')
+        $null = Move-RomGame -File @(Get-ChildItem -LiteralPath $script:C.Src) -Root $script:C.Src -DestDir $script:C.Dest -Name 'My Game'
+        Get-TTree $script:C.Dest | Should -Be @('My Game/game.gdi', 'My Game/track01.bin')
     }
 
-    It 'moves a .cue with its .bin and rewrites the sanitised file name inside the .cue' {
-        $rom = Join-Path $script:Work "Disc's Game.cue"
-        Set-Content -LiteralPath $rom -Value 'FILE "Disc''s Game.bin" BINARY'
-        Set-Content -LiteralPath (Join-Path $script:Work "Disc's Game.bin") -Value 'data'
-        $installed = Move-RomToDest -SourcePath $rom -DestDir $script:Dest
-        (Join-Path $script:Dest 'Discs Game.bin') | Should -Exist
-        (Get-Content -LiteralPath $installed -Raw) | Should -Match 'FILE "Discs Game.bin"'
+    It 'keeps the sub-folders when two files share a name' {
+        $null = New-TFile (Join-Path $script:C.Src 'Disc 1\Game.bin') '1'; $null = New-TFile (Join-Path $script:C.Src 'Disc 2\Game.bin') '2'
+        $null = Move-RomGame -File @(Get-ChildItem -LiteralPath $script:C.Src -Recurse -File) -Root $script:C.Src -DestDir $script:C.Dest -Name 'My Game'
+        Get-TTree $script:C.Dest | Should -Be @('My Game/Disc 1/Game.bin', 'My Game/Disc 2/Game.bin')
+    }
+
+    It 'copy mode never touches the source' {
+        $src = New-TFile (Join-Path $script:C.Src 'a.iso')
+        $null = Move-RomGame -File @(Get-Item -LiteralPath $src) -Root $script:C.Src -DestDir $script:C.Dest -Name 'G' -Mode copy
+        $src | Should -Exist
+        (Join-Path $script:C.Dest 'a.iso') | Should -Exist
+    }
+}
+
+Describe 'Repair-RomSheet' {
+    BeforeEach { $script:C = New-TCase }
+
+    It 'rewrites a .gdi track name and leaves other text alone' {
+        $path = New-TFile (Join-Path $script:C.Src 'a.gdi') "3`r`n1 0 4 2352 `"it's.bin`" 0`r`n"
+        Repair-RomSheet -Path $path
+        [System.IO.File]::ReadAllText($path) | Should -Be "3`r`n1 0 4 2352 `"its.bin`" 0`r`n"
+    }
+
+    It 'keeps a Latin-1 sheet in Latin-1' {
+        $path = Join-Path $script:C.Src 'l.cue'
+        New-Item -ItemType Directory -Path $script:C.Src -Force | Out-Null
+        $latin = [System.Text.Encoding]::GetEncoding(28591)
+        [System.IO.File]::WriteAllBytes($path, $latin.GetBytes("FILE `"Caf$([char]0xE9)'s.bin`" BINARY"))
+        Repair-RomSheet -Path $path
+        $latin.GetString([System.IO.File]::ReadAllBytes($path)) | Should -Be "FILE `"Caf$([char]0xE9)s.bin`" BINARY"
+    }
+
+    It 'does not rewrite a sheet that needs no change' {
+        $path = New-TFile (Join-Path $script:C.Src 'ok.cue') 'FILE "ok.bin" BINARY'
+        $before = (Get-Item -LiteralPath $path).LastWriteTimeUtc
+        Start-Sleep -Milliseconds 50
+        Repair-RomSheet -Path $path
+        (Get-Item -LiteralPath $path).LastWriteTimeUtc | Should -Be $before
+    }
+}
+
+Describe 'Leftovers' {
+    BeforeEach { $script:C = New-TCase }
+
+    It 'deletes a folder holding only small files' {
+        $null = New-TFile (Join-Path $script:C.Src 'readme.nfo')
+        Remove-RomLeftover -Path $script:C.Src | Should -BeExactly ''
+        $script:C.Src | Should -Not -Exist
+    }
+
+    It 'keeps a folder with a file of 1 MB or more and names it' {
+        $big = Join-Path $script:C.Src 'extra.pkg'
+        New-Item -ItemType Directory -Path $script:C.Src -Force | Out-Null
+        [System.IO.File]::WriteAllBytes($big, (New-Object byte[] 1MB))
+        $note = Remove-RomLeftover -Path $script:C.Src
+        $note | Should -Match '1 file\(s\) were not filed and are kept in .*: extra.pkg'
+        $big | Should -Exist
+    }
+
+    It 'finds nothing in a folder that is missing' {
+        @(Get-RomLeftover -Path (Join-Path $script:C.Src 'nope')).Count | Should -Be 0
     }
 }

@@ -8,11 +8,21 @@
 $script:ROM_STEP_DOWNLOADING = 'downloading'
 
 function Get-RomWorkDir {
+    # Beside the ROMs: the final move is a rename, and PowerShell 5.1 cannot move a folder across drives.
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$JobId)
+    param([Parameter(Mandatory)]$Job)
 
-    return (Join-Path (Join-Path (Get-DlDataRoot) 'rom-work') $JobId)
+    return (Join-Path (Join-Path (Split-Path -Parent $Job.destination) $script:ROM_TORRENT_STAGING) $Job.id)
+}
+
+function Join-RomNote {
+    # Notes from several sources as one line.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string[]]$Note)
+
+    return (@($Note | Where-Object { $_ }) -join '; ')
 }
 
 function Set-RomStep {
@@ -37,15 +47,17 @@ function Invoke-RomWebJob {
     param([Parameter(Mandatory)]$Job)
 
     $state = $Job.state
-    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -JobId $Job.id)
+    $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
     $romStepJob = $Job
     $onStep = Get-RomOnStep
     $failed = @()
     $installed = @()
+    $notes = @()
+    $steam = $false
     $romBase = [long]0
     $romJob = $Job
     foreach ($item in @($state.items)) {
-        if ($item.status -eq 'done') { $installed += [string]$item.path; continue }
+        if ($item.status -eq 'done') { $installed += @($item.path); $steam = $true; continue }
         $name = ([string]$item.label) -replace '[<>:"/\\|?*]', '_'
         $path = Join-Path $work $name
         Update-DlJobProgress -Job $Job -Current ([string]$item.label) -Message $script:ROM_STEP_DOWNLOADING -Force
@@ -53,22 +65,26 @@ function Invoke-RomWebJob {
             $report = { param($done, $total) Update-DlJobProgress -Job $romJob -Done ($romBase + $done) -Total ($romBase + $total) }
             [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress $report)
             $romBase += Get-DlFileLength -Path $path
-            $placed = Install-RomFromDownload -DownloadedPath $path -RomDest $Job.destination -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep $onStep
-            if (-not $placed) { throw 'nothing could be installed from the download' }
+            $result = Invoke-RomInstall -ContentPath $path -RomDest $Job.destination -Title ([System.IO.Path]::GetFileNameWithoutExtension($path)) `
+                -Folder ([string]$state.platform) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep $onStep
+            if ($result.Reason) { throw "$($result.Reason) The download is kept: $path" }
             $item.status = 'done'
-            $item.path = $placed
-            $installed += $placed
+            $item.path = @($result.Installed)
+            $installed += @($result.Installed)
+            $steam = $steam -or [bool]$result.SteamSync
+            $notes += [string]$result.ManualNote
         } catch {
             $item.status = 'failed'
-            $failed += [string]$item.label
+            $failed += "$($item.label) ($($_.Exception.Message))"
             Write-DlLog -Level ERROR -Message "$($item.label) failed: $($_.Exception.Message)"
         }
         Save-DlJob -Job $Job
     }
-    if ($failed.Count -eq 0) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
     $reason = if ($failed.Count -gt 0) { "$($failed.Count) of $(@($state.items).Count) download(s) failed: $($failed -join ', ')" } else { $null }
-    $note = if ($state.build -eq $script:VITA_BUILD_EMU) { 'Vita3K build, left zipped on purpose: install it from Vita3K itself.' } else { '' }
-    return @{ Installed = $installed; ManualNote = $note; SteamSync = $true; Reason = $reason }
+    $vita = if ($state.build -eq $script:VITA_BUILD_EMU) { 'Vita3K build, left zipped on purpose: install it from Vita3K itself.' } else { '' }
+    $left = if ($failed.Count -eq 0) { Remove-RomLeftover -Path $work } else { '' }
+    $note = Join-RomNote -Note (@(if ($vita) { $vita } else { $notes }) + $left)
+    return @{ Installed = $installed; ManualNote = $note; SteamSync = $steam; Reason = $reason }
 }
 
 function Add-RomSteamStep {

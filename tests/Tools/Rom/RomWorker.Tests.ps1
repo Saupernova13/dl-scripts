@@ -66,7 +66,7 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Variable RomSave, RomContent, RomOrder, RomAtRemove, RomProgress -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable RomSave, RomContent, RomOrder, RomAtRemove, RomProgress, RomZip -Scope Global -ErrorAction SilentlyContinue
     Remove-DlTestRoot $script:TestRoot
 }
 
@@ -189,6 +189,45 @@ Describe 'The telegram job' {
         Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0
     }
 
+    It 'after a failed install a resume files from the recorded content without waiting for the torrent again' {
+        $job = New-TgJob -Files @('readme.txt')
+        Invoke-RomWorkerNow $job
+        $back = Get-RomJobNow $job
+        $back.status | Should -Be 'failed'
+        $back.state.contentPath | Should -Be $global:RomContent
+        $null = New-TFile (Join-Path $global:RomContent 'Game.nsp')
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        Should -Invoke -ModuleName DlScripts Wait-RomTorrent -Times 1
+        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1
+        (Join-Path (Join-Path (Join-Path (Split-Path (Split-Path $global:RomSave)) 'switch') 'Game Title') 'Game.nsp') | Should -Exist
+    }
+
+    It 'keeps a file of 1 MB or more that was not filed and names it in the job message' {
+        $job = New-TgJob -Folder 'n3ds' -Files @('Game.3ds')
+        [System.IO.File]::WriteAllBytes((Join-Path $global:RomContent 'extras.pkg'), (New-Object byte[] 1MB))
+        Invoke-RomWorkerNow $job
+        $back = Get-RomJobNow $job
+        $back.status | Should -Be 'completed'
+        $back.message | Should -Match 'extras.pkg'
+        (Join-Path $global:RomContent 'extras.pkg') | Should -Exist
+    }
+
+    It 'files both discs of a two-disc game' {
+        $job = New-TgJob -Folder 'gc' -Files @('Game (Disc 1).iso', 'Game (Disc 2).iso')
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $job.destination -Recurse -File | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('Game (Disc 1).iso', 'Game (Disc 2).iso')
+    }
+
+    It 'files an unpacked Xbox 360 game with every file it came with' {
+        $job = New-TgJob -Folder 'xbox360' -Files @('default.xex', 'media\intro.bik', 'data\level1.pak')
+        Invoke-RomWorkerNow $job
+        (Get-RomJobNow $job).status | Should -Be 'completed'
+        $dir = Join-Path $job.destination 'Game Title'
+        foreach ($file in 'default.xex', 'media\intro.bik', 'data\level1.pak') { Join-Path $dir $file | Should -Exist }
+    }
+
     It 'hands the worker a progress callback and completes' {
         Mock -ModuleName DlScripts Wait-RomTorrent {
             & $OnProgress 500 1000 'Game'
@@ -245,6 +284,26 @@ Describe 'The web job' {
         (Get-RomJobNow $job).status | Should -Be 'completed'
         Should -Invoke -ModuleName DlScripts Save-DlHttpFile -Times 1 -ParameterFilter { $Uri -match 'Disc 1' }
         (Join-Path $job.destination 'Disc 2.iso') | Should -Exist
+    }
+
+    It 'keeps the download when it cannot be installed, and a resume files it' {
+        $path = Join-Path $script:TestRoot 'good.zip'
+        New-DlTestZip -Path $path -Entries @{ 'Game (USA).iso' = 'iso' }
+        $global:RomZip = [System.IO.File]::ReadAllBytes($path)
+        Mock -ModuleName DlScripts Save-DlHttpFile { [System.IO.File]::WriteAllBytes($Path, [byte[]](@(0x50, 0x4B, 3, 4) + @(9) * 40)); [pscustomobject]@{ Path = $Path } }
+        $job = New-WebJob -Labels @('Game.zip')
+        Invoke-RomWorkerNow $job
+        $back = Get-RomJobNow $job
+        $back.status | Should -Be 'failed'
+        $back.message | Should -Match 'The download is kept'
+        $kept = Join-Path (Join-Path (Join-Path (Split-Path $job.destination) '.dl-rom-torrent') $job.id) 'Game.zip'
+        $kept | Should -Exist
+        Mock -ModuleName DlScripts Save-DlHttpFile { [System.IO.File]::WriteAllBytes($Path, $global:RomZip); [pscustomobject]@{ Path = $Path } }
+        Invoke-RomWorkerNow $job
+        $back = Get-RomJobNow $job
+        $back.status | Should -Be 'completed'
+        @($back.state.items[0].path) | Should -Be @((Join-Path $job.destination 'Game (USA).iso'))
+        $kept | Should -Not -Exist
     }
 
     It 'keeps a Vita3K archive zipped and says why' {
@@ -310,5 +369,14 @@ Describe 'The PS2 archive job' {
         Invoke-RomWorkerNow $job
         Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1
         Should -Invoke -ModuleName DlScripts Wait-RomTorrent -Times 1 -ParameterFilter { $OwnsTorrent -and $FileIndex -eq 1 }
+    }
+
+    It 'removes only the own top folder of the torrent, not the save path every torrent shares' {
+        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @() }
+        Mock -ModuleName DlScripts Add-RomTorrent { @{ Hash = 'h1'; AlreadyPresent = $false } }
+        $null = New-TFile (Join-Path $global:RomSave 'Other/keep.txt')
+        Invoke-RomWorkerNow (New-Ps2Job)
+        (Join-Path $global:RomSave 'Other/keep.txt') | Should -Exist
+        (Join-Path $global:RomSave 'Archive') | Should -Not -Exist
     }
 }

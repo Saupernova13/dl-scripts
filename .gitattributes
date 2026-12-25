@@ -29,3 +29,6 @@ tests/fixtures/telegram/*.txt text eol=lf
 *.psm1 text eol=crlf
 *.psd1 text eol=crlf
 *.cs   text eol=crlf
+
+# Test fixtures that are real archives.
+*.rar binary

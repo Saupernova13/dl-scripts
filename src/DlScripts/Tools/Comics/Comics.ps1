@@ -116,7 +116,7 @@ function Invoke-DlComics {
     A Western comic from GetComics, filed under <Comics>/<Series> by a background job.
     .DESCRIPTION
     Searches GetComics, picks the best post that has a direct download and starts a job that
-    streams its files (resumable) and unpacks zips. Check it with dl status <id>. --list shows the
+    streams its files (resumable) and unpacks zip, rar and 7z packs. Check it with dl status <id>. --list shows the
     numbered candidates and downloads nothing; --pick <n> downloads candidate n.
     .PARAMETER Query
     The title, or the address of a getcomics.org post.

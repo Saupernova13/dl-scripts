@@ -11,7 +11,7 @@ function Get-RomProtectedPath {
     $paths = @()
     foreach ($job in $Job) {
         if ($job.effectiveStatus -eq 'completed') { continue }
-        $paths += (Get-RomWorkDir -JobId $job.id)
+        $paths += (Get-RomWorkDir -Job $job)
         if ($job.state.PSObject.Properties['savePath'] -and $job.state.savePath) { $paths += [string]$job.state.savePath }
         if ($job.state.PSObject.Properties['torrentFile'] -and $job.state.torrentFile) { $paths += [string]$job.state.torrentFile }
     }
@@ -25,9 +25,9 @@ function Get-RomCleanTarget {
     $jobs = @(Get-DlJobList | Where-Object { $_.tool -eq 'rom' })
     $protected = @(Get-RomProtectedPath -Job $jobs)
     $targets = @()
+    # Where downloads staged before they moved beside the ROMs: nothing there belongs to a job any more.
     $workRoot = Join-Path (Get-DlDataRoot) 'rom-work'
     foreach ($item in @(if (Test-Path -LiteralPath $workRoot) { Get-ChildItem -LiteralPath $workRoot -Force })) {
-        if ($protected -contains $item.FullName) { continue }
         $targets += [pscustomobject]@{ Kind = 'work'; Path = $item.FullName; Note = 'interrupted download or extraction working folder' }
     }
     $roots = @(Get-RomRoot) + @($jobs | ForEach-Object { Split-Path -Parent $_.destination }) | Where-Object { $_ } | Select-Object -Unique

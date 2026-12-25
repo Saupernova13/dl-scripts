@@ -1,19 +1,13 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     function script:New-ZipBytes {
         param([hashtable]$Entries)
-        $stream = New-Object System.IO.MemoryStream
-        $zip = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Create, $true)
-        foreach ($name in $Entries.Keys) {
-            $writer = New-Object System.IO.StreamWriter($zip.CreateEntry($name).Open())
-            $writer.Write($Entries[$name])
-            $writer.Dispose()
-        }
-        $zip.Dispose()
-        return , $stream.ToArray()
+        $path = Join-Path ([System.IO.Path]::GetTempPath()) ('dlt-zip-' + [guid]::NewGuid().ToString('N') + '.zip')
+        New-DlTestZip -Path $path -Entries $Entries
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        Remove-Item -LiteralPath $path -Force
+        return , $bytes
     }
     function script:New-ComicJob {
         param([object[]]$Items, [string]$Folder)
@@ -153,16 +147,57 @@ Describe 'Invoke-DlComicsJob' {
         @(Get-ChildItem -LiteralPath $script:Folder -File | ForEach-Object { $_.Name }) | Should -Be @('Book.cbz')
     }
 
-    It 'keeps a zip with no comic files or images, and a rar pack, with a warning' {
+    It 'keeps a zip with no comic files or images, with a warning' {
         $script:Payloads['x://a'] = New-ZipBytes @{ 'a.txt' = 'x' }
-        $script:Payloads['x://b'] = [byte[]](1, 2, 3)
         $script:Names['https://getcomics.org/dls/A'] = 'Odd.zip'
-        $script:Names['https://getcomics.org/dls/B'] = 'Pack.rar'
-        $job = New-ComicJob @(@{ label = 'Odd'; dlsUrl = 'https://getcomics.org/dls/A'; sizeBytes = 1 }, @{ label = 'Rar'; dlsUrl = 'https://getcomics.org/dls/B'; sizeBytes = 1 }) $script:Folder
+        $job = New-ComicJob @(@{ label = 'Odd'; dlsUrl = 'https://getcomics.org/dls/A'; sizeBytes = 1 }) $script:Folder
         $run = Invoke-Worker $job.id
         $run.Outcome.Status | Should -Be 'completed'
-        @(Get-ChildItem -LiteralPath $script:Folder -File | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('Odd.zip', 'Pack.rar')
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name }) | Should -Be @('Odd.zip')
+        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+
+    It 'fails the item and keeps the pack when a pack is not an archive' {
+        $script:Names['https://getcomics.org/dls/B'] = 'Pack.rar'
+        $job = New-ComicJob @(@{ label = 'Rar'; dlsUrl = 'https://getcomics.org/dls/B'; sizeBytes = 1 }) $script:Folder
+        $run = Invoke-Worker $job.id
+        $run.Outcome.Status | Should -Be 'failed'
+        $run.Job.state.items[0].error | Should -Match 'is not a zip, 7z or rar archive'
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name }) | Should -Be @('Pack.rar')
+    }
+
+    It 'keeps comics of the same name from two packs, and drops an identical one' {
+        $script:Payloads['x://a'] = New-ZipBytes @{ 'Saga 01.cbz' = 'first' }
+        $script:Payloads['x://b'] = New-ZipBytes @{ 'Saga 01.cbz' = 'second' }
+        $script:Names['https://getcomics.org/dls/A'] = 'PackA.zip'
+        $script:Names['https://getcomics.org/dls/B'] = 'PackB.zip'
+        $job = New-ComicJob @(@{ label = 'A'; dlsUrl = 'https://getcomics.org/dls/A'; sizeBytes = 1 }, @{ label = 'B'; dlsUrl = 'https://getcomics.org/dls/B'; sizeBytes = 1 }) $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('Saga 01 (2).cbz', 'Saga 01.cbz')
+        Get-Content -LiteralPath (Join-Path $script:Folder 'Saga 01.cbz') -Raw | Should -Be 'first'
+        Get-Content -LiteralPath (Join-Path $script:Folder 'Saga 01 (2).cbz') -Raw | Should -Be 'second'
+        $script:Payloads['x://b'] = $script:Payloads['x://a']
+        $again = New-ComicJob @(@{ label = 'B'; dlsUrl = 'https://getcomics.org/dls/B'; sizeBytes = 1 }) $script:Folder
+        (Invoke-Worker $again.id).Outcome.Status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name }).Count | Should -Be 2
+    }
+
+    It 'unpacks a rar pack by its signature, whatever it is called' {
+        $script:Payloads['x://a'] = New-ZipBytes @{ 'Pack/Saga 02.cbr' = 'two' }
+        $script:Names['https://getcomics.org/dls/A'] = 'Pack.rar'
+        $job = New-ComicJob @(@{ label = 'Pack'; dlsUrl = 'https://getcomics.org/dls/A'; sizeBytes = 1 }) $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name }) | Should -Be @('Saga 02.cbr')
+    }
+
+    It 'names an image-only rar and 7z pack by its kind' {
+        $script:Payloads['x://a'] = New-ZipBytes @{ '001.jpg' = 'a' }
+        $script:Payloads['x://b'] = New-ZipBytes @{ '001.png' = 'b' }
+        $script:Names['https://getcomics.org/dls/A'] = 'Book.rar'
+        $script:Names['https://getcomics.org/dls/B'] = 'Tome.7z'
+        $job = New-ComicJob @(@{ label = 'A'; dlsUrl = 'https://getcomics.org/dls/A'; sizeBytes = 1 }, @{ label = 'B'; dlsUrl = 'https://getcomics.org/dls/B'; sizeBytes = 1 }) $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
+        @(Get-ChildItem -LiteralPath $script:Folder -Force | ForEach-Object { $_.Name } | Sort-Object) | Should -Be @('Book.cbr', 'Tome.cb7')
     }
 
     It 'runs end to end through the job runner, which records the outcome' {

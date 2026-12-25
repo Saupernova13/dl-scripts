@@ -3,7 +3,8 @@
 
 $script:COMIC_EXTENSIONS = @('.cbz', '.cbr', '.cb7', '.pdf')
 $script:COMIC_IMAGE_EXTENSIONS = @('.jpg', '.jpeg', '.png', '.webp', '.gif')
-$script:COMIC_UNPACKABLE_PACKS = @('.rar', '.7z')
+# A pack's extension and what it is renamed to when it holds only images.
+$script:COMIC_PACKS = @{ '.zip' = '.cbz'; '.rar' = '.cbr'; '.7z' = '.cb7' }
 
 function Get-ComicDoneBytes {
     # What the finished items add up to. A resumed job starts from this, never from the saved
@@ -38,8 +39,33 @@ function Resolve-ComicSource {
     return [pscustomobject]@{ Uri = $location; FileName = (ConvertTo-DlSafeName -Text ([uri]::UnescapeDataString($leaf))); Size = [long]$Item.sizeBytes }
 }
 
+function Move-ComicFile {
+    # Files a comic in the folder under a safe name, never over another comic: an identical file already there
+    # means the new one is dropped, a different one means " (2)", " (3)"...
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Folder
+    )
+
+    $leaf = ConvertTo-DlSafeName -Text (Split-Path -Leaf $Path)
+    $target = Join-Path $Folder $leaf
+    for ($n = 2; Test-Path -LiteralPath $target; $n++) {
+        $same = (Get-Item -LiteralPath $target).Length -eq (Get-Item -LiteralPath $Path).Length -and
+            (Get-FileHash -LiteralPath $target).Hash -eq (Get-FileHash -LiteralPath $Path).Hash
+        if ($same) {
+            Remove-Item -LiteralPath $Path -Force
+            return $target
+        }
+        $target = Join-Path $Folder ('{0} ({1}){2}' -f [System.IO.Path]::GetFileNameWithoutExtension($leaf), $n, [System.IO.Path]::GetExtension($leaf))
+    }
+    Move-Item -LiteralPath $Path -Destination $target
+    return $target
+}
+
 function Expand-ComicPack {
-    # Comic files go flat into the folder and the zip is deleted; an image-only zip becomes .cbz.
+    # Comic files go flat into the folder and the pack is deleted; an image-only pack is renamed to its comic
+    # extension. A pack that cannot be unpacked throws: the item fails, the pack stays and dl resume tries again.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -47,15 +73,26 @@ function Expand-ComicPack {
     )
 
     $name = Split-Path -Leaf $Path
-    if (@(Get-DlZipEntryName -Path $Path -Filter $script:COMIC_EXTENSIONS).Count -gt 0) {
-        $written = @(Expand-DlZipArchive -Path $Path -Destination $Folder -Filter $script:COMIC_EXTENSIONS -Flatten)
-        Remove-Item -LiteralPath $Path -Force
-        Write-DlLog -Level INFO -Message "Extracted $($written.Count) files from $name"
-    } elseif (@(Get-DlZipEntryName -Path $Path -Filter $script:COMIC_IMAGE_EXTENSIONS).Count -gt 0) {
-        Move-Item -LiteralPath $Path -Destination ([System.IO.Path]::ChangeExtension($Path, '.cbz')) -Force
-        Write-DlLog -Level INFO -Message "$name holds only images: renamed to .cbz"
-    } else {
-        Write-DlLog -Level WARN -Message "$name holds no comic files: kept as downloaded"
+    $unpack = Join-Path $Folder '.unpack'
+    try {
+        Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-DlArchive -Path $Path -Destination $unpack
+        $files = @(Get-ChildItem -LiteralPath $unpack -Recurse -File -Force | Where-Object { -not $_.Name.StartsWith('._') })
+        $comics = @($files | Where-Object { $script:COMIC_EXTENSIONS -contains $_.Extension.ToLowerInvariant() })
+        if ($comics.Count -gt 0) {
+            foreach ($comic in $comics) { [void](Move-ComicFile -Path $comic.FullName -Folder $Folder) }
+            Remove-Item -LiteralPath $Path -Force
+            Write-DlLog -Level INFO -Message "Extracted $($comics.Count) files from $name"
+        } elseif (@($files | Where-Object { $script:COMIC_IMAGE_EXTENSIONS -contains $_.Extension.ToLowerInvariant() }).Count -gt 0) {
+            $renamed = Join-Path $unpack ([System.IO.Path]::ChangeExtension($name, $script:COMIC_PACKS[[System.IO.Path]::GetExtension($name).ToLowerInvariant()]))
+            Move-Item -LiteralPath $Path -Destination $renamed
+            [void](Move-ComicFile -Path $renamed -Folder $Folder)
+            Write-DlLog -Level INFO -Message "$name holds only images: renamed to $([System.IO.Path]::GetExtension($renamed))"
+        } else {
+            Write-DlLog -Level WARN -Message "$name holds no comic files: kept as downloaded"
+        }
+    } finally {
+        Remove-Item -LiteralPath $unpack -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -66,12 +103,8 @@ function Complete-ComicFile {
         [Parameter(Mandatory)][string]$Folder
     )
 
-    $extension = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
-    if ($extension -eq '.zip') {
+    if ($script:COMIC_PACKS.ContainsKey([System.IO.Path]::GetExtension($Path).ToLowerInvariant())) {
         Expand-ComicPack -Path $Path -Folder $Folder
-    } elseif ($script:COMIC_UNPACKABLE_PACKS -contains $extension) {
-        # shortcut: packs are kept as downloaded (no rar/7z reader built in), upgrade when a post ships one Kavita cannot read.
-        Write-DlLog -Level WARN -Message "$(Split-Path -Leaf $Path) is a $extension pack: kept as downloaded, unpack it by hand"
     }
 }
 
