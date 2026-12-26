@@ -50,6 +50,14 @@ Describe 'dl link' {
         Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
     }
 
+    It 'gives no size when the server does not tell it' {
+        Set-Remote -Length 0
+        $result = Invoke-Link 'http://x/tool.zip' $script:Folder
+        $result.status | Should -Be 'started'
+        $result.PSObject.Properties.Name | Should -Not -Contain 'size'
+        $result.PSObject.Properties.Name | Should -Not -Contain 'bytes'
+    }
+
     It 'refuses a web page without a job or a file' {
         Set-Remote -Name 'index.html' -ContentType 'text/html'
         { Invoke-Link 'http://x/index.html' $script:Folder } | Should -Throw '*web page, not a file*'

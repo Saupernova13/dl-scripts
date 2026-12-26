@@ -57,7 +57,11 @@ function New-LinkStartedResult {
     )
 
     $name = Split-Path -Leaf $Path
-    $data = @{ jobId = $JobId; destination = $Folder; path = $Path; bytes = $Bytes; size = (Format-DlBytes -Bytes $Bytes) }
+    $data = @{ jobId = $JobId; destination = $Folder; path = $Path }
+    if ($Bytes -gt 0) {
+        $data.bytes = $Bytes
+        $data.size = Format-DlBytes -Bytes $Bytes
+    }
     return (New-DlResult -Tool 'link' -Status started -Title $name -Message "Check: dl status $JobId" -Data $data)
 }
 
