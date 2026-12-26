@@ -150,6 +150,13 @@ Describe 'Stop-DlProcessTree' {
         { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'x' } } | Should -Not -Throw
     }
 
+    It 'treats a process that exits before its command line is read as success' {
+        $script:Reads = 0
+        Mock -ModuleName DlScripts Test-DlProcessAlive { $script:Reads++; $script:Reads -eq 1 }
+        Mock -ModuleName DlScripts Get-DlProcessCommandLine { '' }
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'x' } } | Should -Not -Throw
+    }
+
     It 'refuses a live process whose command line cannot be read' {
         Mock -ModuleName DlScripts Test-DlProcessAlive { $true }
         Mock -ModuleName DlScripts Get-DlProcessCommandLine { '' }

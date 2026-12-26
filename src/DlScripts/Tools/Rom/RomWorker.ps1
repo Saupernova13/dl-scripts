@@ -60,6 +60,7 @@ function Invoke-RomWebJob {
         if ($item.status -eq 'done') { $installed += @($item.path); $steam = $true; continue }
         $name = ([string]$item.label) -replace '[<>:"/\\|?*]', '_'
         $path = Join-Path $work $name
+        $state.step = $script:ROM_STEP_DOWNLOADING
         Update-DlJobProgress -Job $Job -Current ([string]$item.label) -Message $script:ROM_STEP_DOWNLOADING -Force
         try {
             $report = { param($done, $total) Update-DlJobProgress -Job $romJob -Done ($romBase + $done) -Total ($romBase + $total) }

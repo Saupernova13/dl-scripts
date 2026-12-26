@@ -42,10 +42,10 @@ Describe 'Invoke-DlRomControl' {
     }
 
     Context 'check' {
-        It 'refuses while the ROM is being added to Steam' {
+        It 'refuses while the ROM is being <Step>' -TestCases @(@{ Step = 'filing' }, @{ Step = 'steam-sync' }) {
             $state = & $script:OwnedState
-            $state.step = 'steam-sync'
-            { Invoke-Control (New-RomControlJob $state) 'check' } | Should -Throw '*being added to Steam*'
+            $state.step = $Step
+            { Invoke-Control (New-RomControlJob $state) 'check' } | Should -Throw '*put in place or added to Steam*'
         }
 
         It 'does not refuse a failed job that was left on the Steam step' {

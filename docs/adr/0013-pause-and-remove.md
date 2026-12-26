@@ -33,7 +33,8 @@ same position: qBittorrent owns them and there is no job.
 ## Consequences
 
 - A tool that registers no control function still pauses and removes: only its job record changes.
-- The `rom` tool refuses while its Steam step runs, because killing it can leave Steam closed.
+- The `rom` tool refuses while it files the game or runs its Steam step, because killing those can leave half a game
+  in the library or Steam closed.
 - `dl resume` no longer waits for the download. Callers that waited on it now poll `dl status`.
 - A pause in the seconds before a new worker claims its job is safe: the worker returns a paused job
   untouched. A pause in the instant between that worker reading the job and saving its claim can be lost.

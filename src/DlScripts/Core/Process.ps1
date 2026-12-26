@@ -301,6 +301,8 @@ function Stop-DlProcessTree {
     }
     $commandLine = Get-DlProcessCommandLine -ProcessId $ProcessId
     if (-not $commandLine.Contains($CommandText)) {
+        # It may have exited between the two reads: then there is nothing left to stop.
+        if (-not (Test-DlProcessAlive -ProcessId $ProcessId)) { return }
         throw "Process $ProcessId is not the worker of '$CommandText' (its command line does not contain it): not stopping it."
     }
     if ($PSVersionTable.PSVersion.Major -ge 7) {

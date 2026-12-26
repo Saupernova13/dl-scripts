@@ -140,10 +140,11 @@ dl steam-sync                   add queued and new ROMs to Steam (Steam ROM Mana
 dl clean [--list] [--all]       remove what tools leave behind (each tool registers a cleaner)
 dl jobs                         every background job, newest first
 dl status <jobId>               one job
-dl pause <id or name>          stop a download without losing what it has (a job or a torrent)
-dl resume <id or name>         continue a paused, failed or orphaned download; starts the worker detached
-                               and returns at once (the watchdog uses this with a job id)
-dl remove <id or name> [--files]  stop a download and delete its unfinished files; finished files stay
+dl pause <id or name>           stop a download without losing what it has (a job or a torrent)
+dl resume <id or name>          continue a paused, failed or orphaned download; starts the worker detached
+                                and returns at once (the watchdog uses this with a job id)
+dl remove <id or name> [--files]
+                                stop a download and delete its unfinished files; finished files stay
 dl config [--init]              show the effective config, or write a starter file
 dl credential set <name>        store a login or API key
 dl help [command]

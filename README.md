@@ -152,7 +152,7 @@ dl remove 7c1d09ab42ef --files # a torrent only, by id: also deletes its finishe
   `dl resume` also continues a failed or orphaned job and a stopped torrent.
 - `dl remove` keeps every finished file. `--files` is the only way to delete finished files, it only works
   with an id and only for a torrent, and it is permanent.
-- A ROM that is being added to Steam cannot be paused or removed; wait a minute and try again.
+- A ROM that is being put in place or added to Steam cannot be paused or removed; wait a minute and try again.
 
 **No command prompts you.** Use `--list` to see the numbered options and `--pick <n>` to take one.
 Without them, they choose the best match and continue. A run with no console

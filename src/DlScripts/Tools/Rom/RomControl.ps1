@@ -17,14 +17,15 @@ function Get-RomOwnedHash {
 }
 
 function Assert-RomCanStop {
-    # Throws when stopping the job now would do harm: killing the Steam step can leave Steam closed or the
-    # Deck stuck in desktop mode, and an owned torrent cannot be stopped while qBittorrent is down.
+    # Throws when stopping the job now would do harm: killing the filing step can leave half a game in the
+    # library, killing the Steam step can leave Steam closed or the Deck stuck in desktop mode, and an owned
+    # torrent cannot be stopped while qBittorrent is down.
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
     $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
-    if ($running -and (Get-DlJobStateValue -Job $Job -Name 'step' -Default '') -eq 'steam-sync') {
-        throw 'The ROM is installed and is being added to Steam. Wait a minute, then try again.'
+    if ($running -and @('filing', 'steam-sync') -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
+        throw 'The ROM is downloaded and is being put in place or added to Steam. Wait a minute, then try again.'
     }
     if (Get-RomOwnedHash -Job $Job) {
         $baseUrl = Get-DlQBittorrentUrl

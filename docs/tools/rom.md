@@ -146,9 +146,12 @@ data), or, when its entry is already gone, deletes the content path saved on the
 save path, and deletes the job's working folder. The save path itself is shared by every job of the console and is
 never deleted. Files already installed stay.
 
-Both refuse while the ROM is being added to Steam (the `steam-sync` step), because stopping that step can leave Steam
-closed or a Steam Deck stuck in desktop mode: wait a minute and try again. A job that owns a torrent also needs
-qBittorrent to be reachable.
+Both refuse while the ROM is being put in place (the `filing` step) or added to Steam (the `steam-sync` step): stopping
+those can leave half a game in the library, Steam closed or a Steam Deck stuck in desktop mode. Wait a minute and try
+again. A job that owns a torrent also needs qBittorrent to be reachable.
+
+One leftover is possible: when a PS2 install failed, the torrent entry is already gone, so `dl remove` leaves the
+downloaded file in the staging folder. `dl clean` then offers it, because no job protects it any more.
 
 ## The Telegram account
 
