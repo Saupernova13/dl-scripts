@@ -114,6 +114,7 @@ function New-DlFakeResponse {
         [byte[]]$Bytes,
         [string]$ContentType = '',
         [string]$Location = '',
+        [string]$ContentDisposition = '',
         [double]$RetryAfterSeconds = -1,
         [switch]$Fault,
         [switch]$Hang
@@ -129,6 +130,7 @@ function New-DlFakeResponse {
     $response.Body = [byte[]]$body
     $response.ContentType = $ContentType
     $response.Location = $Location
+    $response.ContentDisposition = $ContentDisposition
     $response.RetryAfterSeconds = $RetryAfterSeconds
     $response.Fault = [bool]$Fault
     $response.Hang = [bool]$Hang

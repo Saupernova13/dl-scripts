@@ -30,6 +30,7 @@ namespace DlTest
             Body = new byte[0];
             ContentType = "";
             Location = "";
+            ContentDisposition = "";
             RetryAfterSeconds = -1;
         }
 
@@ -37,6 +38,7 @@ namespace DlTest
         public byte[] Body { get; set; }
         public string ContentType { get; set; }
         public string Location { get; set; }
+        public string ContentDisposition { get; set; }
         public double RetryAfterSeconds { get; set; }
         // Fail the request with a network error.
         public bool Fault { get; set; }
@@ -195,6 +197,7 @@ HttpRequestMessage request)
             {
                 response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(canned.ContentType);
             }
+            if (canned.ContentDisposition.Length > 0) { response.Content.Headers.TryAddWithoutValidation("Content-Disposition", canned.ContentDisposition); }
             if (canned.Location.Length > 0) { response.Headers.Location = new Uri(canned.Location, UriKind.RelativeOrAbsolute); }
             if (canned.RetryAfterSeconds >= 0)
             {
