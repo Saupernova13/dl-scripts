@@ -23,9 +23,16 @@ function Resolve-DlRequest {
         }
         return @{ Help = $true; Name = $name }
     }
-    $command = Get-DlCommand -Name $Arguments[0]
+    $name = $Arguments[0]
+    $words = @($Arguments | Select-Object -Skip 1)
+    # A pasted link as the first word means: dl link <link>.
+    if ($name -match $script:LINK_PATTERN) {
+        $name = 'link'
+        $words = @($Arguments)
+    }
+    $command = Get-DlCommand -Name $name
     $Context.Command = $command.Name
-    $parsed = ConvertFrom-DlArgument -CommandName $command.Name -Arguments @($Arguments | Select-Object -Skip 1)
+    $parsed = ConvertFrom-DlArgument -CommandName $command.Name -Arguments $words
     $Context.Json = $parsed.Json
     return @{ Help = $parsed.Help; Name = $command.Name; Command = $command; Parsed = $parsed }
 }

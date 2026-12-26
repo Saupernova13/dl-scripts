@@ -14,7 +14,7 @@ function Get-DlGeneralHelp {
 
     $commands = @(Get-DlCommandList | Where-Object { -not $_.Hidden })
     $width = ($commands | ForEach-Object { $_.Name.Length } | Measure-Object -Maximum).Maximum
-    $lines = @('Usage: dl <command> [options]', '', 'Commands:')
+    $lines = @('Usage: dl <command> [options]', '       dl <link>', '', 'Commands:')
     $lines += $commands | ForEach-Object { '  {0}  {1}' -f $_.Name.PadRight($width), $_.Summary }
     $lines += @('', "Every command also takes --json, --verbose, --quiet and --help.", "Run 'dl help <command>' for a command's options.")
     return ($lines -join [Environment]::NewLine)

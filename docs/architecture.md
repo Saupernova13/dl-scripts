@@ -81,6 +81,7 @@ layer to its left, or when a client calls config, job or destination functions.
 | Http | `Core/Http.ps1` | Sessions, text and JSON requests, redirects, retries |
 | HttpDownload | `Core/HttpDownload.ps1` | Resumable streamed downloads on the HTTP engine |
 | HttpLength | `Core/HttpLength.ps1` | The length of a remote file without downloading it (HEAD, then a one-byte Range) |
+| HttpFileInfo | `Core/HttpFileInfo.ps1` | The name, size and type of the file a link leads to, from one GET that stops at the headers |
 | Hls | `Core/Hls.ps1`, `Core/HlsDownload.ps1` | HLS as a protocol: master and media playlists, byte ranges, AES-128 segments, saving a stream through a `.part` file on the HTTP engine, the ffmpeg remux to `.mp4` |
 | Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
 | JobStore | `Core/JobStore.ps1` | Job files: paths, read, atomic save, create, list, orphan detection, retention, log tail |
@@ -132,6 +133,7 @@ worker there. Adding a tool means adding its file; no other file changes (open/c
 
 ```
 dl <tool> <query> [--flags]     tv, movie, anime, book, manga, comics, game, rom, subs
+dl <link>                       the same as dl link <link>: download the file a link leads to
 dl telegram login|status|logout the Telegram account behind dl rom
 dl steam-sync                   add queued and new ROMs to Steam (Steam ROM Manager)
 dl clean [--list] [--all]       remove what tools leave behind (each tool registers a cleaner)
@@ -203,7 +205,8 @@ any platform. They win over everything else; tests and portable installs use the
 home with a warning. Whatever it picks must be on a connected drive and is created if missing
 ([ADR 0008](adr/0008-destination-resolution.md)).
 Media types are the drive registry's: `tv`, `movie`, `anime_series`, `anime_movie`, `book`, `manga`,
-`comic`, `game_pc`, `rom`.
+`comic`, `game_pc`, `rom`. `download` (`dl link`) is not one of them: it goes to the home `Downloads` folder
+and never asks the registry.
 
 ## HTTP
 

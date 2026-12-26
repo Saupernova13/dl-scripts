@@ -95,6 +95,19 @@ Describe 'Invoke-DlCli' {
         (Invoke-DlCliCaptured -Arguments @('clitest', '--dst')).StdErr | Should -Match 'Usage: dl clitest <query\.\.\.>'
     }
 
+    It 'runs link for a link as the first word, with the whole link and the later flags' {
+        Mock -ModuleName DlScripts Invoke-DlLink { [pscustomobject]@{ PSTypeName = 'DlScripts.Result'; tool = 'link'; status = 'started'; title = $Url; message = $Dest } }
+        $url = 'HTTPS://x.test/dl?id=1&name=a%20b#frag'
+        $run = Invoke-DlCliCaptured -Arguments @($url, '--dest', 'D:\Out', '--json')
+        $run.ExitCode | Should -Be 0
+        $json = $run.StdOut | ConvertFrom-Json
+        $json.tool | Should -Be 'link'
+        $json.title | Should -Be $url
+        $json.message | Should -Be 'D:\Out'
+        $spelled = (Invoke-DlCliCaptured -Arguments @('link', 'magnet:?xt=urn:btih:A&dn=B', '--json')).StdOut | ConvertFrom-Json
+        $spelled.title | Should -Be 'magnet:?xt=urn:btih:A&dn=B'
+    }
+
     It 'runs jobs and status end to end against the real store' {
         $empty = Invoke-DlCliCaptured -Arguments @('jobs')
         $empty.ExitCode | Should -Be 0

@@ -10,6 +10,7 @@ Describe 'Help' {
 
     It 'lists the commands with their summaries and hides hidden ones' {
         $text = (Invoke-DlCliCaptured -Arguments @('help')).StdOut
+        $text | Should -Match 'dl <link>'
         $text | Should -Match 'Usage: dl <command> \[options\]'
         $text | Should -Match 'clitest\s+A fake command'
         $text | Should -Match 'jobs\s+List every background job'

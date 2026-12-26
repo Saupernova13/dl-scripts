@@ -17,7 +17,7 @@ Describe 'Resolve-DlDestination' {
     It 'registers its config defaults' {
         $defaults = InModuleScope DlScripts { @{ Registry = (Get-DlConfig -Section 'driveRegistry').url; Keys = @((Get-DlConfig -Section 'destinations').Keys) } }
         $defaults.Registry | Should -Be 'http://127.0.0.1:9600'
-        $defaults.Keys | Should -Be @('anime_movie', 'anime_series', 'book', 'comic', 'game_pc', 'manga', 'movie', 'rom', 'tv')
+        $defaults.Keys | Should -Be @('anime_movie', 'anime_series', 'book', 'comic', 'download', 'game_pc', 'manga', 'movie', 'rom', 'tv')
     }
 
     It 'uses -Override first and never asks the registry' {
@@ -38,6 +38,24 @@ Describe 'Resolve-DlDestination' {
         InModuleScope DlScripts { Clear-DlConfigCache }
         $result = InModuleScope DlScripts { Resolve-DlDestination -Media tv }
         $result | Should -Be $configured
+        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
+    }
+
+    It 'puts a download in the Downloads folder without asking the registry or warning' {
+        $result = InModuleScope DlScripts { Resolve-DlDestination -Media download }
+        $result | Should -Be (Join-Path $script:HomeFolder 'Downloads')
+        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
+        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+
+    It 'lets --dest and config choose a download folder first' {
+        $dest = Join-Path $script:Root 'chosen'
+        (InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media download -Override $Dest }) | Should -Be $dest
+        $configured = Join-Path $script:Root 'config-dl'
+        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (@{ destinations = @{ download = $configured } } | ConvertTo-Json))
+        InModuleScope DlScripts { Clear-DlConfigCache }
+        (InModuleScope DlScripts { Resolve-DlDestination -Media download }) | Should -Be $configured
         Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
     }
 
