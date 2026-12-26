@@ -256,7 +256,8 @@ function Get-DlArchiveSet {
 }
 
 function Expand-DlArchive {
-    # Unpacks an archive into Destination: 7-Zip for every format, the built-in zip reader when 7-Zip is absent.
+    # Unpacks an archive into Destination: 7-Zip, or unrar for a rar where it is on PATH (Fedora builds 7-Zip
+    # without rar), and the built-in zip reader when 7-Zip is absent.
     # For a split archive give its first volume.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Destination)
@@ -265,17 +266,22 @@ function Expand-DlArchive {
     if (-not $type) { throw "'$([System.IO.Path]::GetFileName($Path))' is not a zip, 7z or rar archive." }
     Initialize-DlDirectory -Path $Destination | Out-Null
     Write-DlLog -Level INFO -Message "Extracting the .$type archive"
-    $sevenZip = $null
+    $useUnrar = $type -eq 'rar' -and (Get-Command -Name 'unrar' -CommandType Application -ErrorAction SilentlyContinue)
+    $name = if ($useUnrar) { 'unrar' } else { '7z' }
+    $tool = $null
     try {
-        $sevenZip = Find-DlNativeTool -Name '7z'
+        $tool = Find-DlNativeTool -Name $name
     } catch {
         if ($type -ne 'zip') { throw "7-Zip is required to extract .$type archives: $($_.Exception.Message)" }
     }
-    if ($sevenZip) {
-        $run = Invoke-DlNativeTool -Path $sevenZip -ArgumentList @('x', "-o$Destination", '-y', $Path)
+    if ($tool) {
+        # unrar takes the folder last, and only as a folder when it ends in a separator; -p- never asks for a password.
+        $arguments = if ($useUnrar) { @('x', '-y', '-p-', $Path, ($Destination.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar)) }
+        else { @('x', "-o$Destination", '-y', $Path) }
+        $run = Invoke-DlNativeTool -Path $tool -ArgumentList $arguments
         if ($run.ExitCode -ne 0) {
             $detail = @($run.StdErr -split '\r?\n' | Where-Object { $_.Trim() }) | Select-Object -First 1
-            throw ("7z exited with code $($run.ExitCode)" + $(if ($detail) { ": $detail" } else { '' }))
+            throw ("$name exited with code $($run.ExitCode)" + $(if ($detail) { ": $detail" } else { '' }))
         }
         return
     }
