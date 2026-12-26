@@ -172,4 +172,4 @@ function Invoke-DlRom {
     return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message "Nothing found for $text.$why")
 }
 
-Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 archive and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob'
+Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 archive and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob' -Control 'Invoke-DlRomControl'

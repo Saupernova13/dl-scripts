@@ -1,0 +1,150 @@
+# Tests for Tools/Rom/RomControl.ps1: dl pause and dl remove for rom jobs. The job store and folders are real
+# (a temp data root); qBittorrent is mocked and never reached.
+
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
+    Import-DlModuleForTest
+    # A rom job as the control function sees it: saved, then read back (state is a PSCustomObject).
+    function script:New-RomControlJob {
+        param([hashtable]$State, [string]$Status = 'running')
+        InModuleScope DlScripts -Parameters @{ State = $State; Status = $Status; Root = $script:Root } {
+            $job = New-DlJob -Tool 'rom' -Title 'Game Title' -Destination (Join-Path $Root 'rom/switch') -Unit bytes -State $State
+            $job.status = $Status
+            Save-DlJob -Job $job
+            Get-DlJobRecord -Id $job.id
+        }
+    }
+    function script:Invoke-Control {
+        param($Job, [string]$Action)
+        InModuleScope DlScripts -Parameters @{ Job = $Job; Action = $Action } { Invoke-DlRomControl -Job $Job -Action $Action }
+    }
+}
+
+Describe 'Invoke-DlRomControl' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Save = Join-Path $script:Root 'rom/.dl-rom-torrent/switch'
+        New-Item -ItemType Directory -Path $script:Save -Force | Out-Null
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Write-DlLog { }
+        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://q' }
+        Mock -ModuleName DlScripts Test-QBittorrentRunning { $true }
+        Mock -ModuleName DlScripts Stop-QBittorrentTorrent { }
+        Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
+        $script:Entries = @([pscustomobject]@{ hash = ('a' * 40) })
+        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $script:Entries }
+        $script:OwnedState = { param($Owned = $true) @{ kind = 'telegram'; hash = ('a' * 40); owned = $Owned; savePath = $script:Save; step = 'downloading' } }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'is the control function the rom command registers' {
+        (InModuleScope DlScripts { (Get-DlCommand -Name 'rom').Control }) | Should -Be 'Invoke-DlRomControl'
+    }
+
+    Context 'check' {
+        It 'refuses while the ROM is being added to Steam' {
+            $state = & $script:OwnedState
+            $state.step = 'steam-sync'
+            { Invoke-Control (New-RomControlJob $state) 'check' } | Should -Throw '*being added to Steam*'
+        }
+
+        It 'does not refuse a failed job that was left on the Steam step' {
+            $state = & $script:OwnedState
+            $state.step = 'steam-sync'
+            { Invoke-Control (New-RomControlJob $state 'failed') 'check' } | Should -Not -Throw
+        }
+
+        It 'refuses a job with its own torrent while qBittorrent is not reachable' {
+            Mock -ModuleName DlScripts Test-QBittorrentRunning { $false }
+            { Invoke-Control (New-RomControlJob (& $script:OwnedState)) 'check' } | Should -Throw '*not reachable*'
+        }
+
+        It 'does not need qBittorrent for a job that owns no torrent' {
+            Mock -ModuleName DlScripts Test-QBittorrentRunning { $false }
+            { Invoke-Control (New-RomControlJob (& $script:OwnedState $false)) 'check' } | Should -Not -Throw
+            { Invoke-Control (New-RomControlJob @{ kind = 'web'; step = 'downloading'; items = @() }) 'check' } | Should -Not -Throw
+        }
+    }
+
+    Context 'pause' {
+        It 'stops the torrent the job added' {
+            Invoke-Control (New-RomControlJob (& $script:OwnedState)) 'pause'
+            Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 1 -Exactly -ParameterFilter { $Hash -eq ('a' * 40) -and $BaseUrl -eq 'http://q' }
+        }
+
+        It 'never stops a torrent the user already had' {
+            Invoke-Control (New-RomControlJob (& $script:OwnedState $false)) 'pause'
+            Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 0 -Exactly
+        }
+
+        It 'does nothing for a web job, whose state has no torrent fields' {
+            { Invoke-Control (New-RomControlJob @{ kind = 'web'; step = 'downloading'; items = @() }) 'pause' } | Should -Not -Throw
+            Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 0 -Exactly
+        }
+    }
+
+    Context 'remove' {
+        BeforeEach {
+            $script:Staged = Join-Path $script:Save 'Game Name'
+            New-Item -ItemType Directory -Path $script:Staged | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $script:Staged 'part.bin'), [byte[]](1))
+            [System.IO.File]::WriteAllBytes((Join-Path $script:Save 'another-job.bin'), [byte[]](1))
+            $script:Work = Join-Path $script:Root 'rom/.dl-rom-torrent'
+        }
+
+        It 'removes the torrent it added with its files, and its working folder, but not the shared save path' {
+            $job = New-RomControlJob (& $script:OwnedState)
+            $work = Join-Path $script:Work $job.id
+            New-Item -ItemType Directory -Path $work | Out-Null
+            Invoke-Control $job 'remove'
+            Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1 -Exactly -ParameterFilter { $Hash -eq ('a' * 40) -and $DeleteFiles }
+            Test-Path $work | Should -BeFalse
+            Test-Path $script:Save | Should -BeTrue
+            Test-Path (Join-Path $script:Save 'another-job.bin') | Should -BeTrue
+        }
+
+        It 'never removes a torrent the user already had, but still deletes the working folder' {
+            $job = New-RomControlJob (& $script:OwnedState $false)
+            $work = Join-Path $script:Work $job.id
+            New-Item -ItemType Directory -Path $work | Out-Null
+            Invoke-Control $job 'remove'
+            Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0 -Exactly
+            Test-Path $work | Should -BeFalse
+            Test-Path $script:Staged | Should -BeTrue
+        }
+
+        It 'deletes the leftover content of an owned torrent whose entry is gone' {
+            $script:Entries = @()
+            $state = & $script:OwnedState
+            $state.contentPath = $script:Staged
+            Invoke-Control (New-RomControlJob $state) 'remove'
+            Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0 -Exactly
+            Test-Path $script:Staged | Should -BeFalse
+            Test-Path (Join-Path $script:Save 'another-job.bin') | Should -BeTrue
+        }
+
+        It 'never deletes a content path that is not strictly inside the save path' -TestCases @(
+            @{ Where = 'the save path itself' }
+            @{ Where = 'a sibling folder' }
+        ) {
+            $script:Entries = @()
+            $sibling = Join-Path $script:Root 'rom/precious'
+            New-Item -ItemType Directory -Path $sibling | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $sibling 'keep.bin'), [byte[]](1))
+            $state = & $script:OwnedState
+            $state.contentPath = if ($Where -eq 'the save path itself') { $script:Save } else { $sibling }
+            Invoke-Control (New-RomControlJob $state) 'remove'
+            Test-Path (Join-Path $script:Save 'another-job.bin') | Should -BeTrue
+            Test-Path (Join-Path $sibling 'keep.bin') | Should -BeTrue
+        }
+
+        It 'works for a web job: only the working folder goes' {
+            $job = New-RomControlJob @{ kind = 'web'; step = 'downloading'; items = @() }
+            $work = Join-Path $script:Work $job.id
+            New-Item -ItemType Directory -Path $work | Out-Null
+            Invoke-Control $job 'remove'
+            Test-Path $work | Should -BeFalse
+            Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0 -Exactly
+        }
+    }
+}

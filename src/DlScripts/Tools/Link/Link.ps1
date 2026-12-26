@@ -117,8 +117,8 @@ function Invoke-DlLink {
     $name = ConvertTo-DlSafeName -Text $(if ($source.Name) { $source.Name } else { 'download' })
     $earlier = Find-LinkJob -Url $Url -Folder $folder
     if ($earlier) {
-        if ($earlier.effectiveStatus -in @('failed', 'orphaned')) {
-            Start-DlJob -Job $earlier | Out-Null
+        if ($earlier.effectiveStatus -in @('failed', 'orphaned', 'paused')) {
+            Resume-DlJob -Id $earlier.id | Out-Null
         }
         return (New-LinkStartedResult -JobId $earlier.id -Folder $folder -Path ([string]$earlier.state.path) -Bytes ([long]$earlier.state.sizeBytes))
     }
@@ -165,4 +165,20 @@ function Invoke-DlLinkJob {
     return @{ Status = 'completed'; Message = "Saved to $path" }
 }
 
-Register-DlCommand -Name 'link' -Function 'Invoke-DlLink' -Summary 'The file a link leads to (or just: dl <link>)' -Worker 'Invoke-DlLinkJob'
+function Invoke-DlLinkControl {
+    <#
+    .SYNOPSIS
+    dl pause and dl remove for a link job: remove deletes the unfinished .part file.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Job,
+        [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
+    )
+
+    if ($Action -eq 'remove') {
+        Remove-Item -LiteralPath "$([string]$Job.state.path).part" -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Register-DlCommand -Name 'link' -Function 'Invoke-DlLink' -Summary 'The file a link leads to (or just: dl <link>)' -Worker 'Invoke-DlLinkJob' -Control 'Invoke-DlLinkControl'

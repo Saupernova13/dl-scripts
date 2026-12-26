@@ -208,3 +208,40 @@ Describe 'Invoke-DlComicsJob' {
         $record.pid | Should -Be $PID
     }
 }
+
+Describe 'Invoke-DlComicsControl' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        foreach ($name in 'a.cbz.part', 'b.cbz.part', 'c.cbz.part', 'done.cbz', 'other.cbz.part') {
+            [System.IO.File]::WriteAllBytes((Join-Path $script:Root $name), [byte[]](1))
+        }
+        New-Item -ItemType Directory -Path (Join-Path $script:Root '.unpack') | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $script:Root '.unpack/x.jpg'), [byte[]](1))
+        $items = @(
+            [pscustomobject]@{ status = 'failed'; fileName = 'a.cbz' },
+            [pscustomobject]@{ status = 'pending'; fileName = 'b.cbz' },
+            [pscustomobject]@{ status = 'pending'; fileName = '' },
+            [pscustomobject]@{ status = 'done'; fileName = 'done.cbz' }
+        )
+        $script:Job = [pscustomobject]@{ destination = $script:Root; state = [pscustomobject]@{ items = $items } }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'removes the .part of items not done and the .unpack folder, keeping finished files' {
+        InModuleScope DlScripts -Parameters @{ Job = $script:Job } { Invoke-DlComicsControl -Job $Job -Action remove }
+        Test-Path (Join-Path $script:Root 'a.cbz.part') | Should -BeFalse
+        Test-Path (Join-Path $script:Root 'b.cbz.part') | Should -BeFalse
+        Test-Path (Join-Path $script:Root '.unpack') | Should -BeFalse
+        Test-Path (Join-Path $script:Root 'done.cbz') | Should -BeTrue
+        Test-Path (Join-Path $script:Root 'c.cbz.part') | Should -BeTrue
+        Test-Path (Join-Path $script:Root 'other.cbz.part') | Should -BeTrue
+    }
+
+    It 'deletes nothing for check and pause' {
+        foreach ($action in 'check', 'pause') {
+            InModuleScope DlScripts -Parameters @{ Job = $script:Job; Action = $action } { Invoke-DlComicsControl -Job $Job -Action $Action }
+        }
+        Test-Path (Join-Path $script:Root 'a.cbz.part') | Should -BeTrue
+        Test-Path (Join-Path $script:Root '.unpack') | Should -BeTrue
+    }
+}

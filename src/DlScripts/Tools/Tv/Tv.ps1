@@ -260,4 +260,31 @@ function Invoke-DlTv {
     return (Start-TvTorrent -Plan $plan -Candidate $choice -Root $root)
 }
 
-Register-DlCommand -Name 'tv' -Function 'Invoke-DlTv' -Summary 'TV shows from The Pirate Bay and KissKH' -Worker 'Invoke-DlTvJob'
+function Invoke-DlTvControl {
+    <#
+    .SYNOPSIS
+    dl pause and dl remove for a tv job: remove deletes the partial downloads of every episode not done (a finished .ts stays).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Job,
+        [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
+    )
+
+    if ($Action -ne 'remove' -or -not (Test-Path -LiteralPath $Job.destination -PathType Container)) {
+        return
+    }
+    $files = @(Get-ChildItem -LiteralPath $Job.destination -File -Force)
+    foreach ($item in @($Job.state.items | Where-Object { $_.status -ne 'done' })) {
+        $stem = Get-TvEpisodeStem -Title $Job.state.show -Number $item.number
+        # Literal prefixes: episode names hold brackets, which wildcards would read as patterns.
+        $prefixes = @("$stem.mp4.part", "$stem.ts.part", "$stem.ts.piece")
+        foreach ($file in $files) {
+            if (@($prefixes | Where-Object { $file.Name.StartsWith($_, [System.StringComparison]::Ordinal) }).Count -gt 0) {
+                Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+Register-DlCommand -Name 'tv' -Function 'Invoke-DlTv' -Summary 'TV shows from The Pirate Bay and KissKH' -Worker 'Invoke-DlTvJob' -Control 'Invoke-DlTvControl'

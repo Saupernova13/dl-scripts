@@ -163,4 +163,24 @@ function Invoke-DlComics {
     return (Start-ComicDownload -Posts $posts -Folder $folder -Series $series)
 }
 
-Register-DlCommand -Name 'comics' -Function 'Invoke-DlComics' -Summary 'Western comics from GetComics' -Worker 'Invoke-DlComicsJob'
+function Invoke-DlComicsControl {
+    <#
+    .SYNOPSIS
+    dl pause and dl remove for a comics job: remove deletes the .part files of items not done and the .unpack folder.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Job,
+        [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
+    )
+
+    if ($Action -ne 'remove') {
+        return
+    }
+    foreach ($item in @($Job.state.items | Where-Object { $_.status -ne 'done' -and $_.fileName })) {
+        Remove-Item -LiteralPath (Join-Path $Job.destination "$($item.fileName).part") -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath (Join-Path $Job.destination '.unpack') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Register-DlCommand -Name 'comics' -Function 'Invoke-DlComics' -Summary 'Western comics from GetComics' -Worker 'Invoke-DlComicsJob' -Control 'Invoke-DlComicsControl'

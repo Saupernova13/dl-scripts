@@ -132,3 +132,39 @@ Describe 'Invoke-DlMangaJob' {
         $record.message | Should -Be "1 chapters in $($script:Folder)"
     }
 }
+
+Describe 'Invoke-DlMangaControl' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Items = @((New-Item2 'C1' '1' 'Ch 1' 'done'), (New-Item2 'C2' '2' 'Ch 2'), (New-Item2 'C3' '' 'Special: Extra'))
+        $script:Job = [pscustomobject]@{ destination = $script:Root; state = [pscustomobject]@{ seriesName = 'Omniscient Reader'; items = $script:Items } }
+        $script:Path = {
+            param($Item)
+            InModuleScope DlScripts -Parameters @{ Job = $script:Job; Item = $Item } {
+                Get-MangaChapterPath -Folder $Job.destination -Series $Job.state.seriesName -Chapter (ConvertTo-MangaChapter -Item $Item)
+            }
+        }
+        foreach ($item in $script:Items) {
+            $path = & $script:Path $item
+            New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+            [System.IO.File]::WriteAllBytes("$path.part", [byte[]](1))
+        }
+        [System.IO.File]::WriteAllBytes((& $script:Path $script:Items[0]), [byte[]](1))
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'removes the .cbz.part of chapters not done, specials included, and keeps every .cbz' {
+        InModuleScope DlScripts -Parameters @{ Job = $script:Job } { Invoke-DlMangaControl -Job $Job -Action remove }
+        Test-Path -LiteralPath ((& $script:Path $script:Items[1]) + '.part') | Should -BeFalse
+        Test-Path -LiteralPath ((& $script:Path $script:Items[2]) + '.part') | Should -BeFalse
+        Test-Path -LiteralPath ((& $script:Path $script:Items[0]) + '.part') | Should -BeTrue
+        Test-Path -LiteralPath (& $script:Path $script:Items[0]) | Should -BeTrue
+    }
+
+    It 'deletes nothing for check and pause' {
+        foreach ($action in 'check', 'pause') {
+            InModuleScope DlScripts -Parameters @{ Job = $script:Job; Action = $action } { Invoke-DlMangaControl -Job $Job -Action $Action }
+        }
+        Test-Path -LiteralPath ((& $script:Path $script:Items[1]) + '.part') | Should -BeTrue
+    }
+}
