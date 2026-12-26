@@ -25,7 +25,9 @@ shape (`unit`, `done`, `total`, `speedBps`, `etaSec`, `current`).
 - `orphaned` is derived on read from a dead or reused `pid`, never stored.
 - One detached-worker starter in Core, used by every tool.
 - One worker entry: `dl resume <id>` looks up the job's `tool` in the command registry and runs its
-  worker. Workers skip finished work, so a resume is always safe.
+  worker. Workers skip finished work, so a resume is always safe. (Changed by
+  [0013](0013-pause-and-remove.md): the entry is now the hidden `dl worker <id>`, and `dl resume <id>` starts it
+  detached.)
 - The watchdog reads one folder and resumes any job with one command, with no list of tools.
 
 ## Consequences

@@ -17,3 +17,4 @@ Records are never edited after they are accepted; a later record supersedes an e
 | [0010](0010-powershell-and-dotnet-only.md) | PowerShell and .NET only; C# for hot paths |
 | [0011](0011-tests-and-lint.md) | One test runner, shared helpers, PSScriptAnalyzer |
 | [0012](0012-list-then-pick.md) | No prompts: `--list` shows candidates, `--pick` chooses one |
+| [0013](0013-pause-and-remove.md) | Pause and remove stop the worker process; `paused` is stored |
