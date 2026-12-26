@@ -194,7 +194,7 @@ so existing scripts and habits keep running.
 - **qBittorrent** with the Web UI enabled, for `dl anime`, `dl game`, `dl movie`,
   `dl tv`'s torrent path, `dl manga`'s volume path and `dl rom`'s torrent sources (the PS2 archive and Telegram). `qbittorrent.url` is optional: left blank, the Web UI port is read from qBittorrent's own settings (native or Flatpak), then `http://localhost:8080`. There is no login support, so enable "Bypass authentication for clients on localhost" in qBittorrent's Web UI options).
 - **ffmpeg** (with ffprobe), required by `dl subs` to check subtitle timing against the audio; optional for `dl tv` to remux KissKH HLS streams to `.mp4` (without it they stay `.ts`).
-- **7-Zip**, for `dl rom` to unpack archives.
+- **7-Zip**, for `dl rom` and `dl comics` to unpack archives. On Fedora and Bazzite also **unrar**, because their 7-Zip cannot open rar.
 
 Optional for `dl rom`: Steam ROM Manager (the Steam step) and, for Telegram, an API id and hash
 (`dl credential set telegram`, then `dl telegram login --phone +<number>`). See [`docs/tools/rom.md`](docs/tools/rom.md).

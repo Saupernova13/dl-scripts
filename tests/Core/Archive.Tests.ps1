@@ -217,10 +217,26 @@ Describe 'Expand-DlArchive' {
         Get-Content -LiteralPath (Join-Path $script:Root 'out/d/a.txt') -Raw | Should -Be 'hello'
     }
 
-    It 'names 7-Zip failure when the archive is damaged' -Skip:(-not $have7z) {
+    It 'names the tool that failed when the archive is damaged' -Skip:(-not $have7z) {
         $bad = Join-Path $script:Root 'bad.rar'
         [System.IO.File]::WriteAllBytes($bad, [byte[]](@(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07) + @(7) * 40))
-        { Expand-DlArchive -Path $bad -Destination (Join-Path $script:Root 'out') } | Should -Throw '7z exited with code*'
+        { Expand-DlArchive -Path $bad -Destination (Join-Path $script:Root 'out') } | Should -Throw '* exited with code*'
+    }
+
+    It 'gives a rar to unrar where it is on PATH, and a zip still to 7-Zip' {
+        Mock -ModuleName DlScripts Get-Command { [pscustomobject]@{ Source = '/usr/bin/unrar' } } -ParameterFilter { $Name -eq 'unrar' }
+        Mock -ModuleName DlScripts Find-DlNativeTool { "/usr/bin/$Name" }
+        Mock -ModuleName DlScripts Invoke-DlNativeTool { [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' } }
+        $out = Join-Path $script:Root 'out'
+        $rar = Join-Path $PSScriptRoot '../fixtures/archives/game.part1.rar'
+        $zip = Join-Path $script:Root 'a.zip'
+        New-DlTestZip -Path $zip -Entries @{ 'a.txt' = 'x' }
+        Expand-DlArchive -Path $rar -Destination $out
+        Expand-DlArchive -Path $zip -Destination $out
+        Should -Invoke -ModuleName DlScripts Invoke-DlNativeTool -Times 1 -Exactly -ParameterFilter {
+            $Path -eq '/usr/bin/unrar' -and $ArgumentList[-2] -eq $rar -and $ArgumentList[-1] -eq ($out + [System.IO.Path]::DirectorySeparatorChar)
+        }
+        Should -Invoke -ModuleName DlScripts Invoke-DlNativeTool -Times 1 -Exactly -ParameterFilter { $Path -eq '/usr/bin/7z' }
     }
 
     It 'throws for a file that is not an archive' {
