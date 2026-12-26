@@ -195,12 +195,13 @@ function Get-DlProcessStartTime {
 
 function Get-DlUnclaimedStatus {
     # A job no worker has claimed (pid 0) stays pending for a grace period, then its spawn is
-    # presumed lost (the start failed or the PC went down) and it is orphaned.
+    # presumed lost (the start failed or the PC went down) and it is orphaned. The grace runs from the
+    # last save, so a job resumed long after it was created is pending while its worker starts.
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)]$Job)
 
-    $age = (Get-DlUtcNow) - (ConvertTo-DlUtcDate -Value $Job.createdAt)
+    $age = (Get-DlUtcNow) - (ConvertTo-DlUtcDate -Value $Job.updatedAt)
     if ($age.TotalSeconds -gt $script:DL_JOB_SPAWN_GRACE_SEC) {
         return 'orphaned'
     }
@@ -295,7 +296,7 @@ function Remove-DlJobFile {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Id)
 
-    foreach ($path in @((Get-DlJobPath -Id $Id), (Get-DlJobLogPath -Id $Id))) {
+    foreach ($path in @((Get-DlJobPath -Id $Id), (Get-DlJobLogPath -Id $Id), "$(Get-DlJobPath -Id $Id).tmp")) {
         try {
             Remove-Item -LiteralPath $path -Force -ErrorAction Stop
         } catch [System.Management.Automation.ItemNotFoundException] {

@@ -133,6 +133,27 @@ $ dl status a3f9c21b8e04
   Progress:   [########............] 41%
 ```
 
+## Pause, resume and remove
+
+`dl pause`, `dl resume` and `dl remove` work on every download `dl` starts: a background job, or a torrent in
+qBittorrent (and on anything else in qBittorrent). Name it by its id (`dl jobs` shows job ids; a torrent's
+id is the first 12 characters of its hash) or by some words of its name.
+
+```
+dl pause a3f9c21b8e04          # stops the worker; what it has downloaded stays
+dl resume a3f9c21b8e04         # starts the worker again in the background and returns at once
+dl remove "gran turismo"       # stops it and deletes its unfinished files; finished files stay
+dl remove 7c1d09ab42ef --files # a torrent only, by id: also deletes its finished files
+```
+
+- When a name matches more than one download, nothing is changed. The matches are listed with their ids; repeat
+  the command with one id. A name matches when every word of it is a whole word of the title.
+- `dl pause` on a job stops its worker process. The job is stored as `paused` and is never cleaned up or expired.
+  `dl resume` also continues a failed or orphaned job and a stopped torrent.
+- `dl remove` keeps every finished file. `--files` is the only way to delete finished files, it only works
+  with an id and only for a torrent, and it is permanent.
+- A ROM that is being put in place or added to Steam cannot be paused or removed; wait a minute and try again.
+
 **No command prompts you.** Use `--list` to see the numbered options and `--pick <n>` to take one.
 Without them, they choose the best match and continue. A run with no console
 attached never stops to ask a question. It fails with an explanation instead.
@@ -403,11 +424,17 @@ low-seeder fallback, but only on an exact title match.
 |---|---|
 | `pending` | It is starting. |
 | `running` | `dl rom`: run `dl status <id> --json` and give the job's `progress` and `current` file. `dl tv`: run `dl status <id> --json` and give the job's `progress` (done and total bytes, speed, ETA) and `current` episode. `dl manga`: run `dl status <id> --json` and give the job's `progress` (chapters done and total) and `current` chapter. `dl comics`: run `dl status <id> --json` and give the job's `progress` (done and total bytes, speed, ETA) and `current` file. |
+| `paused` | Someone paused it. Nothing is running. Offer `dl resume <id>`. |
 | `completed` | It finished. |
 | `failed` | Read the `message` field and say why. |
 | `orphaned` | The worker died. Nothing is running. Offer to run it again. |
 
 If a job is `failed` or `orphaned`, do not keep checking it.
+
+To stop a download the user no longer wants, use `dl pause <id>` (keeps it) or `dl remove <id>` (deletes its
+unfinished files). Never kill a worker process or delete job files by hand. With several matches nothing
+changes, so pick an id from the list. Use `--files` only when the user asked for the finished files of a
+torrent to be deleted: that is permanent.
 
 ## File layout
 
@@ -430,8 +457,9 @@ A tool that hands work to a worker returns a `started` result and registers the 
 (`~/.local/share/dlScripts/jobs/` on Linux); read the JSON directly if `dl status <id> --json` is
 inconvenient. The worker is started detached (a hidden process on Windows, `systemd-run --user` on
 Linux) with stdin closed, so a stray prompt fails fast instead of blocking forever, and the
-caller's terminal never stays tied to a download that runs for hours. `dl resume <id>` re-runs a
-failed or orphaned job. Details: `docs/job-store.md`.
+caller's terminal never stays tied to a download that runs for hours. `dl pause <id>` stops the
+worker and `dl resume <id>` starts a new one detached and returns at once (it re-runs a paused, failed or
+orphaned job); the detached worker is the hidden command `dl worker <id>`. Details: `docs/job-store.md`.
 
 ## When editing scripts
 

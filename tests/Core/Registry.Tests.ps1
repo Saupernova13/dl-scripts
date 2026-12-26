@@ -6,11 +6,12 @@ BeforeAll {
 Describe 'Registry' {
     It 'registers a command and finds it by name' {
         $command = InModuleScope DlScripts {
-            Register-DlCommand -Name 'regtest' -Function 'Invoke-RegTest' -Summary 'A test' -Worker 'Invoke-RegTestJob'
+            Register-DlCommand -Name 'regtest' -Function 'Invoke-RegTest' -Summary 'A test' -Worker 'Invoke-RegTestJob' -Control 'Invoke-RegTestControl'
             Get-DlCommand -Name 'regtest'
         }
         $command.Function | Should -Be 'Invoke-RegTest'
         $command.Worker | Should -Be 'Invoke-RegTestJob'
+        $command.Control | Should -Be 'Invoke-RegTestControl'
         $command.Summary | Should -Be 'A test'
         $command.Hidden | Should -BeFalse
     }

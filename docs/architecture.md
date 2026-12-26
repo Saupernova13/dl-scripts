@@ -26,8 +26,8 @@ src/DlScripts/
   Core/                   talks to no external service and knows no tool
   Clients/                one file (or folder) per external service
   Tools/                  one file (or folder) per command
-    Shared/               helpers several commands use (destination choice, torrent hand-off)
-    Builtin/              jobs, status, resume, config, credential, clean
+    Shared/               helpers several commands use (destination choice, torrent hand-off, finding a download to pause or remove)
+    Builtin/              jobs, status, pause, resume, remove, worker, config, credential, clean
   Cli/                    argument parsing, help, dispatch, rendering
   Native/                 C# sources compiled on first use
 tests/
@@ -83,9 +83,9 @@ layer to its left, or when a client calls config, job or destination functions.
 | HttpLength | `Core/HttpLength.ps1` | The length of a remote file without downloading it (HEAD, then a one-byte Range) |
 | HttpFileInfo | `Core/HttpFileInfo.ps1` | The name, size and type of the file a link leads to, from one GET that stops at the headers |
 | Hls | `Core/Hls.ps1`, `Core/HlsDownload.ps1` | HLS as a protocol: master and media playlists, byte ranges, AES-128 segments, saving a stream through a `.part` file on the HTTP engine, the ffmpeg remux to `.mp4` |
-| Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers |
+| Process | `Core/Process.ps1` | Finding native tools (ffmpeg, 7-Zip), running them, starting detached workers, stopping a process tree after checking its command line |
 | JobStore | `Core/JobStore.ps1` | Job files: paths, read, atomic save, create, list, orphan detection, retention, log tail |
-| JobRunner | `Core/JobRunner.ps1` | Progress, speed and ETA, completion, starting and running a worker |
+| JobRunner | `Core/JobRunner.ps1` | Progress, speed and ETA, completion, starting and running a worker, and pausing, resuming and removing a job |
 | Results | `Core/Results.ps1` | Result objects and their status vocabulary |
 | Registry | `Core/Registry.ps1` | `Register-DlCommand`, `Register-DlConfigDefaults` and `Register-DlCleaner`: how commands, workers, config defaults and what `dl clean` may remove plug in |
 | Bencode | `Core/Bencode.ps1` | Decoding `.torrent` files |
@@ -112,7 +112,7 @@ Destination choice is not Core, because it asks the drive registry: it is
 | WeebCentral | `Clients/WeebCentral.ps1` | weebcentral.com search, series pages, chapter lists and page images |
 | RetroGameTalk | `Clients/RetroGameTalk.ps1` | The Repo at retrogametalk.com: platform categories, search results, a game page's download links (the WordPress nonce and cookie jar included) |
 | Telegram | `Clients/Telegram/` | A native MTProto user-account client on .NET alone: TL schema and codec, crypto (`TgNative.cs`), handshake, transport, login, session file, messages and downloads. Takes the API id and hash as parameters |
-| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent (a link, or a .torrent file uploaded as multipart), listing torrents and files, selecting files, starting and removing, and finding the Web UI port. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
+| QBittorrent | `Clients/QBittorrent.ps1` | The user's qBittorrent Web API: adding a torrent (a link, or a .torrent file uploaded as multipart), listing torrents and files, selecting files, starting, stopping and removing, and finding the Web UI port. Tools reach it through `Tools/Shared/Torrent.ps1` (`Add-DlTorrent`), which owns the `qbittorrent.url` config |
 
 ## How a command plugs in
 
@@ -121,10 +121,11 @@ Every command file ends with its registrations:
 ```powershell
 Register-DlConfigDefaults -Section 'comics' -Values @{ minSeeds = 0 }
 Register-DlCommand -Name 'comics' -Function 'Invoke-DlComics' -Summary 'Western comics from GetComics' `
-    -Worker 'Invoke-DlComicsJob'
+    -Worker 'Invoke-DlComicsJob' -Control 'Invoke-DlComicsControl'
 ```
 
-`-Hidden` keeps a command out of `dl help` (`resume` is hidden).
+`-Hidden` keeps a command out of `dl help` (`worker` is hidden). `-Control` names the function `dl pause`
+and `dl remove` call for the tool's jobs (see Jobs below).
 
 The CLI builds its command list, help and flags from the registry, and the job runner finds a job's
 worker there. Adding a tool means adding its file; no other file changes (open/closed).
@@ -139,7 +140,11 @@ dl steam-sync                   add queued and new ROMs to Steam (Steam ROM Mana
 dl clean [--list] [--all]       remove what tools leave behind (each tool registers a cleaner)
 dl jobs                         every background job, newest first
 dl status <jobId>               one job
-dl resume <jobId>               rerun a job's worker (the watchdog uses this)
+dl pause <id or name>           stop a download without losing what it has (a job or a torrent)
+dl resume <id or name>          continue a paused, failed or orphaned download; starts the worker detached
+                                and returns at once (the watchdog uses this with a job id)
+dl remove <id or name> [--files]
+                                stop a download and delete its unfinished files; finished files stay
 dl config [--init]              show the effective config, or write a starter file
 dl credential set <name>        store a login or API key
 dl help [command]
@@ -163,6 +168,8 @@ stdout carries the result and nothing else. stderr carries logs and progress
 | `started` | a background job is running | `jobId`, `destination` | 0 |
 | `listed` | `--list`: nothing downloaded ([ADR 0012](adr/0012-list-then-pick.md)) | `items` | 0 |
 | `upToDate` | nothing new to fetch | `destination` | 0 |
+| `paused` | `dl pause`: the download is stopped | `jobId` or `torrentId`, `destination` | 0 |
+| `removed` | `dl remove`: the download is gone | `jobId` or `torrentId`, `destination` | 0 |
 | `notFound` | no match | | 2 |
 | `failed` | an error stopped the command | `error` | 1 |
 
@@ -177,10 +184,16 @@ Long downloads run as detached workers. All tools share one store, `<data root>/
 
 - Only the worker writes a job after it is created, and every write is atomic (temp file, then
   replace). Readers never write: `orphaned` is derived from a dead `pid` when a job is read.
-- Every job is resumable. `dl resume <id>` reruns the tool's worker, which skips finished work.
+- Every job is resumable. `dl resume <id>` starts a detached `dl worker <id>`, which runs the tool's worker; the
+  worker skips finished work. `resume` returns at once with `started`.
+- `dl pause` stops the worker process (checking first that its command line holds the job id, so a shell or a
+  reused pid is never killed) and stores the job as `paused`. `dl remove` stops it, deletes the tool's unfinished
+  pieces and then the job files. Each tool registers a `-Control` function for its own pieces
+  ([ADR 0013](adr/0013-pause-and-remove.md)).
+- Pause, resume and remove also work on torrents in qBittorrent, with or without a job (`Tools/Shared/Download.ps1`).
 - Finished jobs older than `jobs.keepDays` are deleted when a new job starts.
 - A worker's output is discarded; its log is `<id>.log`, written by the worker itself. A job no worker has
-  claimed (`pending`, pid 0) is orphaned once it is older than 120 seconds: the spawn was lost.
+  claimed (`pending`, pid 0) is orphaned once it was last saved more than 120 seconds ago: the spawn was lost.
 
 ## Config
 

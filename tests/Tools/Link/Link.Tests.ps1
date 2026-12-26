@@ -137,6 +137,19 @@ Describe 'dl link' {
         Should -Invoke -ModuleName DlScripts Start-DlJob -Times 2 -Exactly
         @(Get-ChildItem -LiteralPath $script:Folder).Count | Should -Be 1
     }
+
+    It 'resumes a paused job for the same link through Resume-DlJob' {
+        $first = Invoke-Link 'http://x/tool.zip' $script:Folder
+        InModuleScope DlScripts -Parameters @{ Id = $first.jobId } {
+            $job = Get-DlJobRecord -Id $Id
+            $job.status = 'paused'
+            Save-DlJob -Job $job
+        }
+        $again = Invoke-Link 'http://x/tool.zip' $script:Folder
+        $again.jobId | Should -Be $first.jobId
+        (InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { (Get-DlJobRecord -Id $Id).status }) | Should -Be 'pending'
+        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 2 -Exactly
+    }
 }
 
 Describe 'Invoke-DlLinkJob' {
@@ -198,5 +211,33 @@ Describe 'Invoke-DlLinkJob' {
         $run.Outcome.Status | Should -Be 'completed'
         [System.IO.File]::ReadAllBytes($script:Path) | Should -Be $script:Payload
         $script:Handler.GetRequests()[0].Range | Should -Be 'bytes=2000-'
+    }
+}
+
+Describe 'Invoke-DlLinkControl' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Path = Join-Path $script:Root 'tool.zip'
+        [System.IO.File]::WriteAllBytes("$script:Path.part", [byte[]](1, 2))
+        [System.IO.File]::WriteAllBytes($script:Path, [byte[]](3))
+        $script:Job = [pscustomobject]@{ state = [pscustomobject]@{ path = $script:Path } }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'removes the .part and keeps a finished file' {
+        InModuleScope DlScripts -Parameters @{ Job = $script:Job } { Invoke-DlLinkControl -Job $Job -Action remove }
+        Test-Path -LiteralPath "$script:Path.part" | Should -BeFalse
+        Test-Path -LiteralPath $script:Path | Should -BeTrue
+    }
+
+    It 'leaves the .part alone for check and pause' {
+        foreach ($action in 'check', 'pause') {
+            InModuleScope DlScripts -Parameters @{ Job = $script:Job; Action = $action } { Invoke-DlLinkControl -Job $Job -Action $Action }
+        }
+        Test-Path -LiteralPath "$script:Path.part" | Should -BeTrue
+    }
+
+    It 'is the control function the link command registers' {
+        (InModuleScope DlScripts { (Get-DlCommand -Name 'link').Control }) | Should -Be 'Invoke-DlLinkControl'
     }
 }

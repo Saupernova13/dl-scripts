@@ -91,4 +91,17 @@ Describe 'Invoke-DlClean' {
             (Get-DlJobPath -Id $Done) | Should -Not -Exist
         }
     }
+
+    It 'never lists a paused job, however old, even with --all' {
+        $paused = InModuleScope DlScripts {
+            Mock Get-DlCleanerList { @() }
+            $job = New-DlJob -Tool 'tv' -Title 'Paused' -Destination 'd' -Unit items -Total 1
+            $job.status = 'paused'
+            Save-DlJob -Job $job
+            $result = Invoke-DlClean -All
+            [pscustomobject]@{ Result = $result; Id = $job.id }
+        }
+        $paused.Result.message | Should -Be 'Nothing to clean.'
+        InModuleScope DlScripts -Parameters @{ Id = $paused.Id } { (Get-DlJobPath -Id $Id) | Should -Exist }
+    }
 }

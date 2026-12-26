@@ -97,3 +97,89 @@ Describe 'Shell quoting for the Linux starter' {
         (InModuleScope DlScripts { ConvertTo-DlShellQuote -Value "it's here" }) | Should -Be "'it'\''s here'"
     }
 }
+
+Describe 'Stop-DlProcessTree' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        $script:Sleepers = @()
+        $script:Sleep = {
+            param($Marker)
+            $script = Join-Path $script:Root "sleep-$Marker.ps1"
+            [System.IO.File]::WriteAllText($script, 'Start-Sleep -Seconds 120')
+            $info = New-Object System.Diagnostics.ProcessStartInfo
+            $info.FileName = InModuleScope DlScripts { Get-DlPowerShellPath }
+            $info.Arguments = "-NoProfile -File `"$script`" $Marker"
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $process = [System.Diagnostics.Process]::Start($info)
+            $script:Sleepers += $process
+            return $process
+        }
+    }
+    AfterEach {
+        foreach ($process in $script:Sleepers) {
+            if (-not $process.HasExited) { $process.Kill() }
+            $process.Dispose()
+        }
+        Remove-DlTestRoot -Root $script:Root
+    }
+
+    It 'stops a real process whose command line holds the text, and waits until it is gone' {
+        $process = & $script:Sleep 'dlstopmarker1'
+        Start-Sleep -Milliseconds 500
+        InModuleScope DlScripts -Parameters @{ Id = $process.Id } { Stop-DlProcessTree -ProcessId $Id -CommandText 'dlstopmarker1' }
+        $process.WaitForExit(2000) | Should -BeTrue
+    }
+
+    It 'stops nothing when the command line does not hold the text' {
+        $process = & $script:Sleep 'dlstopmarker2'
+        Start-Sleep -Milliseconds 500
+        { InModuleScope DlScripts -Parameters @{ Id = $process.Id } { Stop-DlProcessTree -ProcessId $Id -CommandText 'some-other-job' } } |
+            Should -Throw '*not the worker*'
+        $process.HasExited | Should -BeFalse
+    }
+
+    It 'never stops its own process, even when the text matches' {
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId $PID -CommandText 'powershell' } } | Should -Throw '*this process*'
+    }
+
+    It 'treats a process that is already gone as success' {
+        Mock -ModuleName DlScripts Test-DlProcessAlive { $false }
+        Mock -ModuleName DlScripts Get-DlProcessCommandLine { throw 'must not be read' }
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'x' } } | Should -Not -Throw
+    }
+
+    It 'treats a process that exits before its command line is read as success' {
+        $script:Reads = 0
+        Mock -ModuleName DlScripts Test-DlProcessAlive { $script:Reads++; $script:Reads -eq 1 }
+        Mock -ModuleName DlScripts Get-DlProcessCommandLine { '' }
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'x' } } | Should -Not -Throw
+    }
+
+    It 'refuses a live process whose command line cannot be read' {
+        Mock -ModuleName DlScripts Test-DlProcessAlive { $true }
+        Mock -ModuleName DlScripts Get-DlProcessCommandLine { '' }
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'x' } } | Should -Throw '*not the worker*'
+    }
+
+    It 'throws when the process is still there after the wait' {
+        Mock -ModuleName DlScripts Test-DlProcessAlive { $true }
+        Mock -ModuleName DlScripts Get-DlProcessCommandLine { 'powershell -File dl.ps1 worker abc123' }
+        Mock -ModuleName DlScripts Invoke-DlNativeTool { }
+        Mock -ModuleName DlScripts Get-Process { [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name Kill -Value { param($tree) } -PassThru }
+        { InModuleScope DlScripts { Stop-DlProcessTree -ProcessId 999999 -CommandText 'abc123' } } | Should -Throw '*still running*'
+    }
+}
+
+Describe 'Test-DlPathInside' {
+    It 'is true only for a path strictly inside the folder' {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) 'save'
+        $check = { param($Path, $Folder) InModuleScope DlScripts -Parameters @{ Path = $Path; Folder = $Folder } { Test-DlPathInside -Path $Path -Root $Folder } }
+        & $check (Join-Path (Join-Path $root 'torrent') 'file.bin') $root | Should -BeTrue
+        & $check (Join-Path $root 'file.bin') ($root + [System.IO.Path]::DirectorySeparatorChar) | Should -BeTrue
+        & $check $root $root | Should -BeFalse
+        & $check (Join-Path $root '..\other\file.bin') $root | Should -BeFalse
+        & $check "${root}d$([System.IO.Path]::DirectorySeparatorChar)file.bin" $root | Should -BeFalse
+    }
+}

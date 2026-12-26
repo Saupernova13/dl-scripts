@@ -273,6 +273,28 @@ function Set-QBittorrentSingleFile {
             -Form @{ hash = $Hash; id = "$TargetIndex"; priority = '1' })
 }
 
+function Invoke-QBittorrentTorrentAction {
+    # Tries each endpoint in turn (qBittorrent 5.x renamed pause and resume to stop and start) until one answers.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$BaseUrl,
+        [Parameter(Mandatory)][string]$Hash,
+        [Parameter(Mandatory)][string[]]$Endpoint,
+        [Parameter(Mandatory)][string]$Verb,
+        $Session
+    )
+
+    foreach ($path in $Endpoint) {
+        try {
+            [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path $path -Method POST -Session $Session -Form @{ hashes = $Hash })
+            return
+        } catch {
+            Write-DlLog -Level DEBUG -Message "qBittorrent $path failed: $($_.Exception.Message)"
+        }
+    }
+    throw "qBittorrent would not $Verb torrent $Hash."
+}
+
 function Start-QBittorrentTorrent {
     <#
     .SYNOPSIS
@@ -281,15 +303,18 @@ function Start-QBittorrentTorrent {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$Hash, $Session)
 
-    foreach ($endpoint in '/api/v2/torrents/start', '/api/v2/torrents/resume') {
-        try {
-            [void](Invoke-QBittorrentApi -BaseUrl $BaseUrl -Path $endpoint -Method POST -Session $Session -Form @{ hashes = $Hash })
-            return
-        } catch {
-            Write-DlLog -Level DEBUG -Message "qBittorrent $endpoint failed: $($_.Exception.Message)"
-        }
-    }
-    throw "qBittorrent would not start torrent $Hash."
+    Invoke-QBittorrentTorrentAction -BaseUrl $BaseUrl -Hash $Hash -Session $Session -Verb 'start' -Endpoint '/api/v2/torrents/start', '/api/v2/torrents/resume'
+}
+
+function Stop-QBittorrentTorrent {
+    <#
+    .SYNOPSIS
+    Stops a torrent: /torrents/stop (5.x), else /torrents/pause (4.x).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BaseUrl, [Parameter(Mandatory)][string]$Hash, $Session)
+
+    Invoke-QBittorrentTorrentAction -BaseUrl $BaseUrl -Hash $Hash -Session $Session -Verb 'stop' -Endpoint '/api/v2/torrents/stop', '/api/v2/torrents/pause'
 }
 
 function Remove-QBittorrentTorrent {

@@ -142,6 +142,27 @@ Describe 'qBittorrent session and torrent control' {
         { InModuleScope DlScripts { Set-QBittorrentSingleFile -BaseUrl 'http://localhost:8080' -Hash 'abc' -FileCount 2 -TargetIndex 5 } } | Should -Throw '*outside*'
     }
 
+    It 'stops a torrent with /torrents/stop' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Text ''))
+        InModuleScope DlScripts { Stop-QBittorrentTorrent -BaseUrl 'http://localhost:8080' -Hash 'abc' }
+        $request = $script:Handler.GetRequests()[-1]
+        $request.Uri | Should -Be 'http://localhost:8080/api/v2/torrents/stop'
+        $request.Body | Should -Match 'hashes=abc'
+    }
+
+    It 'falls back from stop to pause for qBittorrent 4.x' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Status 404 -Text 'nope'))
+        $script:Handler.Enqueue((New-DlFakeResponse -Text ''))
+        InModuleScope DlScripts { Stop-QBittorrentTorrent -BaseUrl 'http://localhost:8080' -Hash 'abc' }
+        $script:Handler.GetRequests()[-1].Uri | Should -Be 'http://localhost:8080/api/v2/torrents/pause'
+    }
+
+    It 'throws when neither stop endpoint answers' {
+        $script:Handler.Enqueue((New-DlFakeResponse -Status 404 -Text 'nope'))
+        $script:Handler.Enqueue((New-DlFakeResponse -Status 404 -Text 'nope'))
+        { InModuleScope DlScripts { Stop-QBittorrentTorrent -BaseUrl 'http://localhost:8080' -Hash 'abc' } } | Should -Throw '*would not stop torrent abc*'
+    }
+
     It 'falls back from start to resume for qBittorrent 4.x' {
         $script:Handler.Enqueue((New-DlFakeResponse -Status 404 -Text 'nope'))
         $script:Handler.Enqueue((New-DlFakeResponse -Text ''))

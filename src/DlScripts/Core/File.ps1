@@ -71,3 +71,22 @@ function Get-DlFileLength {
     }
     return [long](Get-Item -LiteralPath $Path).Length
 }
+
+function Test-DlPathInside {
+    <#
+    .SYNOPSIS
+    True when -Path is strictly inside the folder -Root (not the folder itself), after resolving "." and "..".
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Root
+    )
+
+    $separators = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $folder = [System.IO.Path]::GetFullPath($Root).TrimEnd($separators) + [System.IO.Path]::DirectorySeparatorChar
+    $comparison = if (Test-DlWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $full = [System.IO.Path]::GetFullPath($Path)
+    return ($full.Length -gt $folder.Length -and $full.StartsWith($folder, $comparison))
+}

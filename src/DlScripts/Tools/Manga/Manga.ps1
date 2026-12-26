@@ -236,4 +236,25 @@ function Invoke-DlManga {
     }
 }
 
-Register-DlCommand -Name 'manga' -Function 'Invoke-DlManga' -Summary 'Manga, manhwa and manhua from Weeb Central and nyaa.si' -Worker 'Invoke-DlMangaJob'
+function Invoke-DlMangaControl {
+    <#
+    .SYNOPSIS
+    dl pause and dl remove for a manga job: remove deletes the .cbz.part of every chapter not done.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Job,
+        [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
+    )
+
+    if ($Action -ne 'remove') {
+        return
+    }
+    foreach ($item in @($Job.state.items | Where-Object { $_.status -ne 'done' })) {
+        $chapter = ConvertTo-MangaChapter -Item $item
+        $path = Get-MangaChapterPath -Folder $Job.destination -Series $Job.state.seriesName -Chapter $chapter
+        Remove-Item -LiteralPath "$path.part" -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Register-DlCommand -Name 'manga' -Function 'Invoke-DlManga' -Summary 'Manga, manhwa and manhua from Weeb Central and nyaa.si' -Worker 'Invoke-DlMangaJob' -Control 'Invoke-DlMangaControl'

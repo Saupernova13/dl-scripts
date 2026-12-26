@@ -12,7 +12,8 @@ dl telegram login --code 12345 [--password <2FA>]
 dl telegram status | logout
 dl steam-sync [--no-game-mode]              # Steam ROM Manager pass / drain of the deferred queue
 dl clean [--list] [--all]                   # also removes what dl rom leaves behind
-dl status <id> | dl jobs | dl resume <id>   # the shared job commands
+dl status <id> | dl jobs                     # the shared job commands
+dl pause <id> | dl resume <id> | dl remove <id>   # see "Pause, resume and remove" below
 ```
 
 The command never waits for a download: it returns `started` with a job id in seconds. `--list` shows the numbered
@@ -68,8 +69,8 @@ the track names inside a `.cue` or `.gdi` follow.
 ## The job
 
 `dl rom` creates a job (tool `rom`, state `kind` = `web`, `torrent` or `telegram`) and starts the worker detached. The
-worker is `Invoke-DlRomJob` (registered with the command); `dl resume <id>` re-runs a failed or orphaned job and goes
-back to waiting on the same torrent. `dl status <id>` shows progress and, for a PS2 game, the handoff line.
+worker is `Invoke-DlRomJob` (registered with the command); `dl resume <id>` re-runs a paused, failed or orphaned job (it starts the
+worker in the background and returns at once) and goes back to waiting on the same torrent. `dl status <id>` shows progress and, for a PS2 game, the handoff line.
 
 - **Web:** each link is downloaded with the module's HTTP engine (resumable) and filed by the console's rule (below).
   Done links are not fetched again on a resume. A link that cannot be installed fails the job with its name and the
@@ -132,6 +133,25 @@ When a PS2 game finishes, the job records a line for the texture tool:
 
 The serial comes from PCSX2's `GameIndex.yaml` (`rom.ps2GameIndexPath`, else auto-detected); the parsed index is
 cached in `<data root>\cache\ps2-gamedb.json`.
+
+## Pause, resume and remove
+
+`dl pause <id>` stops the worker process and stores the job as `paused`; `dl resume <id>` starts it again. Only a
+torrent the job added itself (`state.owned`) is touched: pause stops it in qBittorrent, and resume starts it again
+(the PS2 worker starts an owned torrent and the Telegram wait starts an owned stopped one). A torrent qBittorrent
+already had is never stopped or removed.
+
+`dl remove <id>` stops the worker, removes the torrent the job added together with its files (they are only staging
+data), or, when its entry is already gone, deletes the content path saved on the job if it is strictly inside the
+save path, and deletes the job's working folder. The save path itself is shared by every job of the console and is
+never deleted. Files already installed stay.
+
+Both refuse while the ROM is being put in place (the `filing` step) or added to Steam (the `steam-sync` step): stopping
+those can leave half a game in the library, Steam closed or a Steam Deck stuck in desktop mode. Wait a minute and try
+again. A job that owns a torrent also needs qBittorrent to be reachable.
+
+One leftover is possible: when a PS2 install failed, the torrent entry is already gone, so `dl remove` leaves the
+downloaded file in the staging folder. `dl clean` then offers it, because no job protects it any more.
 
 ## The Telegram account
 

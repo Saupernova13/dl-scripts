@@ -166,3 +166,40 @@ Describe 'Invoke-DlTvJob' {
         $run.Job.progress.total | Should -Be 2
     }
 }
+
+Describe 'Invoke-DlTvControl' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Folder = Join-Path $script:Root 'Bad [Buddy]'
+        New-Item -ItemType Directory -Path $script:Folder | Out-Null
+        $script:Touch = { param($Name) [System.IO.File]::WriteAllBytes((Join-Path $script:Folder $Name), [byte[]](1)); $Name }
+        $script:Control = {
+            param($Action)
+            $items = @((New-Item2 1 -Status 'done'), (New-Item2 2), (New-Item2 3))
+            $job = [pscustomobject]@{ destination = $script:Folder; state = [pscustomobject]@{ show = 'Bad [Buddy]'; items = $items } }
+            InModuleScope DlScripts -Parameters @{ Job = $job; Action = $Action } { Invoke-DlTvControl -Job $Job -Action $Action }
+        }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'removes the partial files of episodes not done and keeps every finished file' {
+        $partial = 'Bad [Buddy] S01E02.mp4.part', 'Bad [Buddy] S01E02.ts.part', 'Bad [Buddy] S01E02.ts.piece0', 'Bad [Buddy] S01E02.ts.piece3.part', 'Bad [Buddy] S01E03.mp4.part'
+        $kept = 'Bad [Buddy] S01E01.mp4', 'Bad [Buddy] S01E01.mp4.part', 'Bad [Buddy] S01E02.ts', 'Bad [Buddy] S01E02.en.srt', 'Bad [Buddy] S01E20.mp4.part', 'unrelated.part'
+        foreach ($name in @($partial) + @($kept)) { & $script:Touch $name | Out-Null }
+        & $script:Control 'remove'
+        foreach ($name in $partial) { Test-Path -LiteralPath (Join-Path $script:Folder $name) | Should -BeFalse -Because $name }
+        foreach ($name in $kept) { Test-Path -LiteralPath (Join-Path $script:Folder $name) | Should -BeTrue -Because $name }
+    }
+
+    It 'deletes nothing for check and pause' {
+        & $script:Touch 'Bad [Buddy] S01E02.mp4.part' | Out-Null
+        & $script:Control 'check'
+        & $script:Control 'pause'
+        Test-Path -LiteralPath (Join-Path $script:Folder 'Bad [Buddy] S01E02.mp4.part') | Should -BeTrue
+    }
+
+    It 'copes with a destination that does not exist' {
+        Remove-Item -LiteralPath $script:Folder -Recurse -Force
+        { & $script:Control 'remove' } | Should -Not -Throw
+    }
+}
