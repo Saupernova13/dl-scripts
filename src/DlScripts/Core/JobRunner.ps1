@@ -294,6 +294,7 @@ function Resume-DlJob {
     }
     $job.status = 'pending'
     $job.pid = 0
+    $job.message = ''
     $job.completedAt = $null
     Save-DlJob -Job $job
     [void](Start-DlJob -Job $job)

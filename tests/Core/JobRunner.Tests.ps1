@@ -286,6 +286,7 @@ Describe 'Job store' {
                     $job.status = $Status
                     $job.pid = $WorkerPid
                     $job.startedAt = Format-DlTimestamp -Date ([datetime]::UtcNow.AddMinutes(-10))
+                    $job.message = 'from last time'
                     $job.progress.speedBps = 500
                     $job.progress.etaSec = 9
                     Save-DlJob -Job $job
@@ -374,6 +375,7 @@ Describe 'Job store' {
             $stored = & $script:Record $id
             $stored.status | Should -Be 'pending'
             $stored.pid | Should -Be 0
+            $stored.message | Should -BeNullOrEmpty
             $stored.completedAt | Should -BeNullOrEmpty
             Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
         }
