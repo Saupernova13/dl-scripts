@@ -15,7 +15,10 @@ Describe 'Help' {
         $text | Should -Match 'clitest\s+A fake command'
         $text | Should -Match 'jobs\s+List every background job'
         $text | Should -Not -Match 'clitest-hidden'
-        $text | Should -Not -Match '\bresume\b'
+        $text | Should -Not -Match '\bworker\b'
+        $text | Should -Match 'pause\s+Pause a download'
+        $text | Should -Match 'resume\s+Continue a paused'
+        $text | Should -Match 'remove\s+Remove a download'
     }
 
     It 'shows the same list with no arguments and with --help' {
