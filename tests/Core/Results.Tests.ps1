@@ -27,6 +27,7 @@ Describe 'Results' {
     It 'maps every status to its exit code' -TestCases @(
         @{ Status = 'saved'; Code = 0 }, @{ Status = 'queued'; Code = 0 }, @{ Status = 'started'; Code = 0 },
         @{ Status = 'listed'; Code = 0 }, @{ Status = 'upToDate'; Code = 0 },
+        @{ Status = 'paused'; Code = 0 }, @{ Status = 'removed'; Code = 0 },
         @{ Status = 'notFound'; Code = 2 }, @{ Status = 'failed'; Code = 1 }
     ) {
         $code = InModuleScope DlScripts -Parameters @{ Status = $Status } {

@@ -2,7 +2,7 @@
 
 $script:DL_JSON_DEPTH = 10
 $script:DL_ASCII_LIMIT = 127
-$script:DL_STATUS_LABELS = @{ upToDate = 'Up to date'; notFound = 'Not found'; failed = 'Failed' }
+$script:DL_STATUS_LABELS = @{ upToDate = 'Up to date'; notFound = 'Not found'; failed = 'Failed'; paused = 'Paused'; removed = 'Removed' }
 
 function Write-DlStdout {
     <#

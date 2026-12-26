@@ -49,10 +49,12 @@ Describe 'Format-DlResult' {
         } | Should -Be @('job', '', '--- log ---', 'l1', 'l2')
     }
 
-    It 'renders upToDate, notFound and failed as one line plus the message' -TestCases @(
+    It 'renders upToDate, notFound, failed, paused and removed as one line plus the message' -TestCases @(
         @{ Status = 'upToDate'; Label = 'Up to date' }
         @{ Status = 'notFound'; Label = 'Not found' }
         @{ Status = 'failed'; Label = 'Failed' }
+        @{ Status = 'paused'; Label = 'Paused' }
+        @{ Status = 'removed'; Label = 'Removed' }
     ) {
         $lines = InModuleScope DlScripts -Parameters @{ Status = $Status } {
             Format-DlResult -Result (New-DlResult -Tool 't' -Status $Status -Title 'Thing' -Message 'because')

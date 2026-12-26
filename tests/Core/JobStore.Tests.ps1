@@ -184,6 +184,27 @@ Describe 'Job store' {
             (InModuleScope DlScripts -Parameters @{ Id = $id } { (Get-DlJob -Id $Id).effectiveStatus }) | Should -Be $Expected
         }
 
+        It 'measures the spawn grace from the last save, not from creation' {
+            $id = InModuleScope DlScripts { (New-DlJob -Tool 'a' -Title 't' -Destination 'd' -Unit items).id }
+            $clock.Now = $clock.Now.AddDays(3)
+            (InModuleScope DlScripts -Parameters @{ Id = $id } { (Get-DlJob -Id $Id).effectiveStatus }) | Should -Be 'orphaned'
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Save-DlJob -Job (Get-DlJobRecord -Id $Id) }
+            $clock.Now = $clock.Now.AddSeconds(30)
+            (InModuleScope DlScripts -Parameters @{ Id = $id } { (Get-DlJob -Id $Id).effectiveStatus }) | Should -Be 'pending'
+        }
+
+        It 'reports a paused job as paused, never orphaned' {
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
+            $clock.Now = $clock.Now.AddDays(3)
+            $status = InModuleScope DlScripts -Parameters @{ Job = $script:Job } {
+                $Job.status = 'paused'
+                $Job.pid = 0
+                Save-DlJob -Job $Job
+                (Get-DlJob -Id $Job.id).effectiveStatus
+            }
+            $status | Should -Be 'paused'
+        }
+
         It 'never reports a finished job as orphaned' {
             Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
             $status = InModuleScope DlScripts -Parameters @{ Job = $script:Job } {
@@ -248,6 +269,28 @@ Describe 'Job store' {
             Test-Path (Join-Path $folder "$($script:Ids.OldFailed).json") | Should -BeFalse
             Test-Path (Join-Path $folder "$($script:Ids.OldRunning).json") | Should -BeTrue
             Test-Path (Join-Path $folder "$($script:Ids.Recent).json") | Should -BeTrue
+        }
+
+        It 'never expires a paused job, however old' {
+            $id = InModuleScope DlScripts -Parameters @{ Clock = $clock } {
+                $real = $Clock.Now
+                $Clock.Now = $real.AddDays(-30)
+                $job = New-DlJob -Tool 'a' -Title 'old paused' -Destination 'd' -Unit items
+                $job.status = 'paused'
+                Save-DlJob -Job $job
+                $Clock.Now = $real
+                Remove-DlExpiredJob -KeepDays 7
+                $job.id
+            }
+            Test-Path (Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$id.json") | Should -BeTrue
+        }
+
+        It 'deletes the job file, its log and a leftover temp file' {
+            $folder = Join-Path (Join-Path $script:Root 'data') 'jobs'
+            $id = $script:Ids.OldDone
+            [System.IO.File]::WriteAllText((Join-Path $folder "$id.json.tmp"), 'x')
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Remove-DlJobFile -Id $Id }
+            @(Get-ChildItem -LiteralPath $folder -Filter "$id*").Count | Should -Be 0
         }
 
         It 'runs when a new job is created, using jobs.keepDays' {

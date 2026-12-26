@@ -24,6 +24,13 @@ BeforeAll {
         Register-DlCommand -Name 'jobtest-throws' -Function 'F' -Summary 's' -Worker 'Invoke-JobTestThrows'
         Register-DlCommand -Name 'jobtest-invalid' -Function 'F' -Summary 's' -Worker 'Invoke-JobTestInvalid'
         Register-DlCommand -Name 'jobtest-noworker' -Function 'F' -Summary 's'
+        $script:ControlLog = [System.Collections.ArrayList]::new()
+        function script:Invoke-JobTestControl {
+            param($Job, $Action)
+            [void]$script:ControlLog.Add($Action)
+            if ($Action -eq 'check' -and $Job.title -eq 'refuse') { throw 'not now' }
+        }
+        Register-DlCommand -Name 'jobtest-ctl' -Function 'F' -Summary 's' -Worker 'Invoke-JobTestOk' -Control 'Invoke-JobTestControl'
     }
 }
 
@@ -132,7 +139,7 @@ Describe 'Job store' {
     }
 
     Context 'Start-DlJob' {
-        It 'starts dl.ps1 resume with the job id detached, with the running PowerShell' {
+        It 'starts dl.ps1 worker with the job id detached, with the running PowerShell' {
             $captured = @{}
             Mock -ModuleName DlScripts Start-DlDetachedProcess { $captured.Name = $Name; $captured.Args = $ArgumentList; $captured.File = $FilePath; 777 }
             $job = InModuleScope DlScripts { New-DlJob -Tool 'a' -Title 't' -Destination 'd' -Unit items }
@@ -141,7 +148,7 @@ Describe 'Job store' {
             $captured.Name | Should -Be $job.id
             $captured.File | Should -Be (InModuleScope DlScripts { Get-DlPowerShellPath })
             $captured.Args | Should -Contain '-NoProfile'
-            $captured.Args[-2] | Should -Be 'resume'
+            $captured.Args[-2] | Should -Be 'worker'
             $captured.Args[-1] | Should -Be $job.id
             $script = $captured.Args[$captured.Args.IndexOf('-File') + 1]
             Split-Path -Leaf $script | Should -Be 'dl.ps1'
@@ -263,6 +270,175 @@ Describe 'Job store' {
         }
         It 'throws for an unknown job id' {
             { InModuleScope DlScripts { Invoke-DlJobWorker -Id 'aaaaaaaaaaaa' } } | Should -Throw '*not found*'
+        }
+    }
+
+    Context 'pausing, resuming and removing' {
+        BeforeEach {
+            InModuleScope DlScripts { $script:ControlLog.Clear() }
+            # A worker that is alive: its process started before it claimed the job.
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { [datetime]::UtcNow.AddMinutes(-11) }
+            Mock -ModuleName DlScripts Start-DlJob { 1 }
+            $script:Make = {
+                param([string]$Status, [int]$WorkerPid = 0, [string]$Title = 'film')
+                InModuleScope DlScripts -Parameters @{ Status = $Status; WorkerPid = $WorkerPid; Title = $Title } {
+                    $job = New-DlJob -Tool 'jobtest-ctl' -Title $Title -Destination 'd' -Unit bytes -Total 100
+                    $job.status = $Status
+                    $job.pid = $WorkerPid
+                    $job.startedAt = Format-DlTimestamp -Date ([datetime]::UtcNow.AddMinutes(-10))
+                    $job.progress.speedBps = 500
+                    $job.progress.etaSec = 9
+                    Save-DlJob -Job $job
+                    $job.id
+                }
+            }
+            $script:Record = { param($Id) InModuleScope DlScripts -Parameters @{ Id = $Id } { Get-DlJobRecord -Id $Id } }
+        }
+
+        It 'stops the process tree of a live worker with the job id as the command text' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { }
+            $id = & $script:Make 'running' 4242
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Stop-DlJobWorker -Job (Get-DlJob -Id $Id) }
+            Should -Invoke -ModuleName DlScripts Stop-DlProcessTree -Times 1 -Exactly -ParameterFilter { $ProcessId -eq 4242 -and $CommandText -eq $id }
+        }
+
+        It 'does not stop anything for an orphaned, unclaimed, paused or finished job' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { }
+            $orphan = & $script:Make 'running' 4242
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
+            $unclaimed = & $script:Make 'pending' 0
+            $paused = & $script:Make 'paused' 0
+            $failed = & $script:Make 'failed' 4242
+            foreach ($id in $orphan, $unclaimed, $paused, $failed) {
+                InModuleScope DlScripts -Parameters @{ Id = $id } { Stop-DlJobWorker -Job (Get-DlJob -Id $Id) }
+            }
+            Should -Invoke -ModuleName DlScripts Stop-DlProcessTree -Times 0 -Exactly
+        }
+
+        It 'pauses: checks, stops the worker, re-reads its newest save, then stores the job as paused' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree {
+                InModuleScope DlScripts -Parameters @{ Id = $CommandText } {
+                    [void]$script:ControlLog.Add('stop')
+                    $dying = Get-DlJobRecord -Id $Id
+                    $dying.progress.done = 77
+                    Save-DlJob -Job $dying
+                }
+            }
+            $id = & $script:Make 'running' 4242
+            $job = InModuleScope DlScripts -Parameters @{ Id = $id } { Suspend-DlJob -Id $Id }
+            $stored = & $script:Record $id
+            $stored.status | Should -Be 'paused'
+            $stored.pid | Should -Be 0
+            $stored.message | Should -Be 'Paused'
+            $stored.progress.speedBps | Should -Be 0
+            $stored.progress.etaSec | Should -BeNullOrEmpty
+            $stored.progress.done | Should -Be 77
+            $job.status | Should -Be 'paused'
+            InModuleScope DlScripts { $script:ControlLog -join ',' } | Should -Be 'check,stop,pause'
+        }
+
+        It 'returns a job its worker just completed as it is, without pausing it' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree {
+                InModuleScope DlScripts -Parameters @{ Id = $CommandText } { Complete-DlJob -Job (Get-DlJobRecord -Id $Id) -Status completed -Message 'all done' }
+            }
+            $id = & $script:Make 'running' 4242
+            $job =InModuleScope DlScripts -Parameters @{ Id = $id } { Suspend-DlJob -Id $Id }
+            $job.status | Should -Be 'completed'
+            (& $script:Record $id).status | Should -Be 'completed'
+            InModuleScope DlScripts { $script:ControlLog -join ',' } | Should -Be 'check'
+        }
+
+        It 'stops and changes nothing when the tool refuses the pause' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { }
+            $id = & $script:Make 'running' 4242 'refuse'
+            { InModuleScope DlScripts -Parameters @{ Id = $id } { Suspend-DlJob -Id $Id } } | Should -Throw 'not now'
+            Should -Invoke -ModuleName DlScripts Stop-DlProcessTree -Times 0 -Exactly
+            (& $script:Record $id).status | Should -Be 'running'
+        }
+
+        It 'does not write the job when the worker could not be stopped' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { throw 'not the worker' }
+            $id = & $script:Make 'running' 4242
+            { InModuleScope DlScripts -Parameters @{ Id = $id } { Suspend-DlJob -Id $Id } } | Should -Throw 'not the worker'
+            (& $script:Record $id).status | Should -Be 'running'
+            (& $script:Record $id).pid | Should -Be 4242
+        }
+
+        It 'resumes a paused, failed or orphaned job by setting it pending and starting a worker' -TestCases @(
+            @{ Status = 'paused'; WorkerPid = 0 }
+            @{ Status = 'failed'; WorkerPid = 4242 }
+        ) {
+            $id = & $script:Make $Status $WorkerPid
+            $started = InModuleScope DlScripts -Parameters @{ Id = $id } { Resume-DlJob -Id $Id }
+            $started | Should -BeTrue
+            $stored = & $script:Record $id
+            $stored.status | Should -Be 'pending'
+            $stored.pid | Should -Be 0
+            $stored.completedAt | Should -BeNullOrEmpty
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        }
+
+        It 'resumes a running job whose worker is dead' {
+            Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
+            $id = & $script:Make 'running' 4242
+            (InModuleScope DlScripts -Parameters @{ Id = $id } { Resume-DlJob -Id $Id }) | Should -BeTrue
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        }
+
+        It 'starts nothing for a completed job or one with a live worker' {
+            $done = & $script:Make 'completed' 0
+            $alive = & $script:Make 'running' 4242
+            foreach ($id in $done, $alive) {
+                (InModuleScope DlScripts -Parameters @{ Id = $id } { Resume-DlJob -Id $Id }) | Should -BeFalse
+            }
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            (& $script:Record $alive).status | Should -Be 'running'
+        }
+
+        It 'removes an unfinished job: checks, stops the worker, removes the pieces, then deletes record, log and temp file' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { InModuleScope DlScripts { [void]$script:ControlLog.Add('stop') } }
+            $id = & $script:Make 'running' 4242
+            $folder = Join-Path (Join-Path $script:Root 'data') 'jobs'
+            foreach ($name in "$id.log", "$id.json.tmp") { [System.IO.File]::WriteAllText((Join-Path $folder $name), 'x') }
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Remove-DlJob -Id $Id }
+            @(Get-ChildItem -LiteralPath $folder -Filter "$id*").Count | Should -Be 0
+            InModuleScope DlScripts { $script:ControlLog -join ',' } | Should -Be 'check,stop,remove'
+        }
+
+        It 'deletes nothing while the worker could not be stopped' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { throw 'not the worker' }
+            $id = & $script:Make 'running' 4242
+            { InModuleScope DlScripts -Parameters @{ Id = $id } { Remove-DlJob -Id $Id } } | Should -Throw 'not the worker'
+            (& $script:Record $id).status | Should -Be 'running'
+            InModuleScope DlScripts { $script:ControlLog -join ',' } | Should -Be 'check'
+        }
+
+        It 'removes only the record of a completed job, without calling the tool' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree { }
+            $id = & $script:Make 'completed' 0
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Remove-DlJob -Id $Id }
+            Test-Path (Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$id.json") | Should -BeFalse
+            InModuleScope DlScripts { $script:ControlLog.Count } | Should -Be 0
+            Should -Invoke -ModuleName DlScripts Stop-DlProcessTree -Times 0 -Exactly
+        }
+
+        It 'keeps the pieces of a job its worker completed while it was being removed' {
+            Mock -ModuleName DlScripts Stop-DlProcessTree {
+                InModuleScope DlScripts -Parameters @{ Id = $CommandText } { Complete-DlJob -Job (Get-DlJobRecord -Id $Id) -Status completed -Message 'all done' }
+            }
+            $id = & $script:Make 'running' 4242
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Remove-DlJob -Id $Id }
+            InModuleScope DlScripts { $script:ControlLog -join ',' } | Should -Be 'check'
+            Test-Path (Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$id.json") | Should -BeFalse
+        }
+
+        It 'does not run a job that was paused before the worker claimed it' {
+            $id = & $script:Make 'paused' 0
+            InModuleScope DlScripts -Parameters @{ Id = $id } { Invoke-DlJobWorker -Id $Id | Out-Null }
+            $stored = & $script:Record $id
+            $stored.status | Should -Be 'paused'
+            $stored.pid | Should -Be 0
+            Test-Path (Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$id.log") | Should -BeFalse
         }
     }
 }

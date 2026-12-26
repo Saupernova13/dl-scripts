@@ -42,6 +42,9 @@ function Register-DlCommand {
     .DESCRIPTION
     -Worker names the function that resumes the command's background jobs (called with -Job and
     returning @{ Status = 'completed'|'failed'; Message = ... }). -Hidden keeps it out of the help.
+    -Control names the function dl pause and dl remove call with -Job and -Action 'check', 'pause' or 'remove'.
+    'check' runs before the worker is stopped and throws when the job must not be stopped now; 'pause' and
+    'remove' run after it is gone ('remove' deletes the job's unfinished pieces, never a finished file).
     #>
     [CmdletBinding()]
     param(
@@ -49,6 +52,7 @@ function Register-DlCommand {
         [Parameter(Mandatory)][string]$Function,
         [Parameter(Mandatory)][string]$Summary,
         [string]$Worker = '',
+        [string]$Control = '',
         [switch]$Hidden
     )
 
@@ -62,6 +66,7 @@ function Register-DlCommand {
         Function   = $Function
         Summary    = $Summary
         Worker     = $Worker
+        Control    = $Control
         Hidden     = [bool]$Hidden
     }
 }

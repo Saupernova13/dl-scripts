@@ -15,6 +15,8 @@ $script:DL_NATIVE_TOOLS = @{
     }
 }
 $script:DL_PROGRAM_FILES_VARIABLES = @('ProgramFiles', 'ProgramFiles(x86)')
+$script:DL_PROCESS_STOP_POLLS = 50
+$script:DL_PROCESS_STOP_POLL_SEC = 0.2
 
 function Get-DlKnownToolDirectory {
     [CmdletBinding()]
@@ -241,4 +243,79 @@ function Start-DlDetachedProcess {
         return (Start-DlDetachedWindows -FilePath $FilePath -ArgumentList $ArgumentList)
     }
     return (Start-DlDetachedLinux -FilePath $FilePath -ArgumentList $ArgumentList -UnitName "dl-$Name")
+}
+
+function Get-DlProcessCommandLine {
+    # The command line of a process, or '' when it cannot be read (gone, or not ours to read).
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '', Justification = 'Windows only: the Linux branch reads /proc.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][int]$ProcessId)
+
+    try {
+        if (Test-DlWindows) {
+            $process = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+            return [string]$process.CommandLine
+        }
+        # The arguments are NUL separated.
+        $bytes = [System.IO.File]::ReadAllBytes("/proc/$ProcessId/cmdline")
+        return [System.Text.Encoding]::UTF8.GetString($bytes).Replace([string][char]0, ' ').Trim()
+    } catch {
+        Write-DlLog -Level DEBUG -Message "Command line of process $ProcessId is not readable: $($_.Exception.Message)"
+        return ''
+    }
+}
+
+function Test-DlProcessAlive {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][int]$ProcessId)
+
+    return [bool](Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)
+}
+
+function Stop-DlProcessTree {
+    <#
+    .SYNOPSIS
+    Stops a process and its children (7-Zip, ffmpeg...) and waits until it is gone; a process already gone is success.
+    .DESCRIPTION
+    Nothing is stopped unless the process's command line contains -CommandText: a worker can run in someone's
+    terminal and pids get reused, so a shell or a stranger must never be killed. Never stops this process.
+    Throws when the command line does not match or the process is still there after about 10 seconds.
+    .PARAMETER ProcessId
+    The process to stop.
+    .PARAMETER CommandText
+    Text its command line must contain (the job id for a worker).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$ProcessId,
+        [Parameter(Mandatory)][string]$CommandText
+    )
+
+    if ($ProcessId -eq $PID) {
+        throw "Process $ProcessId is this process: not stopping it."
+    }
+    if (-not (Test-DlProcessAlive -ProcessId $ProcessId)) {
+        return
+    }
+    $commandLine = Get-DlProcessCommandLine -ProcessId $ProcessId
+    if (-not $commandLine.Contains($CommandText)) {
+        throw "Process $ProcessId is not the worker of '$CommandText' (its command line does not contain it): not stopping it."
+    }
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        try {
+            (Get-Process -Id $ProcessId).Kill($true)
+        } catch {
+            if (Test-DlProcessAlive -ProcessId $ProcessId) { throw }
+        }
+    } else {
+        [void](Invoke-DlNativeTool -Path 'taskkill.exe' -ArgumentList @('/PID', "$ProcessId", '/T', '/F'))
+    }
+    for ($wait = 0; Test-DlProcessAlive -ProcessId $ProcessId; $wait++) {
+        if ($wait -ge $script:DL_PROCESS_STOP_POLLS) {
+            throw "Process $ProcessId is still running after $($script:DL_PROCESS_STOP_POLLS * $script:DL_PROCESS_STOP_POLL_SEC) seconds."
+        }
+        Wait-DlDelay -Seconds $script:DL_PROCESS_STOP_POLL_SEC
+    }
 }

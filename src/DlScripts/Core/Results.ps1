@@ -6,6 +6,8 @@ $script:DL_RESULT_EXIT_CODES = @{
     started  = 0
     listed   = 0
     upToDate = 0
+    paused   = 0
+    removed  = 0
     notFound = 2
     failed   = 1
 }
@@ -19,7 +21,7 @@ function New-DlResult {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Tool,
-        [Parameter(Mandatory)][ValidateSet('saved', 'queued', 'started', 'listed', 'upToDate', 'notFound', 'failed')][string]$Status,
+        [Parameter(Mandatory)][ValidateSet('saved', 'queued', 'started', 'listed', 'upToDate', 'notFound', 'failed', 'paused', 'removed')][string]$Status,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Title,
         [AllowEmptyString()][string]$Message = '',
         [hashtable]$Data = @{}
