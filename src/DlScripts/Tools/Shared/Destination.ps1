@@ -10,6 +10,7 @@ $script:DL_HOME_FOLDERS = @{
     comic        = @('Comics')
     game_pc      = @('Games')
     rom          = @('Emulation', 'roms')
+    download     = @('Downloads')
 }
 
 Register-DlConfigDefaults -Section 'driveRegistry' -Values @{ url = 'http://127.0.0.1:9600' }
@@ -23,6 +24,7 @@ Register-DlConfigDefaults -Section 'destinations' -Values @{
     comic        = $null
     game_pc      = $null
     rom          = $null
+    download     = $null
 }
 
 function Get-DlHomeFallback {
@@ -52,6 +54,10 @@ function Select-DlDestination {
     $configured = (Get-DlConfig -Section 'destinations')[$Media]
     if ($configured) {
         return @{ Path = [string]$configured; Source = "config destinations.$Media" }
+    }
+    if ($Media -eq 'download') {
+        # The registry places media types only; a pasted link has none.
+        return @{ Path = (Get-DlHomeFallback -Media $Media); Source = 'Downloads folder' }
     }
     $registered = Get-DriveRegistryPath -BaseUrl (Get-DlConfig -Section 'driveRegistry').url -Media $Media
     if ($registered) {
@@ -86,7 +92,7 @@ function Resolve-DlDestination {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('tv', 'movie', 'anime_series', 'anime_movie', 'book', 'manga', 'comic', 'game_pc', 'rom')]
+        [ValidateSet('tv', 'movie', 'anime_series', 'anime_movie', 'book', 'manga', 'comic', 'game_pc', 'rom', 'download')]
         [string]$Media,
         [string]$Override,
         [string]$SubPath
