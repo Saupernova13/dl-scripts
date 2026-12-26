@@ -1,6 +1,6 @@
 # dl-scripts
 
-Nine PowerShell scripts that search for media, download it, and put it where it
+Ten PowerShell scripts that search for media, download it, and put it where it
 belongs.
 
 Runs on **Windows and Linux**, including the **Steam Deck**.
@@ -10,6 +10,7 @@ Runs on **Windows and Linux**, including the **Steam Deck**.
 | `dl anime` ([architecture](docs/architecture.md)) | Anime series and films | nyaa.si | qBittorrent |
 | `dl book` ([architecture](docs/architecture.md)) | Books, novels and textbooks | Library Genesis | direct download (resumable), in the foreground |
 | `dl comics` ([architecture](docs/architecture.md)) | Western comic books | GetComics | direct download (resumable) in a background job |
+| `dl link` ([architecture](docs/architecture.md)) | Any file a pasted link leads to (`dl <link>` works too) | the link itself | direct download (resumable) in a background job; qBittorrent for magnet and .torrent links |
 | `dl game` ([architecture](docs/architecture.md)) | PC games | appnetica.com | qBittorrent |
 | `dl manga` ([architecture](docs/architecture.md)) | Manga, manhwa and manhua | nyaa.si (volumes), Weeb Central (chapters) | qBittorrent, or in-memory download into .cbz files in a background job |
 | `dl movie` ([architecture](docs/architecture.md)) | Movies | YTS | qBittorrent |
@@ -248,7 +249,7 @@ do not fail. Each one falls back to a safe default:
 
 1. Its configured `destination`.
 2. A folder in your home directory: `~/Movies`, `~/TV`, `~/Games`,
-   `~/Anime\Series`, `~/Anime\Movies`, `~/Books`, or `~/Emulation\roms`.
+   `~/Anime\Series`, `~/Anime\Movies`, `~/Books`, `~/Emulation\roms`, or `~/Downloads` (`dl link`, which never asks the service).
 
 A `WARN` line tells you the fallback happened.
 
@@ -388,6 +389,8 @@ For Western comics (DC, Marvel, Image and so on), use `dl comics "Title"`. It pi
 add `--all` only when the user wants every post of the series. It is a background job: it returns a
 `started` result with a `jobId` (`dl status <jobId> --json`). `--list` shows numbered candidates and `--pick <n>` takes one.
 
+For any other file a user pastes a link to, run `dl "<url>"` (the same as `dl link "<url>"`). It is a background job: it returns a `started` result with a `jobId`; quotes are needed when the link has an &. A page that is not a file is refused.
+
 Always pass `--platform` to `dl rom`. Only leave it out if nothing was found.
 
 For Korean, Chinese, Thai and other Asian live-action series, use `dl tv "Name" --asian`.
@@ -439,4 +442,4 @@ failed or orphaned job. Details: `docs/job-store.md`.
   ranking. To change how drives are ranked, or to add a drive, edit the
   [drive-registry](../drive-registry) policy, not these scripts.
 - All code logs through `Write-DlLog` with the levels `INFO`, `SUCCESS`, `WARN`, `ERROR` and `DEBUG`;
-  `--verbose` shows `DEBUG` and `--quiet` hides routine `INFO`.
+  `--verbose` shows `DEBUG` and `--quiet` hides routine `INFO`.

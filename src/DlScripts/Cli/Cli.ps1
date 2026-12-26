@@ -3,6 +3,8 @@
 
 $script:DL_USAGE_EXIT_CODE = 3
 $script:DL_HELP_FLAGS = @('--help', '-h', '-?')
+# A pasted link as the first word means: dl link <link>.
+$script:DL_LINK_PATTERN = '^(https?://|magnet:\?)'
 
 function Resolve-DlRequest {
     # Reads the first word: help, or a command with its parsed arguments. Records the command name
@@ -23,9 +25,15 @@ function Resolve-DlRequest {
         }
         return @{ Help = $true; Name = $name }
     }
-    $command = Get-DlCommand -Name $Arguments[0]
+    $name = $Arguments[0]
+    $words = @($Arguments | Select-Object -Skip 1)
+    if ($name -match $script:DL_LINK_PATTERN) {
+        $name = 'link'
+        $words = @($Arguments)
+    }
+    $command = Get-DlCommand -Name $name
     $Context.Command = $command.Name
-    $parsed = ConvertFrom-DlArgument -CommandName $command.Name -Arguments @($Arguments | Select-Object -Skip 1)
+    $parsed = ConvertFrom-DlArgument -CommandName $command.Name -Arguments $words
     $Context.Json = $parsed.Json
     return @{ Help = $parsed.Help; Name = $command.Name; Command = $command; Parsed = $parsed }
 }
