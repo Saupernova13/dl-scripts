@@ -158,6 +158,20 @@ function Start-TvTorrent {
     return (Add-DlTorrent -Tool 'tv' -Title $Candidate.Name -Uri $Candidate.Magnet -SavePath $path -Data $data)
 }
 
+function New-TvStartedResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Job,
+        [AllowEmptyCollection()][string[]]$NotReleased = @()
+    )
+
+    $data = @{
+        jobId = $Job.id; show = $Job.title; episodes = @($Job.state.items).Count; destination = $Job.destination
+        notReleased = @($NotReleased); bytes = $(if ($Job.progress.unit -eq 'bytes') { [long]$Job.progress.total } else { $null })
+    }
+    return (New-DlResult -Tool 'tv' -Status started -Title $Job.title -Message "Check: dl status $($Job.id)" -Data $data)
+}
+
 function Start-TvKissKH {
     # Scans the episodes (range, files on disk, sizes) and starts the job for what is left.
     [CmdletBinding()]
@@ -186,6 +200,20 @@ function Start-TvKissKH {
         }
         return (New-DlResult -Tool 'tv' -Status upToDate -Title $title -Message "$title is up to date: $($scan.OnDisk) episode(s) are already in $folder." -Data @{ destination = $folder })
     }
+    # Two workers on one episode lock each other out of its .part files, so an episode belongs to one unfinished job
+    # (a paused or orphaned one too: it continues later).
+    # shortcut: two runs that get here in the same instant both start, lock the job store if that ever happens.
+    $open = @(Get-DlJobList | Where-Object { $_.tool -eq 'tv' -and $_.destination -eq $folder -and $_.status -notin @('completed', 'failed') })
+    $taken = @($open | ForEach-Object { $_.state.items } | Where-Object { $_.status -ne 'done' } | ForEach-Object { [long]$_.id })
+    $free = @($items | Where-Object { $taken -notcontains $_.id })
+    if ($free.Count -eq 0) {
+        $wanted = $items[0].id
+        $job = $open | Where-Object { @($_.state.items | Where-Object { $_.status -ne 'done' -and $_.id -eq $wanted }).Count -gt 0 } | Select-Object -First 1
+        Resume-DlJob -Id $job.id | Out-Null
+        Write-DlLog -Level INFO -Message "$title is already downloading in job $($job.id)"
+        return (New-TvStartedResult -Job $job -NotReleased @($scan.NotReleased))
+    }
+    $items = $free
     $config = Get-DlConfig -Section 'tv'
     $known = @($items | Where-Object { $_.sizeBytes -gt 0 }).Count -eq $items.Count
     $bytes = [long](@($items | ForEach-Object { $_.sizeBytes } | Measure-Object -Sum).Sum)
@@ -197,11 +225,7 @@ function Start-TvKissKH {
         -Total $(if ($known) { $bytes } else { $items.Count }) -State $state
     Start-DlJob -Job $job | Out-Null
     Write-DlLog -Level SUCCESS -Message "Background job started: $title ($($items.Count) episodes)"
-    $data = @{
-        jobId = $job.id; show = $title; episodes = $items.Count; destination = $folder
-        notReleased = @($scan.NotReleased); bytes = $(if ($known) { $bytes } else { $null })
-    }
-    return (New-DlResult -Tool 'tv' -Status started -Title $title -Message "Check: dl status $($job.id)" -Data $data)
+    return (New-TvStartedResult -Job $job -NotReleased @($scan.NotReleased))
 }
 
 function Invoke-DlTv {
@@ -212,8 +236,9 @@ function Invoke-DlTv {
     Searches The Pirate Bay and files the best torrent under <TV>\<Show>\Season NN. When no torrent
     has enough seeders (tv.minSeeders) and KissKH has the exact title, KissKH is used instead;
     --asian goes straight to KissKH. KissKH episodes are downloaded by a job (check it with dl
-    status <id>); rerunning skips episodes already on disk. --list shows the numbered options and
-    downloads nothing; --pick <n> takes one.
+    status <id>); rerunning skips episodes already on disk, and returns the unfinished job that has
+    the rest instead of starting a second one. --list shows the numbered options and downloads
+    nothing; --pick <n> takes one.
     .PARAMETER Query
     The show's title.
     .PARAMETER Asian

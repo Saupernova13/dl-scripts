@@ -306,6 +306,35 @@ Describe 'Invoke-DlTv' {
             @($script:Started.Job.state.items | ForEach-Object { $_.label }) | Should -Be @('E02', 'E03')
         }
 
+        It 'returns the running job when the same show is asked for again' {
+            $first = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }
+            $again = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '2-3' }
+            $again.status | Should -Be 'started'
+            $again.jobId | Should -Be $first.jobId
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        }
+
+        It 'continues a paused job for the same episodes' {
+            $first = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }
+            InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { $job = Get-DlJobRecord -Id $Id; $job.status = 'paused'; Save-DlJob -Job $job }
+            (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).jobId | Should -Be $first.jobId
+            (InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { (Get-DlJobRecord -Id $Id).status }) | Should -Be 'pending'
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 2 -Exactly
+        }
+
+        It 'starts a job for only the episodes no unfinished job has' {
+            $first = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-2' }
+            $second = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-4' }
+            $second.jobId | Should -Not -Be $first.jobId
+            @($script:Started.Job.state.items | ForEach-Object { $_.label }) | Should -Be @('E03', 'E04')
+        }
+
+        It 'starts a new job after a failed one' {
+            $first = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }
+            InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { Complete-DlJob -Job (Get-DlJobRecord -Id $Id) -Status failed -Message 'boom' }
+            (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).jobId | Should -Not -Be $first.jobId
+        }
+
         It 'reads the sub languages and the size cap from the config' {
             Set-TvConfig '{ "tv": { "kisskhSubLangs": ["en", "ar"], "kisskhMaxEpisodeGB": 2 } }'
             Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true } | Out-Null

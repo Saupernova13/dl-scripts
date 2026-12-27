@@ -391,7 +391,7 @@ later with `dl status <jobId> --json` only when the user asks. `--list` shows th
 
 `dl tv` can end either way. If it falls back to KissKH, or you passed `--asian`, it
 returns a `started` result with a `jobId` instead of `queued`. Report the job id and stop. Check
-with `dl status <jobId> --json` only when the user asks. An `upToDate` result means every episode is already on disk.
+with `dl status <jobId> --json` only when the user asks. An `upToDate` result means every episode is already on disk. Running it again while its job is unfinished returns the same `jobId`.
 
 ## Rule 2: pick the right script
 
