@@ -68,7 +68,8 @@ Describe 'Invoke-DlTv' {
             $script:Started.Torrent.Tool | Should -Be 'tv'
             $script:Started.Torrent.Uri | Should -BeLike 'magnet:?xt=urn:btih:B43DF67A*'
             $script:Started.Torrent.Data.seeders | Should -Be 482
-            $script:Started.Torrent.Data.kind | Should -Be 'season-pack'
+            $script:Started.Torrent.Data.kind | Should -Be 'multi-season'
+            $script:Started.Torrent.Data.titleMatch | Should -BeTrue
             Should -Invoke -ModuleName DlScripts Search-KissKH -Times 0 -Exactly
         }
 
@@ -76,6 +77,23 @@ Describe 'Invoke-DlTv' {
             $listed = Invoke-Tv @{ List = $true }
             Invoke-Tv @{ Pick = @($listed.items | Where-Object { $_.title -like 'Breaking Bad Season 1 Complete*' })[0].index } | Out-Null
             $script:Started.Torrent.SavePath | Should -Be (Join-Path (Join-Path $script:Library 'Breaking Bad') 'Season 01')
+        }
+
+        It 'warns, flags titleMatch false and still downloads when the best torrent is another show' {
+            $script:Rows = @([pscustomobject]@{ Name = 'Cold Case Files 2017 Season 4 Complete 1080p'; Magnet = 'magnet:?xt=urn:btih:AAAA'; Seeders = 50; Leechers = 0; SizeBytes = 1GB })
+            $listed = Invoke-Tv @{ Query = 'Cold Case'; List = $true }
+            $listed.items[0].titleMatch | Should -BeFalse
+            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*Cold Case Files 2017*different show*Cold Case Files (2017)*' }
+            $script:Started.Torrent | Should -BeNullOrEmpty
+            (Invoke-Tv @{ Query = 'Cold Case' }).status | Should -Be 'queued'
+            $script:Started.Torrent.Data.titleMatch | Should -BeFalse
+            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*different show*' }
+        }
+
+        It 'does not warn when the show matches' {
+            $listed = Invoke-Tv @{ List = $true }
+            $listed.items[0].titleMatch | Should -BeTrue
+            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -Exactly -ParameterFilter { $Message -like '*different show*' }
         }
 
         It 'ignores --episodes for a torrent' {

@@ -20,7 +20,7 @@ function Find-TvTorrent {
 
     Write-DlLog -Level INFO -Message "Looking for $Query on The Pirate Bay"
     try {
-        return @(Get-TvTorrentCandidate -Row @(Search-PirateBay -Query $Query) -Max $Max)
+        return @(Get-TvTorrentCandidate -Row @(Search-PirateBay -Query $Query) -Query $Query -Max $Max)
     } catch {
         Write-DlLog -Level WARN -Message "The Pirate Bay search failed: $($_.Exception.Message)"
         return @()
@@ -85,10 +85,18 @@ function Format-TvTorrentTag {
 
     switch ($Kind) {
         'complete-series' { return @('COMPLETE SERIES') }
+        'multi-season' { return @('MULTIPLE SEASONS') }
         'season-pack' { return @('SEASON PACK') }
         'episode' { return @('SINGLE EPISODE') }
         default { return @() }
     }
+}
+
+function Write-TvMismatchWarning {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Candidate, [Parameter(Mandatory)][string]$Query)
+
+    Write-DlLog -Level WARN -Message """$($Candidate.Name)"" may be a different show than ""$Query"" (its folder would be: $(Get-TvShowName -TorrentName $Candidate.Name))"
 }
 
 function Get-TvListItem {
@@ -105,13 +113,16 @@ function Get-TvListItem {
         $path = Get-TvSavePath -Root $Root -TorrentName $torrent.Name -Fallback $Plan.Query -CompleteSeries:($torrent.Kind -eq 'complete-series')
         $tags = @(Format-TvTorrentTag -Kind $torrent.Kind)
         $default = $Plan.Mode -eq 'torrent' -and $index -eq 1
+        if ($default -and $torrent.Match -lt 2) {
+            Write-TvMismatchWarning -Candidate $torrent -Query $Plan.Query
+        }
         $text = "[$index] $($torrent.Name) | $($torrent.Seeders) seeders | $($torrent.Size)"
         if ($tags.Count -gt 0) {
             $text += " | $($tags -join ', ')"
         }
         [pscustomobject]@{
             index = $index; kind = 'torrent'; title = $torrent.Name; seeders = $torrent.Seeders; size = $torrent.Size
-            tags = $tags; score = $torrent.Score; path = $path; picked = $default
+            tags = $tags; score = $torrent.Score; titleMatch = ($torrent.Match -eq 2); path = $path; picked = $default
             label = $text + $(if ($default) { ' <- chosen without --pick' } else { '' })
         }
     }
@@ -154,7 +165,10 @@ function Start-TvTorrent {
     )
 
     $path = Get-TvSavePath -Root $Root -TorrentName $Candidate.Name -Fallback $Plan.Query -CompleteSeries:($Candidate.Kind -eq 'complete-series')
-    $data = @{ seeders = $Candidate.Seeders; size = $Candidate.Size; kind = $Candidate.Kind }
+    if ($Candidate.Match -lt 2) {
+        Write-TvMismatchWarning -Candidate $Candidate -Query $Plan.Query
+    }
+    $data = @{ seeders = $Candidate.Seeders; size = $Candidate.Size; kind = $Candidate.Kind; titleMatch = ($Candidate.Match -eq 2) }
     return (Add-DlTorrent -Tool 'tv' -Title $Candidate.Name -Uri $Candidate.Magnet -SavePath $path -Data $data)
 }
 
@@ -212,8 +226,9 @@ function Invoke-DlTv {
     Searches The Pirate Bay and files the best torrent under <TV>\<Show>\Season NN. When no torrent
     has enough seeders (tv.minSeeders) and KissKH has the exact title, KissKH is used instead;
     --asian goes straight to KissKH. KissKH episodes are downloaded by a job (check it with dl
-    status <id>); rerunning skips episodes already on disk. --list shows the numbered options and
-    downloads nothing; --pick <n> takes one.
+    status <id>); rerunning skips episodes already on disk. Torrents whose show name is the query
+    come first; when the one that would be downloaded has another show's name, a warning says so and
+    the download still goes ahead. --list shows the numbered options and downloads nothing; --pick <n> takes one.
     .PARAMETER Query
     The show's title.
     .PARAMETER Asian
@@ -285,6 +300,7 @@ function Invoke-DlTvControl {
             }
         }
     }
+    Remove-DlEmptyShowFolder -Path $Job.destination
 }
 
 Register-DlCommand -Name 'tv' -Function 'Invoke-DlTv' -Summary 'TV shows from The Pirate Bay and KissKH' -Worker 'Invoke-DlTvJob' -Control 'Invoke-DlTvControl'

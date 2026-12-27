@@ -277,6 +277,12 @@ function Remove-DlTorrentDownload {
     $save = [string]$Torrent.save_path
     if ($DeleteFiles) {
         Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash -DeleteFiles
+        # qBittorrent deletes the files a moment after the removal.
+        $content = [string]$Torrent.content_path
+        for ($try = 1; $try -le $script:DL_DOWNLOAD_DELETE_ATTEMPTS -and $content -and (Test-Path -LiteralPath $content); $try++) {
+            Wait-DlDelay -Seconds 1
+        }
+        Remove-DlEmptyShowFolder -Path $save
         return 'Removed from qBittorrent, with all its files.'
     }
     $settled = [string]$Torrent.state -notmatch 'checking' -and [string]$Torrent.state -ne 'moving'
@@ -297,6 +303,7 @@ function Remove-DlTorrentDownload {
         if (Remove-DlFileWithRetry -Path $path) { $deleted++ }
     }
     Remove-DlEmptyTorrentFolder -SavePath $save -File $files
+    Remove-DlEmptyShowFolder -Path $save
     if (-not $settled) {
         return "Removed from qBittorrent. It was being checked or moved, so no file was deleted. Files stay in $save."
     }

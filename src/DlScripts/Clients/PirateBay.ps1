@@ -71,6 +71,8 @@ function Search-PirateBay {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Query)
 
-    $uri = "${script:PIRATEBAY_API}?q=$([System.Net.WebUtility]::UrlEncode($Query))&cat=$script:PIRATEBAY_TV_CATEGORY"
+    # An apostrophe in the search gives no results at all.
+    $text = $Query -replace "['\u2019``]", ''
+    $uri = "${script:PIRATEBAY_API}?q=$([System.Net.WebUtility]::UrlEncode($text))&cat=$script:PIRATEBAY_TV_CATEGORY"
     return @(ConvertFrom-PirateBayJson -Json (Invoke-DlHttp -Uri $uri))
 }

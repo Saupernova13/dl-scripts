@@ -65,3 +65,50 @@ Describe 'Find-DlExistingFile' {
         (InModuleScope DlScripts -Parameters @{ Root = $script:Root } { Find-DlExistingFile -Folder (Join-Path $Root 'nope') -Name 'x' -Extension 'pdf' }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Remove-DlEmptyShowFolder' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Tv = Join-Path $script:Root 'TV'
+        $script:Season = Join-Path $script:Tv 'Show/Season 04'
+        New-Item -ItemType Directory -Path $script:Season -Force | Out-Null
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # The anime root throws: a disconnected drive must only skip that root.
+        Mock -ModuleName DlScripts Select-DlDestination { if ($Media -eq 'tv') { @{ Path = $script:Tv } } else { throw 'F: is away' } }
+        $script:Clean = { param($Path) InModuleScope DlScripts -Parameters @{ Path = $Path } { Remove-DlEmptyShowFolder -Path $Path } }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'removes the empty season and show folders but never the library root' {
+        & $script:Clean $script:Season
+        Test-Path -LiteralPath (Join-Path $script:Tv 'Show') | Should -BeFalse
+        Test-Path -LiteralPath $script:Tv | Should -BeTrue
+    }
+
+    It 'keeps a folder with any file in it, and its parents' {
+        [System.IO.File]::WriteAllBytes((Join-Path $script:Season 'a.part'), [byte[]](1))
+        & $script:Clean $script:Season
+        Test-Path -LiteralPath (Join-Path $script:Season 'a.part') | Should -BeTrue
+    }
+
+    It 'keeps the show folder while another season is in it' {
+        New-Item -ItemType Directory -Path (Join-Path $script:Tv 'Show/Season 01') | Out-Null
+        & $script:Clean $script:Season
+        Test-Path -LiteralPath $script:Season | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Tv 'Show/Season 01') | Should -BeTrue
+    }
+
+    It 'leaves the root itself and a path outside the roots alone' {
+        $outside = Join-Path $script:Root 'Other/Empty'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        & $script:Clean $outside
+        & $script:Clean $script:Tv
+        Test-Path -LiteralPath $outside | Should -BeTrue
+        Test-Path -LiteralPath $script:Tv | Should -BeTrue
+    }
+
+    It 'does not ask for the roots when the path does not exist' {
+        & $script:Clean (Join-Path $script:Tv 'Gone')
+        Should -Invoke -ModuleName DlScripts Select-DlDestination -Times 0 -Exactly
+    }
+}
