@@ -50,8 +50,8 @@ Describe 'Search-PirateBay' {
     It 'asks apibay for the TV category with the query encoded' {
         $script:Asked = @()
         Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked += $Uri; Get-DlFixture -Area piratebay -Name 'search-breaking-bad.json' -Raw }
-        $rows = @(InModuleScope DlScripts { Search-PirateBay -Query 'Breaking Bad & co' })
-        $script:Asked | Should -Be @('https://apibay.org/q.php?q=Breaking+Bad+%26+co&cat=200')
+        $rows = @(InModuleScope DlScripts { Search-PirateBay -Query "Breaking Bad's & co" })
+        $script:Asked | Should -Be @('https://apibay.org/q.php?q=Breaking+Bads+%26+co&cat=200')
         $rows.Count | Should -Be 10
     }
 }
