@@ -278,7 +278,8 @@ function Remove-DlTorrentDownload {
     if ($DeleteFiles) {
         Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash -DeleteFiles
         # qBittorrent deletes the files a moment after the removal.
-        for ($try = 1; $try -le $script:DL_DOWNLOAD_DELETE_ATTEMPTS -and $save -and (Test-Path -LiteralPath $save -PathType Container) -and @(Get-ChildItem -LiteralPath $save -Force).Count -gt 0; $try++) {
+        $content = [string]$Torrent.content_path
+        for ($try = 1; $try -le $script:DL_DOWNLOAD_DELETE_ATTEMPTS -and $content -and (Test-Path -LiteralPath $content); $try++) {
             Wait-DlDelay -Seconds 1
         }
         Remove-DlEmptyShowFolder -Path $save

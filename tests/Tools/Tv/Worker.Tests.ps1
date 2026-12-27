@@ -172,7 +172,7 @@ Describe 'Invoke-DlTvControl' {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Bad [Buddy]'
         New-Item -ItemType Directory -Path $script:Folder | Out-Null
-        Mock -ModuleName DlScripts Resolve-DlDestination { Join-Path $script:Root "lib-$Media" }
+        Mock -ModuleName DlScripts Select-DlDestination { @{ Path = (Join-Path $script:Root "lib-$Media") } }
         $script:Touch = { param($Name) [System.IO.File]::WriteAllBytes((Join-Path $script:Folder $Name), [byte[]](1)); $Name }
         $script:Control = {
             param($Action)

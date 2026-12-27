@@ -39,7 +39,7 @@ function Remove-DlEmptyShowFolder {
             return
         }
         $roots = @(foreach ($media in @('tv', 'anime_series')) {
-            try { Resolve-DlDestination -Media $media } catch { Write-DlLog -Level DEBUG -Message "No $media root: $($_.Exception.Message)" }
+            try { (Select-DlDestination -Media $media).Path } catch { Write-DlLog -Level DEBUG -Message "No $media root: $($_.Exception.Message)" }
         })
         $folder = $Path
         while (@($roots | Where-Object { Test-DlPathInside -Path $folder -Root $_ }).Count -gt 0) {

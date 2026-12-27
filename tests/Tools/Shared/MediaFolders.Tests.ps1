@@ -74,7 +74,7 @@ Describe 'Remove-DlEmptyShowFolder' {
         New-Item -ItemType Directory -Path $script:Season -Force | Out-Null
         InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
         # The anime root throws: a disconnected drive must only skip that root.
-        Mock -ModuleName DlScripts Resolve-DlDestination { if ($Media -eq 'tv') { $script:Tv } else { throw 'F: is away' } }
+        Mock -ModuleName DlScripts Select-DlDestination { if ($Media -eq 'tv') { @{ Path = $script:Tv } } else { throw 'F: is away' } }
         $script:Clean = { param($Path) InModuleScope DlScripts -Parameters @{ Path = $Path } { Remove-DlEmptyShowFolder -Path $Path } }
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
@@ -109,6 +109,6 @@ Describe 'Remove-DlEmptyShowFolder' {
 
     It 'does not ask for the roots when the path does not exist' {
         & $script:Clean (Join-Path $script:Tv 'Gone')
-        Should -Invoke -ModuleName DlScripts Resolve-DlDestination -Times 0 -Exactly
+        Should -Invoke -ModuleName DlScripts Select-DlDestination -Times 0 -Exactly
     }
 }
