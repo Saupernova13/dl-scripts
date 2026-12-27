@@ -172,6 +172,7 @@ Describe 'Invoke-DlTvControl' {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Bad [Buddy]'
         New-Item -ItemType Directory -Path $script:Folder | Out-Null
+        Mock -ModuleName DlScripts Resolve-DlDestination { Join-Path $script:Root "lib-$Media" }
         $script:Touch = { param($Name) [System.IO.File]::WriteAllBytes((Join-Path $script:Folder $Name), [byte[]](1)); $Name }
         $script:Control = {
             param($Action)
@@ -196,6 +197,15 @@ Describe 'Invoke-DlTvControl' {
         & $script:Control 'check'
         & $script:Control 'pause'
         Test-Path -LiteralPath (Join-Path $script:Folder 'Bad [Buddy] S01E02.mp4.part') | Should -BeTrue
+    }
+
+    It 'removes the show folder when nothing is left in it, inside a library root' {
+        $script:Folder = Join-Path $script:Root 'lib-tv/Bad [Buddy]'
+        New-Item -ItemType Directory -Path $script:Folder | Out-Null
+        & $script:Touch 'Bad [Buddy] S01E02.mp4.part' | Out-Null
+        & $script:Control 'remove'
+        Test-Path -LiteralPath $script:Folder | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Root 'lib-tv') | Should -BeTrue
     }
 
     It 'copes with a destination that does not exist' {

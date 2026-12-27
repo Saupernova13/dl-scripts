@@ -300,6 +300,7 @@ function Invoke-DlTvControl {
             }
         }
     }
+    Remove-DlEmptyShowFolder -Path $Job.destination
 }
 
 Register-DlCommand -Name 'tv' -Function 'Invoke-DlTv' -Summary 'TV shows from The Pirate Bay and KissKH' -Worker 'Invoke-DlTvJob' -Control 'Invoke-DlTvControl'

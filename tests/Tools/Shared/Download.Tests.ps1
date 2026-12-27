@@ -169,6 +169,7 @@ Describe 'Remove-DlTorrentDownload' {
         Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://qbit' }
         Mock -ModuleName DlScripts Wait-DlDelay { }
         Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
+        Mock -ModuleName DlScripts Resolve-DlDestination { Join-Path $script:Root "lib-$Media" }
         $script:Files = @()
         Mock -ModuleName DlScripts Get-QBittorrentFile { $script:Files }
         $script:Make = {
@@ -231,6 +232,40 @@ Describe 'Remove-DlTorrentDownload' {
         Should -Invoke -ModuleName DlScripts Get-QBittorrentFile -Times 0 -Exactly
         Test-Path (Join-Path $script:Save 'Pack/finished.bin') | Should -BeTrue
         $message | Should -BeLike '*with all its files*'
+    }
+
+    It 'removes the show folders it leaves empty, never the library root' {
+        $season = Join-Path $script:Root 'lib-tv/Show/Season 04'
+        New-Item -ItemType Directory -Path $season -Force | Out-Null
+        $torrent = & $script:Torrent
+        $torrent.save_path = $season
+        & $script:Remove $torrent | Out-Null
+        Test-Path -LiteralPath (Join-Path $script:Root 'lib-tv/Show') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:Root 'lib-tv') | Should -BeTrue
+    }
+
+    It 'with -DeleteFiles waits up to five tries for qBittorrent to empty the folder, then cleans up' {
+        $season = Join-Path $script:Root 'lib-tv/Show/Season 04'
+        New-Item -ItemType Directory -Path $season -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $season 'a.mkv'), [byte[]](1))
+        $torrent = & $script:Torrent
+        $torrent.save_path = $season
+        Mock -ModuleName DlScripts Wait-DlDelay { if ($script:Waited++ -eq 2) { Remove-Item -LiteralPath (Join-Path $script:Root 'lib-tv/Show/Season 04/a.mkv') } }
+        $script:Waited = 0
+        & $script:Remove $torrent -DeleteFiles | Out-Null
+        Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 3 -Exactly
+        Test-Path -LiteralPath (Join-Path $script:Root 'lib-tv/Show') | Should -BeFalse
+    }
+
+    It 'with -DeleteFiles keeps waiting no more than five tries when the folder stays full' {
+        $season = Join-Path $script:Root 'lib-tv/Show/Season 04'
+        New-Item -ItemType Directory -Path $season -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $season 'a.mkv'), [byte[]](1))
+        $torrent = & $script:Torrent
+        $torrent.save_path = $season
+        & $script:Remove $torrent -DeleteFiles | Out-Null
+        Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 5 -Exactly
+        Test-Path -LiteralPath (Join-Path $season 'a.mkv') | Should -BeTrue
     }
 
     It 'retries a locked file and then deletes it' -Skip:($env:OS -ne 'Windows_NT') {

@@ -26,6 +26,36 @@ function Resolve-DlChildFolder {
     return (Join-Path $Parent (ConvertTo-DlSafeName -Text $Name))
 }
 
+function Remove-DlEmptyShowFolder {
+    <#
+    .SYNOPSIS
+    Deletes -Path and each parent that is left with nothing in it, strictly inside the tv or anime_series library root; never a root, and never an error.
+    #>
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Path = '')
+
+    try {
+        if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) {
+            return
+        }
+        $roots = @(foreach ($media in @('tv', 'anime_series')) {
+            try { Resolve-DlDestination -Media $media } catch { Write-DlLog -Level DEBUG -Message "No $media root: $($_.Exception.Message)" }
+        })
+        $folder = $Path
+        while (@($roots | Where-Object { Test-DlPathInside -Path $folder -Root $_ }).Count -gt 0) {
+            $item = Get-Item -LiteralPath $folder -Force
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -or @(Get-ChildItem -LiteralPath $folder -Force).Count -gt 0) {
+                return
+            }
+            [System.IO.Directory]::Delete($folder, $false)
+            Write-DlLog -Level INFO -Message "Removed the empty folder $folder"
+            $folder = Split-Path -Parent $folder
+        }
+    } catch {
+        Write-DlLog -Level DEBUG -Message "Kept the folder $Path : $($_.Exception.Message)"
+    }
+}
+
 function Find-DlExistingFile {
     <#
     .SYNOPSIS
