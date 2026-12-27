@@ -96,7 +96,7 @@ function Write-TvMismatchWarning {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Candidate, [Parameter(Mandatory)][string]$Query)
 
-    Write-DlLog -Level WARN -Message "The Pirate Bay has no result named ""$Query"". $($Candidate.Name) may be a different show (folder: $(Get-TvShowName -TorrentName $Candidate.Name))"
+    Write-DlLog -Level WARN -Message """$($Candidate.Name)"" may be a different show than ""$Query"" (its folder would be: $(Get-TvShowName -TorrentName $Candidate.Name))"
 }
 
 function Get-TvListItem {

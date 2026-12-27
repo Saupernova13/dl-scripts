@@ -14,6 +14,7 @@ Describe 'Get-TvShowName and Get-TvSeasonNumber' {
         @{ name = 'Breaking Bad S01-S05 720p Bluray x265-BMF'; show = 'Breaking Bad'; season = $null }
         @{ name = 'The.Office.US.S03.1080p.BluRay.x265'; show = 'The Office US'; season = 3 }
         @{ name = 'Severance.2022.S02E01.1080p'; show = 'Severance (2022)'; season = 2 }
+        @{ name = 'The Office (US) (2005) Season 1-9 S01-S09 (1080p)'; show = 'The Office (US) (2005)'; season = $null }
         @{ name = 'Show Name Season 2 Complete 720p'; show = 'Show Name'; season = 2 }
         @{ name = 'Some Show Seasons 1-3 1080p'; show = 'Some Show'; season = $null }
         @{ name = 'Some Show Complete Series 720p'; show = 'Some Show'; season = $null }
@@ -38,6 +39,12 @@ Describe 'Get-TvShowName and Get-TvSeasonNumber' {
         @{ name = 'Show S02 2160p'; range = $false }
         @{ name = 'Show S01E01-E03'; range = $false }
         @{ name = 'Show S01E01'; range = $false }
+        @{ name = 'Show Season 1 - 5'; range = $true }
+        @{ name = 'Show Season 1 - 05 1080p'; range = $false }
+        @{ name = 'Show Season 2 - 12 1080p'; range = $false }
+        @{ name = 'Show S2 - 05 1080p'; range = $false }
+        @{ name = 'Show Season 01 - Season 05'; range = $true }
+        @{ name = 'Show S01 - S07 1080p'; range = $true }
     ) {
         $season = Invoke-Module 'Get-TvSeasonNumber' @{ TorrentName = $name }
         if ($range) { $season | Should -BeNullOrEmpty } else { $season | Should -Not -BeNullOrEmpty }

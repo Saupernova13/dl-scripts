@@ -93,6 +93,8 @@ Describe 'Get-TvTitleMatch' {
         @{ torrent = 'Marvels Daredevil S01 1080p'; query = 'Daredevil'; match = 1 }
         @{ torrent = 'Breaking Bad S01 1080p'; query = 'Daredevil'; match = 0 }
         @{ torrent = '1080p'; query = 'Daredevil'; match = 0 }
+        @{ torrent = 'Greys.Anatomy.S01.1080p'; query = "Grey's Anatomy"; match = 2 }
+        @{ torrent = 'Law and Order S01 1080p'; query = 'Law & Order'; match = 2 }
     ) {
         Invoke-Module 'Get-TvTitleMatch' @{ TorrentName = $torrent; Query = $query } | Should -Be $match
     }

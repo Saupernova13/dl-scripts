@@ -14,6 +14,9 @@ function ConvertTo-TvFolderName {
     $name = $name -replace '\s+', ' '
     $name = $name.Trim(' ', '-', '[', ']', '(', ')', '{', '}')
     $name = $name.TrimEnd('.', ' ')
+    if ($name -match '\([^)]*$') {
+        $name += ')'
+    }
     if ($name.Length -lt 2) {
         return $null
     }
@@ -57,7 +60,7 @@ function Get-TvSeasonNumber {
         return $null
     }
     $text = $TorrentName -replace '[._]', ' '
-    if ($text -match '\bS\d{1,2}\s*-\s*S?\d' -or $text -match '\bSeasons\b' -or $text -match $script:TV_SEASON_RANGE_PATTERN -or $text -match '\bComplete[\s-]*(Series|Collection)\b') {
+    if ($text -match '\bSeasons\b' -or $text -match $script:TV_SEASON_RANGE_PATTERN -or $text -match '\bComplete[\s-]*(Series|Collection)\b') {
         return $null
     }
     $seasons = @()

@@ -84,6 +84,15 @@ function Test-TvKissKHFallback {
     return $null
 }
 
+function ConvertTo-TvShowKey {
+    # Torrent names drop apostrophes and spell out "&": "Grey's Anatomy" is "Greys Anatomy", "Law & Order" is "Law and Order".
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
+
+    return (ConvertTo-DlMatchKey -Text ($Name -replace "['\u2019``]", '' -replace '&', ' and ') -DropYear)
+}
+
 function Get-TvTitleMatch {
     <#
     .SYNOPSIS
@@ -104,11 +113,11 @@ function Get-TvTitleMatch {
     if (-not $wanted) {
         $wanted = $Query
     }
-    $wantedKey = ConvertTo-DlMatchKey -Text $wanted -DropYear
+    $wantedKey = ConvertTo-TvShowKey -Name $wanted
     if (-not $show -or -not $wantedKey) {
         return 0
     }
-    $key = ConvertTo-DlMatchKey -Text $show -DropYear
+    $key = ConvertTo-TvShowKey -Name $show
     if ($key -match ' (us|uk|au|nz|ca)$' -and -not $wantedKey.EndsWith(" $($Matches[1])")) {
         $key = $key.Substring(0, $key.Length - 3)
     }

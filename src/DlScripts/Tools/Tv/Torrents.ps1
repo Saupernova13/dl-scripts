@@ -20,7 +20,8 @@ $script:TV_BLOCKED_PATTERNS = @(
 )
 $script:TV_COMPLETE_SERIES_PATTERN = '(Complete[\s\.\-]+Series|Complete[\s\.\-]+Collection|All[\s\.\-]+Seasons)'
 # A range of seasons: "Season 1-5", "Seasons 1 to 7", "S01-S07", "S01-07", "Season 1 & 2". Numbers are 1-2 digits, so "Season 1 1080p" is no range.
-$script:TV_SEASON_RANGE_PATTERN = '\b(?:Seasons?[\s\.]*\d{1,2}|S\d{1,2})[\s\.]*(?:-|to|thru|&)[\s\.]*(?:Seasons?[\s\.]*|S)?\d{1,2}\b'
+# "Season 2 - 05" and "S2 - 05" are episode names: a spaced dash before a bare number counts only for "Season 1 - 5".
+$script:TV_SEASON_RANGE_PATTERN = '\b(?!S(?:eason[\s\.]+)?(?:(?:[2-9]|\d\d)[\s\.]+-[\s\.]+\d|1[\s\.]+-[\s\.]+0))(?:Seasons?[\s\.]*\d{1,2}|S\d{1,2})[\s\.]*(?:-|to|thru|&)[\s\.]*(?:Seasons?[\s\.]*|S)?\d{1,2}\b'
 # Score cuts for a pack of another show: it must lose to a pack of the right show, while a name that only
 # has extra words ("Marvels Daredevil" for "Daredevil") still beats single episodes.
 $script:TV_PENALTY_LONGER_NAME = 1000
