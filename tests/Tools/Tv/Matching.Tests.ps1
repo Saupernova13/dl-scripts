@@ -76,3 +76,24 @@ Describe 'Test-TvKissKHFallback' {
         Invoke-Module 'Test-TvKissKHFallback' @{ Torrent = @([pscustomobject]@{ Seeders = 488 }); MinSeeders = 5 } | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Get-TvTitleMatch' {
+    It 'rates <torrent> for "<query>" as <match>' -ForEach @(
+        @{ torrent = 'Cold Case 2003 Season 1 Complete 720p WEBRip x264 [i_c]'; query = 'Cold Case'; match = 2 }
+        @{ torrent = 'Cold Case - Season 1 to 7 - Mp4 x264 AC3 1080p'; query = 'Cold Case'; match = 2 }
+        @{ torrent = 'Cold Case Files 2017 Season 4 Complete 1080p HULU WEB-DL x264 [i_c]'; query = 'Cold Case'; match = 1 }
+        @{ torrent = 'Cold Case 2003 Season 1 Complete 720p WEBRip x264 [i_c]'; query = 'Cold Case season 2'; match = 2 }
+        @{ torrent = 'Cold Case 2003 Season 1 Complete 720p WEBRip x264 [i_c]'; query = 'Cold Case complete'; match = 2 }
+        @{ torrent = 'Cold Case 2003 Season 1 Complete 720p WEBRip x264 [i_c]'; query = 'cold-case 2003'; match = 2 }
+        @{ torrent = 'Cold Case 2003 Season 1 Complete 720p WEBRip x264 [i_c]'; query = 'Cold Case 2009'; match = 1 }
+        @{ torrent = 'Cold Case Files 2017 Season 4 Complete 1080p'; query = 'Cold Case 2003'; match = 1 }
+        @{ torrent = 'The Office US S01-S09 1080p'; query = 'The Office'; match = 2 }
+        @{ torrent = 'The Office UK S01 1080p'; query = 'The Office US'; match = 0 }
+        @{ torrent = 'The Office US S01 1080p'; query = 'The Office US'; match = 2 }
+        @{ torrent = 'Marvels Daredevil S01 1080p'; query = 'Daredevil'; match = 1 }
+        @{ torrent = 'Breaking Bad S01 1080p'; query = 'Daredevil'; match = 0 }
+        @{ torrent = '1080p'; query = 'Daredevil'; match = 0 }
+    ) {
+        Invoke-Module 'Get-TvTitleMatch' @{ TorrentName = $torrent; Query = $query } | Should -Be $match
+    }
+}

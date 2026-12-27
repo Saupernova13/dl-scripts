@@ -205,7 +205,7 @@ Kebab-case is the documented style across every command:
 | `--help` | Usage for that command |
 
 `dl tv` also falls back to KissKH on its own when the best torrent has fewer than
-`tv.minSeeders` seeds and KissKH has the exact title. `dl tv --list` shows the numbered options and `--pick N` downloads one. When KissKH stops working, see [`docs/sources/kisskh.md`](docs/sources/kisskh.md).
+`tv.minSeeders` seeds and KissKH has the exact title. `dl tv --list` shows the numbered options and `--pick N` downloads one. Torrents whose show name is the query rank first; each torrent item carries `titleMatch` (false when the show name is not the query, as "Cold Case Files" for "Cold Case"), `dl tv` also puts `titleMatch` in its result, and a download of another show's name logs a warning but still goes ahead. A pack of several seasons ("Season 1 to 7") is tagged MULTIPLE SEASONS and filed in the show folder. When KissKH stops working, see [`docs/sources/kisskh.md`](docs/sources/kisskh.md).
 
 PowerShell's native `-DryRun`, `-Interactive`, `-MaxResults N` and friends still work,
 so existing scripts and habits keep running.

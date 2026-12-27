@@ -19,6 +19,12 @@ $script:TV_BLOCKED_PATTERNS = @(
     '\bmobi\b', '\bazw3\b', '\bcomic\b', '\bManga\b'
 )
 $script:TV_COMPLETE_SERIES_PATTERN = '(Complete[\s\.\-]+Series|Complete[\s\.\-]+Collection|All[\s\.\-]+Seasons)'
+# A range of seasons: "Season 1-5", "Seasons 1 to 7", "S01-S07", "S01-07", "Season 1 & 2". Numbers are 1-2 digits, so "Season 1 1080p" is no range.
+$script:TV_SEASON_RANGE_PATTERN = '\b(?:Seasons?[\s\.]*\d{1,2}|S\d{1,2})[\s\.]*(?:-|to|thru|&)[\s\.]*(?:Seasons?[\s\.]*|S)?\d{1,2}\b'
+# Score cuts for a pack of another show: it must lose to a pack of the right show, while a name that only
+# has extra words ("Marvels Daredevil" for "Daredevil") still beats single episodes.
+$script:TV_PENALTY_LONGER_NAME = 1000
+$script:TV_PENALTY_OTHER_SHOW = 2000
 
 function Test-TvTorrentSafe {
     # False when the name carries an executable or archive extension, or looks like a game, software or a book.
@@ -36,13 +42,16 @@ function Test-TvTorrentSafe {
 }
 
 function Get-TvTorrentKind {
-    # 'complete-series', 'season-pack', 'episode' or '' for a name that says nothing.
+    # 'complete-series', 'multi-season', 'season-pack', 'episode' or '' for a name that says nothing.
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
 
     if ($Name -imatch $script:TV_COMPLETE_SERIES_PATTERN) {
         return 'complete-series'
+    }
+    if ($Name -imatch $script:TV_SEASON_RANGE_PATTERN) {
+        return 'multi-season'
     }
     if ($Name -imatch 'S\d{2}E\d{2}') {
         return 'episode'
@@ -68,7 +77,7 @@ function Get-TvTorrentScore {
     $score = $Seeders
     $hasEpisode = $Name -imatch 'S\d{2}E\d{2}'
     $hasSeason = $Name -imatch '(S\d{2}|Season[\s\.\-]+\d+)'
-    if ($Name -imatch '(Complete[\s\.\-]+Series|Complete[\s\.\-]+Collection|All[\s\.\-]+Seasons|Seasons?[\s\.\-]+\d+[\s\-]+\d+)') {
+    if ($Name -imatch $script:TV_COMPLETE_SERIES_PATTERN -or $Name -imatch $script:TV_SEASON_RANGE_PATTERN) {
         $score += 2000
     } elseif ($Name -imatch '(Complete[\s\.\-]+Season|Season[\s\.\-]+\d+[\s\.\-]+Complete|S\d{2}[\s\.\-]+Complete)') {
         $score += 1800
@@ -98,10 +107,13 @@ function Get-TvTorrentCandidate {
     <#
     .SYNOPSIS
     Filters the safe rows, scores them and returns the best -Max first; ties keep the API's order so --pick numbers stay stable.
+    .DESCRIPTION
+    Match is the show-name match with -Query (Get-TvTitleMatch); a worse match lowers the score.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Row,
+        [Parameter(Mandatory)][string]$Query,
         [Parameter(Mandatory)][int]$Max
     )
 
@@ -111,14 +123,18 @@ function Get-TvTorrentCandidate {
         if ($row.Name.Trim().Length -lt 3 -or -not (Test-TvTorrentSafe -Name $row.Name)) {
             continue
         }
+        $match = Get-TvTitleMatch -TorrentName $row.Name -Query $Query
+        $score = Get-TvTorrentScore -Name $row.Name -Seeders ([int]$row.Seeders)
+        if ($match -eq 1) { $score -= $script:TV_PENALTY_LONGER_NAME } elseif ($match -eq 0) { $score -= $script:TV_PENALTY_OTHER_SHOW }
         [pscustomobject]@{
             Order    = $order
             Name     = $row.Name
             Magnet   = $row.Magnet
             Seeders  = [int]$row.Seeders
             Size     = Format-DlBytes -Bytes $row.SizeBytes
-            Score    = Get-TvTorrentScore -Name $row.Name -Seeders ([int]$row.Seeders)
+            Score    = $score
             Kind     = Get-TvTorrentKind -Name $row.Name
+            Match    = $match
         }
     })
     return @($candidates | Sort-Object -Property @{ Expression = 'Score'; Descending = $true }, @{ Expression = 'Order' } |

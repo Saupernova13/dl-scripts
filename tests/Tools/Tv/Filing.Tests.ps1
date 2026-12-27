@@ -22,6 +22,28 @@ Describe 'Get-TvShowName and Get-TvSeasonNumber' {
         Invoke-Module 'Get-TvSeasonNumber' @{ TorrentName = $name } | Should -Be $season
     }
 
+    It 'reads <name> as the range <range>' -ForEach @(
+        @{ name = 'Show Season 1-5'; range = $true }
+        @{ name = 'Cold Case - Season 1 to 7 - Mp4 x264 AC3 1080p'; range = $true }
+        @{ name = 'Show Seasons 1-3'; range = $true }
+        @{ name = 'Show Seasons 5 to 8'; range = $true }
+        @{ name = 'Show S01-S07'; range = $true }
+        @{ name = 'Show S01-07'; range = $true }
+        @{ name = 'Show S01 - S02'; range = $true }
+        @{ name = 'Show Season 1 thru 4'; range = $true }
+        @{ name = 'Show Season 1 & 2'; range = $true }
+        @{ name = 'Show Season 1 1080p'; range = $false }
+        @{ name = 'Show Season 10 720p'; range = $false }
+        @{ name = 'Show Season 4 Complete'; range = $false }
+        @{ name = 'Show S02 2160p'; range = $false }
+        @{ name = 'Show S01E01-E03'; range = $false }
+        @{ name = 'Show S01E01'; range = $false }
+    ) {
+        $season = Invoke-Module 'Get-TvSeasonNumber' @{ TorrentName = $name }
+        if ($range) { $season | Should -BeNullOrEmpty } else { $season | Should -Not -BeNullOrEmpty }
+        InModuleScope DlScripts -Parameters @{ Name = $name } { $Name -imatch $script:TV_SEASON_RANGE_PATTERN } | Should -Be $range
+    }
+
     It 'strips invalid file-name characters' {
         Invoke-Module 'Get-TvShowName' @{ TorrentName = 'Who: Is? This S01E01' } | Should -Be 'Who Is This'
     }
@@ -64,6 +86,11 @@ Describe 'Get-TvSavePath' {
         Invoke-Module 'Get-TvSavePath' @{ Root = $TestDrive; TorrentName = 'Breaking Bad S01-S05 720p Bluray x265-BMF'; Fallback = 'Breaking Bad'; CompleteSeries = $true } | Should -Be $folder
         Invoke-Module 'Get-TvSavePath' @{ Root = $TestDrive; TorrentName = 'Breaking Bad S01-S05 720p Bluray x265-BMF'; Fallback = 'Breaking Bad' } | Should -Be $folder
         Invoke-Module 'Get-TvSavePath' @{ Root = $TestDrive; TorrentName = 'Breaking Bad S02 720p'; Fallback = 'Breaking Bad'; CompleteSeries = $true } | Should -Be $folder
+    }
+
+    It 'files a pack of seasons 1 to 7 in the show folder' {
+        Invoke-Module 'Get-TvSavePath' @{ Root = $TestDrive; TorrentName = 'Cold Case - Season 1 to 7 - Mp4 x264 AC3 1080p'; Fallback = 'Cold Case' } |
+            Should -Be (Join-Path $TestDrive 'Cold Case')
     }
 
     It 'falls back to the query when the name has no show, and to the root when nothing is usable' {
