@@ -115,6 +115,8 @@ This matters when the caller is a script, a scheduled task, or an AI agent.
 
 `dl tv` and `dl anime` file torrent episodes into `<Show>\Season NN` (anime: `<Show>`), reusing an existing show folder. `dl tv` files KissKH episodes as `<Title>\<Title> S01E<NN>.mp4` with `.<lang>.srt` beside them.
 
+Running the same `dl tv` (KissKH), `dl manga` (chapters), `dl comics` or `dl rom` command again while its job is unfinished returns the same `jobId` and continues the job if it was paused.
+
 The torrent scripts hand the file to qBittorrent. qBittorrent owns the download
 and is where you watch it. They need no job system of their own.
 
