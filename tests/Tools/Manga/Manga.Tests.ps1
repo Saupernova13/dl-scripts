@@ -99,6 +99,23 @@ Describe 'Invoke-DlManga' {
             @($job.state.items.label) | Should -Be @('Chapter 100.5', 'Chapter 317', 'Chapter 318')
         }
 
+        It 'returns the unfinished job when the same chapters are asked for again' {
+            $first = Invoke-Manga
+            $again = Invoke-Manga
+            $again.status | Should -Be 'started'
+            $again.jobId | Should -Be $first.jobId
+            $again.chapters | Should -Be 7
+            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        }
+
+        It 'starts a job for only the chapters no unfinished job has' {
+            $first = Invoke-Manga @{ From = 100; To = 318 }
+            $second = Invoke-Manga
+            $second.jobId | Should -Not -Be $first.jobId
+            $second.chapters | Should -Be 4
+            @($script:Started.Job.state.items.label) | Should -Not -Contain 'Chapter 317'
+        }
+
         It 'only lists the chapters whose .cbz is not on disk' {
             $folder = Join-Path (Join-Path $script:Library 'Manhwa') 'Overlord'
             New-Item -ItemType Directory -Path $folder -Force | Out-Null

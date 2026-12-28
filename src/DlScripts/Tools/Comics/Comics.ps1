@@ -90,6 +90,15 @@ function New-ComicJobItem {
     return [pscustomobject]@{ label = $Item.Label; dlsUrl = $Item.DlsUrl; sizeBytes = [long]$Item.SizeBytes; fileName = ''; status = 'pending'; error = '' }
 }
 
+function New-ComicStartedResult {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $bytes = [long]$Job.progress.total
+    $data = @{ jobId = $Job.id; destination = $Job.destination; post = $Job.title; files = @($Job.state.items).Count; bytes = $bytes; size = (Format-DlBytes -Bytes $bytes) }
+    return (New-DlResult -Tool 'comics' -Status started -Title $Job.title -Message "Check: dl status $($Job.id)" -Data $data)
+}
+
 function Start-ComicDownload {
     # Creates the job with every file listed up front, starts its worker and returns the started result.
     [CmdletBinding()]
@@ -100,14 +109,18 @@ function Start-ComicDownload {
     )
 
     $items = @($Posts | ForEach-Object { $_.Items } | ForEach-Object { New-ComicJobItem -Item $_ })
+    $split = Split-DlJobItem -Tool 'comics' -Destination $Folder -Item $items -Key 'dlsUrl'
+    if ($split.Free.Count -eq 0) {
+        return (New-ComicStartedResult -Job $split.Job)
+    }
+    $items = @($split.Free)
     $bytes = [long](@($items | ForEach-Object { $_.sizeBytes } | Measure-Object -Sum).Sum)
     $title = if ($Posts.Count -eq 1) { $Posts[0].Title } else { "$Series ($($Posts.Count) posts)" }
     $state = @{ series = $Series; posts = @($Posts | ForEach-Object { $_.Title }); items = $items }
     $job = New-DlJob -Tool 'comics' -Title $title -Destination $Folder -Unit bytes -Total $bytes -State $state
     Start-DlJob -Job $job | Out-Null
     Write-DlLog -Level SUCCESS -Message "Background job started: $title ($($items.Count) files)"
-    $data = @{ jobId = $job.id; destination = $Folder; post = $title; files = $items.Count; bytes = $bytes; size = (Format-DlBytes -Bytes $bytes) }
-    return (New-DlResult -Tool 'comics' -Status started -Title $title -Message "Check: dl status $($job.id)" -Data $data)
+    return (New-ComicStartedResult -Job $job)
 }
 
 function Invoke-DlComics {
@@ -116,7 +129,7 @@ function Invoke-DlComics {
     A Western comic from GetComics, filed under <Comics>/<Series> by a background job.
     .DESCRIPTION
     Searches GetComics, picks the best post that has a direct download and starts a job that
-    streams its files (resumable) and unpacks zip, rar and 7z packs. Check it with dl status <id>. --list shows the
+    streams its files (resumable) and unpacks zip, rar and 7z packs. Check it with dl status <id>; a rerun while its job is unfinished returns that job. --list shows the
     numbered candidates and downloads nothing; --pick <n> downloads candidate n.
     .PARAMETER Query
     The title, or the address of a getcomics.org post.
