@@ -117,6 +117,14 @@ function New-MangaJobItem {
     return [pscustomobject]@{ id = $Chapter.Id; label = $Chapter.Label; number = $Chapter.NumberText; special = [bool]$Chapter.IsSpecial; status = 'pending'; error = '' }
 }
 
+function New-MangaStartedResult {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $data = @{ jobId = $Job.id; series = $Job.title; shelf = $Job.state.shelf; chapters = @($Job.state.items).Count; destination = $Job.destination }
+    return (New-DlResult -Tool 'manga' -Status started -Title $Job.title -Message "Check: dl status $($Job.id)" -Data $data)
+}
+
 function Start-MangaChapter {
     # Builds the chapters still to fetch, skipping the .cbz files already there, and starts the job for them.
     [CmdletBinding()]
@@ -138,12 +146,16 @@ function Start-MangaChapter {
         return (New-DlResult -Tool 'manga' -Status upToDate -Title $title -Message "$title is up to date: all $($selected.Count) chapters are already in $($Plan.Folder).")
     }
     $items = @($todo | ForEach-Object { New-MangaJobItem -Chapter $_ })
+    $split = Split-DlJobItem -Tool 'manga' -Destination $Plan.Folder -Item $items -Key 'id'
+    if ($split.Free.Count -eq 0) {
+        return (New-MangaStartedResult -Job $split.Job)
+    }
+    $items = @($split.Free)
     $state = @{ series = $Plan.Series; seriesName = $Plan.SeriesName; shelf = $Plan.Shelf; items = $items }
     $job = New-DlJob -Tool 'manga' -Title $title -Destination $Plan.Folder -Unit items -Total $items.Count -State $state
     Start-DlJob -Job $job | Out-Null
     Write-DlLog -Level SUCCESS -Message "Background job started: $title ($($items.Count) chapters)"
-    $data = @{ jobId = $job.id; series = $title; shelf = $Plan.Shelf; chapters = $items.Count; destination = $Plan.Folder }
-    return (New-DlResult -Tool 'manga' -Status started -Title $title -Message "Check: dl status $($job.id)" -Data $data)
+    return (New-MangaStartedResult -Job $job)
 }
 
 function Resolve-MangaPick {
@@ -174,7 +186,7 @@ function Invoke-DlManga {
     torrents). A Manga series prefers a torrent with enough seeders; Manhwa and Webtoons prefer
     chapters. --chapters, --from, --to or --volumes force one source. Chapters are written by a job
     (check it with dl status <id>); rerunning skips chapters already on disk, so it doubles as an
-    update. --list shows the numbered options and downloads nothing; --pick <n> takes one.
+    update, and a rerun while its job is unfinished returns that job. --list shows the numbered options and downloads nothing; --pick <n> takes one.
     .PARAMETER Query
     The title.
     .PARAMETER Chapters

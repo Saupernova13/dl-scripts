@@ -89,6 +89,23 @@ Describe 'Invoke-DlComics' {
         $job.state.items[0].label | Should -BeLike 'Saga Vol. 1 (2012) part 1'
     }
 
+    It 'returns the unfinished job when the same post is asked for again' {
+        $first = Invoke-Comics
+        $again = Invoke-Comics
+        $again.status | Should -Be 'started'
+        $again.jobId | Should -Be $first.jobId
+        $again.files | Should -Be 3
+        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+    }
+
+    It 'starts a job for only the files no unfinished job has' {
+        $first = Invoke-Comics @{ Pick = 2 }
+        $second = Invoke-Comics @{ All = $true }
+        $second.jobId | Should -Not -Be $first.jobId
+        $second.files | Should -Be 5
+        @($script:Started.Job.state.items.dlsUrl) | Should -Not -Contain 'https://getcomics.org/dls/https://getcomics.org/b/1'
+    }
+
     It '--pick downloads candidate n of the ranking' {
         $result = Invoke-Comics @{ Pick = 2 }
         $result.post | Should -Be 'Saga Vol. 2 (2013)'

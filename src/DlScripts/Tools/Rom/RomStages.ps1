@@ -160,16 +160,57 @@ function Start-RomPs2Job {
     return $job
 }
 
+function Get-RomStateField {
+    # A job state field, or $null when an old job lacks it.
+    [CmdletBinding()]
+    param($State, [Parameter(Mandatory)][string]$Name)
+
+    $property = if ($State) { $State.PSObject.Properties[$Name] } else { $null }
+    return $(if ($property) { $property.Value } else { $null })
+}
+
+function Find-RomOpenJob {
+    # The unfinished job already downloading this option, or $null. Titles repeat, so each source is matched by what is unique to it.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
+
+    $destination = Join-Path $Request.Root (Get-RomOptionFolder -Option $Option -Request $Request)
+    foreach ($job in @(Get-DlOpenJob -Tool 'rom' -Destination $destination)) {
+        $state = $job.state
+        $kind = Get-RomStateField -State $state -Name 'kind'
+        $same = switch ($Option.source) {
+            'rgt' {
+                $build = [string](Get-RomStateField -State $state -Name 'build')
+                $kind -eq 'web' -and (Get-RomStateField -State $state -Name 'sourceUrl') -eq $Option.Raw.Url -and
+                (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
+            }
+            'ps2torrent' { $kind -eq 'torrent' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
+            default { $kind -eq 'telegram' -and (Get-RomStateField -State $state -Name 'command') -eq $Option.Raw.DownloadCmd }
+        }
+        if ($same) { return $job }
+    }
+    return $null
+}
+
 function Start-RomOption {
-    # Starts the job for one option; returns the job, or $null when the pick cannot be started (no links).
+    # Starts the job for one option, or returns the unfinished one that already has it; $null when the pick cannot be started (no links).
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request, $Context)
 
-    switch ($Option.source) {
-        'rgt' { return (Start-RomWebJob -Option $Option -Request $Request) }
-        'ps2torrent' { return (Start-RomPs2Job -Option $Option -Request $Request -Context $Context) }
-        default { return (Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request) }
+    $open = Find-RomOpenJob -Option $Option -Request $Request
+    if ($open) {
+        Join-DlOpenJob -Job $open
+        return $open
     }
+    $job = switch ($Option.source) {
+        'rgt' { Start-RomWebJob -Option $Option -Request $Request }
+        'ps2torrent' { Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
+        default { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
+    }
+    if ($job) {
+        Write-DlLog -Level SUCCESS -Message "Background job started: $($job.title)"
+    }
+    return $job
 }
 
 function Get-RomOptionFolder {

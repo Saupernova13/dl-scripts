@@ -81,7 +81,6 @@ function Get-RomStartedResult {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Request)
 
-    Write-DlLog -Level SUCCESS -Message "Background job started: $($Job.title)"
     $data = @{ jobId = $Job.id; source = $Job.state.kind; platform = $Job.state.platform; destination = $Job.destination }
     return (New-DlResult -Tool 'rom' -Status started -Title $Job.title -Message "Check: dl status $($Job.id)" -Data $data)
 }
@@ -94,7 +93,8 @@ function Invoke-DlRom {
     Sources are tried in order: The Repo (retrogametalk.com); for PS2 the Redump archive torrent when The
     Repo has nothing; then the console's Telegram bot (log in once with dl telegram login). The Telegram-only
     consoles (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to their bot. The download
-    runs as a job: check it with dl status <id>, resume it with dl resume <id>. --list shows the numbered
+    runs as a job: check it with dl status <id>, resume it with dl resume <id>; the same command again while its job is unfinished returns
+    that job. --list shows the numbered
     options of the first source that has any and downloads nothing; --pick <n> takes one. A game already
     installed is reported as up to date.
     .PARAMETER Query
