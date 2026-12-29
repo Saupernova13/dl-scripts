@@ -16,6 +16,8 @@
 #        Title                      (no size)
 #        /download690 /rate690
 #
+# Since December 2026 the header reads "Torrents found: 5"; both word orders are accepted.
+#
 # One line-by-line reader covers all three: an entry is the title lines gathered since the last
 # blank line or command line, closed by the line carrying /download<id>. Everything else in the
 # message (the legend, footers, ads, the "Bots may disappear" notice) never matches that shape
@@ -37,7 +39,7 @@ $script:NSWTL_KIND_GATE      = 'gate'
 $script:NSWTL_KIND_RATELIMIT = 'ratelimit'
 $script:NSWTL_KIND_OTHER     = 'other'
 
-$script:NSWTL_HEADER_RX   = '(?i)\bFound\s+(?:torrents|games)(?:\s+for\s+you)?\s*:\s*(\d+)'
+$script:NSWTL_HEADER_RX   = '(?i)\b(?:Found\s+(?:torrents|games)|(?:torrents|games)\s+found)(?:\s+for\s+you)?\s*:\s*(\d+)'
 $script:NSWTL_NOTFOUND_RX = '(?i)\bno\s+(?:torrents|games|results)\s+found\b|\bnothing\s+(?:was\s+)?found\b'
 $script:NSWTL_PASSWORD_RX = '(?i)\bplease\s+enter\s+the\s+(?:correct\s+)?password\b'
 $script:NSWTL_GATE_RX     = '(?i)\bsubscribe\b|\bjoin\s+(?:our|the|my)\s+(?:channel|group)\b|\bmember\s+of\s+(?:our|the)\s+channel\b|\bto\s+use\s+(?:this|the)\s+bot\b.*\bchannel\b'
