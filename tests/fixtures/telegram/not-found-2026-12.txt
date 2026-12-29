@@ -1,0 +1,9 @@
+"download" - download the torrent
+"cover" - view torrent details, check available languages and rate the game
+
+❌Torrents found: 0❌
+
+No torrents found for your query - please refine your search and try again.
+
+You can help us improve this bot.
+Press /donate

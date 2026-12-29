@@ -111,6 +111,17 @@ Describe 'NSWTL reply parser' {
         @($ascension.DownloadCmd | Select-Object -Unique).Count | Should -Be 3
     }
 
+    It 'reads the header wording of December 2026 ("Torrents found: N")' {
+        $r = Get-FixtureReply 'results-ps5-2026-12.txt'
+        $r.Kind  | Should -Be 'results'
+        $r.Total | Should -Be 2
+        @($r.Results.Title)    | Should -Be @('Stray [FPKG]', 'Stray')
+        @($r.Results.SizeText) | Should -Be @('7.02 GB', '6.32 GB')
+        $none = Get-FixtureReply 'not-found-2026-12.txt'
+        $none.Kind  | Should -Be 'notfound'
+        $none.Total | Should -Be 0
+    }
+
     It 'ignores the extra footer some bots add' {
         $r = Get-FixtureReply 'results-ps3.txt'      # ends with the "Bots may disappear ... /gui" notice
         $r.Results.Count | Should -Be 10
