@@ -104,6 +104,8 @@ Destination choice is not Core, because it asks the drive registry: it is
 | LibGen | `Clients/LibGen.ps1` | Library Genesis search and download pages |
 | OpenSubtitles | `Clients/OpenSubtitles.ps1`, `Clients/OpenSubtitlesRank.ps1` | The open REST search at rest.opensubtitles.org (by file hash and IMDb id), ranking of the rows, and the gzipped download; the base URL is a parameter (`subs.openSubtitlesUrl`) |
 | NswtlBot | `Clients/NswtlBot.ps1`, `Clients/TelegramBot.ps1` | The NSWTL Telegram library bots: which bot serves which console, how their replies are parsed (several layouts) and the conversation (search, pages, `/download`), over the Telegram client |
+| PS5 | `Clients/PS5.ps1` | A jailbroken PS5: which of its addresses answers, and the console operations of the PS5Tools module (install a .pkg, move, unpack .nsz, item type, new folder), with their host output silenced |
+| Transmission | `Clients/Transmission.ps1` | Transmission's RPC (on the PS5): the session id, adding a .torrent, reading, stopping, starting, verifying, renaming and removing a torrent, free space; takes the base URL as a parameter |
 | PirateBay | `Clients/PirateBay.ps1` | apibay.org TV search rows and the magnet link for a torrent |
 | YifySubs | `Clients/YifySubs.ps1` | yts-subs.com subtitle lists by IMDb id and the zipped subtitle download; the two addresses are parameters (`subs.yifyUrl`, `subs.yifyDownloadUrl`) |
 | Yts | `Clients/Yts.ps1` | YTS list_movies search: movies with their IMDb id, plot, torrents and a magnet link for each; the base URL is a parameter (`movie.ytsBaseUrl`) |

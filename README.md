@@ -88,6 +88,7 @@ dl tv "Queen of Tears" --asian --episodes 1-4
 dl rom "Zelda" --platform n64
 dl rom "Danganronpa V3" --platform vita
 dl rom "Mario Kart 8" --platform switch      # Telegram bot only
+dl rom "Astro Bot" --platform ps5 --to ps5    # a jailbroken PS5 downloads and installs it
 ```
 
 Config is created for you at `%LOCALAPPDATA%\dlScripts\config.json` on first run.
@@ -197,6 +198,7 @@ Kebab-case is the documented style across every command:
 | `--movie` | `dl anime` only: a film, saved loose in the anime movie root (the default is a series) |
 | `--trusted-only`, `--filter TEXT` | `dl anime` only: trusted nyaa uploaders only; extra search words (replaces the automatic "dual audio") |
 | `--episodes RANGE` | `dl tv` with KissKH only: `3`, `1-4`, `5-` |
+| `--to ps5` | `dl rom` only: a jailbroken PS5 downloads and installs the game itself ([guide](docs/tools/rom.md#to-the-ps5)) |
 | `--vita emu\|console\|any`, `--source auto\|rgt\|telegram`, `--platform NAME`, `--region NAME` | `dl rom` only: the Vita build, where to look, the console and the preferred region |
 | `--chapters`, `--volumes` | `dl manga` only: force Weeb Central chapters or nyaa.si volume torrents |
 | `--from N`, `--to N` | `dl manga` only: chapter range (implies `--chapters`) |
