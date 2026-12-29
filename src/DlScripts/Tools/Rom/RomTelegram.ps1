@@ -51,6 +51,16 @@ function Get-RomStagingDir {
     return (Join-Path (Join-Path $Root $script:ROM_TORRENT_STAGING) $Folder)
 }
 
+function Get-RomTorrentFile {
+    # Asks the bot for the picked result's .torrent and saves it; returns what Get-TgRomTorrent does.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Context)
+
+    Write-DlLog -Level INFO -Message "Requesting the torrent for: $($Result.Title)"
+    $torrentDir = Initialize-DlDirectory -Path (Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents')
+    return (Get-TgRomTorrent -Peer $Context.Peer -Result $Result -Family $Context.Family -OutDir $torrentDir -TimeoutSec ([int](Get-DlConfig -Section 'rom').telegramReplyTimeoutSec))
+}
+
 function Start-RomTelegramJob {
     # Fetches the picked result's .torrent, creates the job, hands the torrent to qBittorrent and starts the
     # worker. A torrent qBittorrent already had is recorded as such and never re-added.
@@ -66,10 +76,7 @@ function Start-RomTelegramJob {
         throw "qBittorrent's Web UI is not reachable at ${baseUrl}: start qBittorrent (and enable Tools > Options > Web UI), or set qbittorrent.url."
     }
     $plan = $Context.Plan
-    $config = Get-DlConfig -Section 'rom'
-    Write-DlLog -Level INFO -Message "Requesting the torrent for: $($Result.Title)"
-    $torrentDir = Initialize-DlDirectory -Path (Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents')
-    $got = Get-TgRomTorrent -Peer $Context.Peer -Result $Result -Family $Context.Family -OutDir $torrentDir -TimeoutSec ([int]$config.telegramReplyTimeoutSec)
+    $got = Get-RomTorrentFile -Result $Result -Context $Context
     $saveDir = Get-RomStagingDir -Root $Request.Root -Folder $plan.Folder
     $build = if ($plan.TgKey -eq 'vita') { $script:VITA_BUILD_CONSOLE } else { '' }
     $state = @{

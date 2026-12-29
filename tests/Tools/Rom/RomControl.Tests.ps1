@@ -148,3 +148,54 @@ Describe 'Invoke-DlRomControl' {
         }
     }
 }
+
+Describe 'Invoke-DlRomControl for a PS5 job' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Write-DlLog { }
+        Mock -ModuleName DlScripts Import-DlPs5Tools { }
+        Mock -ModuleName DlScripts Get-DlPs5Address { 'console' }
+        Mock -ModuleName DlScripts Get-TransmissionTorrent { [pscustomobject]@{ hashString = 'abc' } }
+        Mock -ModuleName DlScripts Stop-TransmissionTorrent { }
+        Mock -ModuleName DlScripts Remove-TransmissionTorrent { }
+        Mock -ModuleName DlScripts Stop-QBittorrentTorrent { }
+        Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
+        $script:Ps5State = @{ kind = 'ps5'; ps5Hash = 'abc'; step = 'downloading'; items = @() }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'refuses while the job is <Step>' -TestCases @(@{ Step = 'installing' }, @{ Step = 'filing' }, @{ Step = 'cleaning up' }) {
+        $script:Ps5State.step = $Step
+        { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*being installed on the PS5*'
+    }
+
+    It 'refuses while the PS5 does not answer' {
+        Mock -ModuleName DlScripts Get-DlPs5Address { $null }
+        { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*does not answer*'
+    }
+
+    It 'needs no console once the download is deleted' {
+        Mock -ModuleName DlScripts Get-DlPs5Address { $null }
+        $script:Ps5State.ps5Hash = ''
+        { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Not -Throw
+    }
+
+    It 'pause stops the torrent on the PS5 only' {
+        Invoke-Control (New-RomControlJob $script:Ps5State) 'pause'
+        Should -Invoke -ModuleName DlScripts Stop-TransmissionTorrent -Times 1 -Exactly -ParameterFilter { $Hash -eq 'abc' }
+        Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 0 -Exactly
+    }
+
+    It 'remove removes the torrent when it is still there' {
+        Invoke-Control (New-RomControlJob $script:Ps5State) 'remove'
+        Should -Invoke -ModuleName DlScripts Remove-TransmissionTorrent -Times 1 -Exactly
+        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0 -Exactly
+    }
+
+    It 'remove leaves the console alone when the torrent is gone' {
+        Mock -ModuleName DlScripts Get-TransmissionTorrent { $null }
+        Invoke-Control (New-RomControlJob $script:Ps5State) 'remove'
+        Should -Invoke -ModuleName DlScripts Remove-TransmissionTorrent -Times 0 -Exactly
+    }
+}

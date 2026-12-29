@@ -106,6 +106,38 @@ Describe 'dl rom' {
     }
 }
 
+Describe 'dl rom --to ps5' {
+
+    BeforeEach {
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Get-RomRoot { throw 'no ROM library on this computer' }
+    }
+
+    It 'refuses <Name> as a usage error' -TestCases @(
+        @{ Name = 'no platform'; Extra = @{}; Says = '*needs --platform*' }
+        @{ Name = 'a platform without a PS5 rule'; Extra = @{ Platform = 'n64' }; Says = '*cannot take*ps4, ps5*' }
+        @{ Name = 'The Repo'; Extra = @{ Platform = 'ps2'; Source = 'rgt' }; Says = '*--source*' }
+        @{ Name = '--dest'; Extra = @{ Platform = 'ps2'; Dest = 'x' }; Says = '*--dest*' }
+        @{ Name = '--no-extract'; Extra = @{ Platform = 'ps2'; NoExtract = $true }; Says = '*--no-extract*' }
+    ) {
+        { InModuleScope DlScripts -Parameters @{ Extra = $Extra } { Invoke-DlRom -Query 'x' -To ps5 @Extra } } | Should -Throw $Says
+    }
+
+    It 'asks the bot, without a ROM library, and lists with the flags to pick by' {
+        Mock -ModuleName DlScripts Search-RomTelegram {
+            @{ Context = @{}; Total = 2; Results = @(
+                    [pscustomobject]@{ Title = 'Game'; SizeText = '1 GB'; DownloadCmd = '/download1'; Truncated = $false }
+                    [pscustomobject]@{ Title = 'Game [FPKG]'; SizeText = '1 GB'; DownloadCmd = '/download2'; Truncated = $false }) }
+        }
+        $result = InModuleScope DlScripts { Invoke-DlRom -Query 'game' -Platform ps4 -To ps5 -List }
+        $result.status | Should -Be 'listed'
+        $result.destination | Should -Be 'PS5 home screen'
+        $result.message | Should -BeLike '*--platform ps4 --to ps5 --pick <n>*'
+        $result.items[1].picked | Should -BeTrue
+        $result.items[0].picked | Should -BeFalse
+    }
+}
+
 Describe 'The Telegram hand-off' {
 
     BeforeEach {
@@ -239,6 +271,19 @@ Describe 'The rom cleaner' {
         # The running job's working folder is beside the ROMs now; what is left in the old folder is nobody's.
         ($paths | Where-Object { $_ -like "*.dl-rom-torrent*$($targets.Id)" }).Count | Should -Be 0
         ($paths | Where-Object { $_ -like "*rom-work*$($targets.Id)" }).Count | Should -Be 1
+    }
+
+    It 'makes no folder of a PS5 job but keeps its .torrent' {
+        $targets = InModuleScope DlScripts {
+            $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $file = Join-Path $dir 'ps5.torrent'
+            Set-Content -LiteralPath $file -Value 'd4:infoe'
+            $job = New-DlJob -Tool 'rom' -Title 'P' -Destination 'PS5 home screen' -Unit bytes -State @{ kind = 'ps5'; torrentFile = $file }
+            $job.status = 'failed'; Save-DlJob -Job $job
+            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
+        }
+        ($targets | Where-Object { $_ -like '*ps5.torrent' }).Count | Should -Be 0
     }
 
     It 'offers bot .torrent files of finished jobs and keeps the one a resumable job re-adds from' {

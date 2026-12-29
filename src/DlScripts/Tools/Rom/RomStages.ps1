@@ -75,7 +75,12 @@ function Get-RomTelegramOption {
 
     $search = Search-RomTelegram -Query $Request.Query -Plan $Request.Plan -All:$All
     $shown = @($search.Results | Select-Object -First $Request.MaxResults)
-    $default = Select-TgResult -Results $search.Results -Query $Request.Query -Region $Request.Region
+    $default = $null
+    if ($Request.To) {
+        # On the PS5 an installer file beats a game folder.
+        $default = Select-TgResult -Results @($shown | Where-Object { $_.Title -match '\[(FPKG|PKG)\]' }) -Query $Request.Query -Region $Request.Region
+    }
+    if (-not $default) { $default = Select-TgResult -Results $search.Results -Query $Request.Query -Region $Request.Region }
     $options = @(foreach ($result in $shown) {
             $detail = (@($Request.Plan.Folder, $result.SizeText, $result.DownloadCmd) | Where-Object { $_ }) -join ' | '
             $option = New-RomOption -Source 'telegram' -Title $result.Title -Detail $detail -Raw $result
@@ -174,7 +179,9 @@ function Find-RomOpenJob {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
 
-    $destination = Join-Path $Request.Root (Get-RomOptionFolder -Option $Option -Request $Request)
+    $folder = Get-RomOptionFolder -Option $Option -Request $Request
+    $destination = if ($Request.To) { Get-RomPs5Destination -Platform $folder } else { Join-Path $Request.Root $folder }
+    $botKind = if ($Request.To) { 'ps5' } else { 'telegram' }
     foreach ($job in @(Get-DlOpenJob -Tool 'rom' -Destination $destination)) {
         $state = $job.state
         $kind = Get-RomStateField -State $state -Name 'kind'
@@ -185,7 +192,7 @@ function Find-RomOpenJob {
                 (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
             }
             'ps2torrent' { $kind -eq 'torrent' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
-            default { $kind -eq 'telegram' -and (Get-RomStateField -State $state -Name 'command') -eq $Option.Raw.DownloadCmd }
+            default { $kind -eq $botKind -and (Get-RomStateField -State $state -Name 'command') -eq $Option.Raw.DownloadCmd }
         }
         if ($same) { return $job }
     }
@@ -205,7 +212,10 @@ function Start-RomOption {
     $job = switch ($Option.source) {
         'rgt' { Start-RomWebJob -Option $Option -Request $Request }
         'ps2torrent' { Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
-        default { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
+        default {
+            if ($Request.To) { Start-RomPs5Job -Result $Option.Raw -Context $Context -Request $Request }
+            else { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
+        }
     }
     if ($job) {
         Write-DlLog -Level SUCCESS -Message "Background job started: $($job.title)"

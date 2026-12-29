@@ -113,8 +113,10 @@ function Invoke-DlRomJob {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
-    Initialize-DlDirectory -Path $Job.destination | Out-Null
     Write-DlLog -Level INFO -Message "Worker started: $($Job.title) ($($Job.state.kind))"
+    # Its destination is on the console, not a folder here.
+    if ($Job.state.kind -eq 'ps5') { return (Invoke-RomPs5Job -Job $Job) }
+    Initialize-DlDirectory -Path $Job.destination | Out-Null
     Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING
     $outcome = switch ($Job.state.kind) {
         'web' { Invoke-RomWebJob -Job $Job }

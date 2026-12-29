@@ -54,6 +54,27 @@ function Remove-RomJobFile {
     Remove-Item -LiteralPath (Get-RomWorkDir -Job $Job) -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Invoke-RomPs5Control {
+    # dl pause and dl remove for a PS5 job: only its torrent on the console, never qBittorrent or a folder here.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
+
+    $link = @{ Address = ''; Url = ''; Hash = [string](Get-DlJobStateValue -Job $Job -Name 'ps5Hash' -Default ''); Missed = $false }
+    if ($Action -eq 'check') {
+        $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
+        if ($running -and @('installing', 'filing', 'cleaning up') -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
+            throw 'The game is being installed on the PS5 or its download cleared away. Wait a few minutes, then try again.'
+        }
+    }
+    if (-not $link.Hash) { return }
+    Import-DlPs5Tools
+    Connect-RomPs5 -Link $link
+    if ($Action -eq 'pause') { Stop-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash }
+    if ($Action -eq 'remove' -and (Get-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash)) {
+        Remove-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash
+    }
+}
+
 function Invoke-DlRomControl {
     <#
     .SYNOPSIS
@@ -65,6 +86,10 @@ function Invoke-DlRomControl {
         [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
     )
 
+    if ((Get-DlJobStateValue -Job $Job -Name 'kind' -Default '') -eq 'ps5') {
+        Invoke-RomPs5Control -Job $Job -Action $Action
+        return
+    }
     switch ($Action) {
         'check' { Assert-RomCanStop -Job $Job }
         'pause' {

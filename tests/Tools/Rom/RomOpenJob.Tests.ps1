@@ -5,9 +5,9 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     function script:Start-It {
-        param($Option, [string]$VitaBuild = 'any')
-        InModuleScope DlScripts -Parameters @{ Option = $Option; Root = $script:Library; VitaBuild = $VitaBuild } {
-            $request = [pscustomobject]@{ Root = $Root; Slug = 'ps2-iso'; Platform = 'ps2'; VitaBuild = $VitaBuild; Plan = [pscustomobject]@{ Folder = 'switch' } }
+        param($Option, [string]$VitaBuild = 'any', [string]$To = '')
+        InModuleScope DlScripts -Parameters @{ Option = $Option; Root = $script:Library; VitaBuild = $VitaBuild; To = $To } {
+            $request = [pscustomobject]@{ Root = $Root; Slug = 'ps2-iso'; Platform = 'ps2'; VitaBuild = $VitaBuild; Plan = [pscustomobject]@{ Folder = 'switch' }; To = $To }
             Start-RomOption -Option $Option -Request $request -Context @{}
         }
     }
@@ -73,6 +73,20 @@ Describe 'Start-RomOption with an unfinished job' {
         $first = Start-It -Option (New-Option 'rgt' $page) -VitaBuild 'emu'
         (Start-It -Option (New-Option 'rgt' $page) -VitaBuild 'console').id | Should -Not -Be $first.id
         (Start-It -Option (New-Option 'rgt' $page) -VitaBuild 'emu').id | Should -Be $first.id
+    }
+
+    It 'matches a PS5 request only against PS5 jobs' {
+        InModuleScope DlScripts {
+            Mock Start-RomPs5Job {
+                New-DlJob -Tool 'rom' -Title $Result.Title -Destination 'PS5 switch' -Unit bytes -State @{ kind = 'ps5'; command = $Result.DownloadCmd }
+            }
+        }
+        $local = Start-It -Option $script:Tg
+        $first = Start-It -Option $script:Tg -To 'ps5'
+        $first.id | Should -Not -Be $local.id
+        (Start-It -Option $script:Tg -To 'ps5').id | Should -Be $first.id
+        (Start-It -Option $script:Tg).id | Should -Be $local.id
+        Should -Invoke -ModuleName DlScripts Start-RomPs5Job -Times 1 -Exactly
     }
 
     It 'starts a new job after the first one failed' {
