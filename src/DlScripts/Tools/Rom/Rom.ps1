@@ -132,7 +132,7 @@ function Invoke-DlRom {
         [ValidateSet('ps2', 'ps1', 'psx', 'psp', 'eboot', 'vita', 'n64', 'gamecube', 'gc', 'wii', 'wiiu', 'nds', 'ds', 'gba', 'snes', 'nes', 'fds', 'gbc', 'gb',
             'dreamcast', 'dc', 'saturn', 'segacd', 'genesis', 'megadrive', '32x', 'sms', 'mastersystem', 'gamegear', 'gg', 'pico', '3do', 'amiga', 'arcade',
             'msx', 'msdos', 'dos', 'windows', 'scummvm', 'neogeocd', 'ngp', 'ngpc', 'pc88', 'pc98', 'pcfx', 'tg16', 'pcengine', 'tgcd', 'wonderswan', 'ws',
-            'switch', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'xbox')][string]$Platform,
+            'switch', 'nsw', 'ns', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'x360', 'xbox')][string]$Platform,
         [ValidateSet('usa', 'europe', 'japan', 'world', 'korea')][string]$Region,
         [ValidateSet('emu', 'console', 'any')][string]$Vita,
         [ValidateSet('auto', 'rgt', 'telegram')][string]$Source = 'auto',

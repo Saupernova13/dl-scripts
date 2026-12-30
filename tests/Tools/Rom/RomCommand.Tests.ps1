@@ -45,6 +45,11 @@ Describe 'dl rom' {
         $command.Worker | Should -Be 'Invoke-DlRomJob'
     }
 
+    It 'accepts the <Alias> platform alias' -TestCases @(@{ Alias = 'nsw' }, @{ Alias = 'ns' }, @{ Alias = 'x360' }) {
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'telegram'; Context = @{}; Options = @((New-Opt -Source telegram -Title 'T')) } }
+        (InModuleScope DlScripts -Parameters @{ Alias = $Alias } { Invoke-DlRom -Query 'x' -Platform $Alias -List }).status | Should -Be 'listed'
+    }
+
     It 'starts the default option and reports the job id' {
         Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Options = @((New-Opt -Title 'Other'), (New-Opt -Title 'Wanted (USA)' -Picked $true)) } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted' -Platform ps2 }
