@@ -152,7 +152,7 @@ function Start-RomWebJob {
     $state = @{
         kind = 'web'; query = $Request.Query; platform = $folder; region = $Request.Region; build = $build
         noExtract = ([bool]$Request.NoExtract -or $build -eq $script:VITA_BUILD_EMU); noSteam = [bool]$Request.NoSteam
-        sourceUrl = $page.Url; items = $items; installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+        sourceUrl = $page.Url; items = $items; installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
     }
     $job = New-DlJob -Tool 'rom' -Title $page.Title -Destination (Join-Path $Request.Root $folder) -Unit bytes -State $state
     Start-DlJob -Job $job | Out-Null
@@ -169,7 +169,7 @@ function Start-RomPs2Job {
         noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; torrentFile = (Get-Ps2TorrentPath)
         hash = [string]$Context.Index.infohash_v1; fileIndex = [int]$candidate.Index; filePath = [string]$candidate.Path
         savePath = (Get-RomStagingDir -Root $Request.Root -Folder 'ps2'); owned = $false
-        installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
     }
     $job = New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'ps2') -Unit bytes -Total ([long]$candidate.Length) -State $state
     Start-DlJob -Job $job | Out-Null
@@ -187,7 +187,7 @@ function Start-RomWiiJob {
         kind = 'web'; query = $Request.Query; platform = 'wii'; region = $Request.Region; build = ''
         noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; sourceUrl = $url; filePath = [string]$candidate.Path
         items = @(@{ label = (Split-Path -Leaf $candidate.Path); url = $url; status = 'pending'; path = '' })
-        installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
     }
     $job = New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'wii') -Unit bytes -Total ([long]$candidate.Length) -State $state
     Start-DlJob -Job $job | Out-Null

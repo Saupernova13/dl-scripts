@@ -76,7 +76,7 @@ function Start-RomTelegramJob {
         kind = 'telegram'; query = $Request.Query; platform = $plan.Folder; region = $Request.Region; build = $build
         noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; bot = $plan.Bot; sizeText = [string]$Result.SizeText
         command = [string]$Result.DownloadCmd; torrentFile = $got.Path; savePath = $saveDir; hash = ''; owned = $false
-        installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
     }
     $job = New-DlJob -Tool 'rom' -Title $Result.Title -Destination (Join-Path $Request.Root $plan.Folder) -Unit bytes -State $state
     try {

@@ -5,8 +5,6 @@
 # Resumable: dl resume <id> re-runs a failed or orphaned job; a done link is skipped, a partial download
 # continues, and a torrent already in qBittorrent is waited for again, not added twice.
 
-$script:ROM_STEP_DOWNLOADING = 'downloading'
-
 function Get-RomWorkDir {
     # Beside the ROMs: the final move is a rename, and PowerShell 5.1 cannot move a folder across drives.
     [CmdletBinding()]
@@ -23,15 +21,6 @@ function Join-RomNote {
     param([string[]]$Note)
 
     return (@($Note | Where-Object { $_ }) -join '; ')
-}
-
-function Set-RomStep {
-    # Records the step on the job and its message, so dl status shows it.
-    [CmdletBinding()]
-    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Step)
-
-    $Job.state.step = $Step
-    Update-DlJobProgress -Job $Job -Message $Step -Force
 }
 
 function Get-RomOnStep {
@@ -60,8 +49,7 @@ function Invoke-RomWebJob {
         if ($item.status -eq 'done') { $installed += @($item.path); $steam = $true; continue }
         $name = ([string]$item.label) -replace '[<>:"/\\|?*]', '_'
         $path = Join-Path $work $name
-        $state.step = $script:ROM_STEP_DOWNLOADING
-        Update-DlJobProgress -Job $Job -Current ([string]$item.label) -Message $script:ROM_STEP_DOWNLOADING -Force
+        Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING -Current ([string]$item.label)
         try {
             $report = { param($done, $total) Update-DlJobProgress -Job $romJob -Done ($romBase + $done) -Total ($romBase + $total) }
             [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress $report)
@@ -94,7 +82,7 @@ function Add-RomSteamStep {
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Outcome)
 
     if ($Job.state.noSteam -or -not [bool](Get-DlConfig -Section 'rom').steamSync -or -not $Outcome.SteamSync -or @($Outcome.Installed).Count -eq 0) { return }
-    Set-RomStep -Job $Job -Step 'steam-sync'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_STEAM_SYNC
     try {
         Sync-RomToSteam -RomDest $Job.destination -RomsBase (Split-Path -Parent $Job.destination) -InstalledCount @($Outcome.Installed).Count -Title $Job.title
     } catch {
@@ -130,7 +118,7 @@ function Invoke-DlRomJob {
         $Job.state.handoff = Get-Ps2Handoff -Title $Job.title -Region ([string]$Job.state.region)
     }
     Add-RomSteamStep -Job $Job -Outcome $outcome
-    $Job.state.step = 'done'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_DONE
     Save-DlJob -Job $Job
     $message = "Installed: $($installed -join ', ')"
     if ($outcome.ManualNote) { $message = "Installed - manual step: $($outcome.ManualNote) ($($installed -join ', '))" }
