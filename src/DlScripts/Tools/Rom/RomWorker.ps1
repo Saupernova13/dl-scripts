@@ -1,9 +1,16 @@
-# The rom background worker. A job's state.kind picks the download: web (The Repo links), torrent (one file of
-# the PS2 archive) or telegram (a bot's torrent). Each returns @{ Installed; ManualNote; SteamSync; Reason };
-# a Reason means failed. The shared tail adds the result to Steam and builds the final message.
+# The rom background worker. A job's state.kind picks the download: web (a list of URLs: The Repo's links, or one
+# zip of the Wii archive), torrent (one file of the PS2 archive torrent) or telegram (a bot's torrent). Each returns
+# @{ Installed; ManualNote; SteamSync; Reason }; a Reason means failed. The shared tail adds the result to Steam and
+# builds the final message.
 #
 # Resumable: dl resume <id> re-runs a failed or orphaned job; a done link is skipped, a partial download
 # continues, and a torrent already in qBittorrent is waited for again, not added twice.
+
+$script:ROM_JOB_RUNNERS = @{
+    web = { param($Job) Invoke-RomWebJob -Job $Job }
+    torrent = { param($Job) Invoke-RomPs2Job -Job $Job }
+    telegram = { param($Job) Invoke-RomTelegramJob -Job $Job }
+}
 
 function Get-RomWorkDir {
     # Beside the ROMs: the final move is a rename, and PowerShell 5.1 cannot move a folder across drives.
@@ -93,12 +100,8 @@ function Invoke-DlRomJob {
     Initialize-DlDirectory -Path $Job.destination | Out-Null
     Write-DlLog -Level INFO -Message "Worker started: $($Job.title) ($($Job.state.kind))"
     Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING
-    $outcome = switch ($Job.state.kind) {
-        'web' { Invoke-RomWebJob -Job $Job }
-        'torrent' { Invoke-RomPs2Job -Job $Job }
-        'telegram' { Invoke-RomTelegramJob -Job $Job }
-        default { @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "Unknown job kind '$($Job.state.kind)'." } }
-    }
+    $runner = $script:ROM_JOB_RUNNERS[[string]$Job.state.kind]
+    $outcome = if ($runner) { & $runner $Job } else { @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "Unknown job kind '$($Job.state.kind)'." } }
     if ($outcome.Reason) { return @{ Status = 'failed'; Message = [string]$outcome.Reason } }
     $installed = @($outcome.Installed)
     $Job.state.installed = $installed

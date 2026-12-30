@@ -146,8 +146,9 @@ function Invoke-DlRom {
     $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam
     $picked = $PSBoundParameters.ContainsKey('Pick')
     $lastError = ''
-    foreach ($stage in @(Get-RomStageName -Request $request)) {
-        $found = Get-RomStageOption -Stage $stage -Request $request -All:($List -or $picked)
+    # Not $source: that is the --source parameter.
+    foreach ($romSource in @(Get-RomSourcesFor -Request $request)) {
+        $found = Get-RomSourceOption -Source $romSource -Request $request -All:($List -or $picked)
         if ($found.Error) { $lastError = $found.Error; continue }
         if (@($found.Options).Count -eq 0) { continue }
         if ($List) { return (Get-RomListResult -Request $request -Found $found) }
@@ -159,7 +160,7 @@ function Invoke-DlRom {
             $option = @($found.Options)[$Pick - 1]
         } else {
             $option = @($found.Options | Where-Object { $_.picked }) | Select-Object -First 1
-            if (-not $option -and $stage -eq 'telegram') {
+            if (-not $option -and -not $romSource.PickFirstWhenUnmatched) {
                 $message = "The bot listed $(@($found.Options).Count) result(s) but none has every word of '$text' in its title. See them with --list and take one with --pick."
                 return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message $message)
             }

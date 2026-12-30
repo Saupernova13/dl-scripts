@@ -1,11 +1,89 @@
-# The sources a rom request is tried against, in order, and starting a job for one pick.
+# The sources a rom request is tried against, and starting a job for one pick. A source is one record of
+# $script:ROM_SOURCES, in the order they are tried:
 #
 #   rgt         The Repo (retrogametalk.com): search results, then the page's download links
 #   ps2torrent  the PS2 Redump archive torrent, one file of it (only for PS2, when The Repo has nothing)
 #   wiiarchive  the Wii Redump set on archive.org, one .zip of it (only for Wii, when The Repo has nothing)
 #   telegram    the console's NSWTL bot: a torrent
 #
-# Each stage returns numbered options; the command lists them (--list) or starts one (--pick, else the default).
+# Each source returns numbered options; the command lists them (--list) or starts one (--pick, else the default).
+# The scriptblocks of a record run in this module, so they may call its functions:
+#
+#   AppliesTo($Request)                 whether to ask this source
+#   GetOptions($Request, $All)          @{ Options; Context }
+#   Folder($Option, $Request)           the console folder the option installs into
+#   IsSameJob($Job, $Option, $Request)  whether an open job is already downloading the option
+#   Start($Option, $Request, $Context)  the started job, or nothing when the pick has no usable download
+#   PickFirstWhenUnmatched              take the first option when none matched the query (else report notFound)
+
+$script:ROM_SOURCES = @(
+    [pscustomobject]@{
+        Name = 'rgt'
+        AppliesTo = { param($Request) $Request.Plan.Primary -ne $script:ROM_SOURCE_TELEGRAM }
+        GetOptions = { param($Request) Get-RomRgtOption -Request $Request }
+        Folder = {
+            param($Option, $Request)
+            $slug = if ($Option.Raw.Platform) { [string]$Option.Raw.Platform } else { $Request.Slug }
+            Get-RomFolder -Slug $slug -Platform $Request.Platform
+        }
+        # Titles repeat, so each source matches a job by what is unique to it.
+        IsSameJob = {
+            param($Job, $Option, $Request)
+            $build = [string](Get-DlJobStateValue -Job $Job -Name 'build')
+            (Get-DlJobStateValue -Job $Job -Name 'kind') -eq 'web' -and (Get-DlJobStateValue -Job $Job -Name 'sourceUrl') -eq $Option.Raw.Url -and
+            (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
+        }
+        Start = { param($Option, $Request) Start-RomWebJob -Option $Option -Request $Request }
+        PickFirstWhenUnmatched = $true
+    }
+    [pscustomobject]@{
+        Name = 'ps2torrent'
+        AppliesTo = { param($Request) (Test-RomArchiveWanted -Request $Request -Slug 'ps2-iso') -and [bool](Get-DlConfig -Section 'rom').ps2TorrentEnabled }
+        GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'ps2torrent' -Index (Import-Ps2Index) -PathRx $script:PS2_ARCHIVE_PATH_RX }
+        Folder = { 'ps2' }
+        IsSameJob = { param($Job, $Option) Test-RomSameArchiveJob -Job $Job -Option $Option }
+        Start = { param($Option, $Request, $Context) Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
+        PickFirstWhenUnmatched = $true
+    }
+    [pscustomobject]@{
+        Name = 'wiiarchive'
+        AppliesTo = { param($Request) Test-RomArchiveWanted -Request $Request -Slug 'wii-iso' }
+        GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'wiiarchive' -Index (Import-WiiIndex) -PathRx $script:WII_ARCHIVE_PATH_RX }
+        Folder = { 'wii' }
+        IsSameJob = { param($Job, $Option) Test-RomSameArchiveJob -Job $Job -Option $Option }
+        Start = { param($Option, $Request) Start-RomWiiJob -Option $Option -Request $Request }
+        PickFirstWhenUnmatched = $true
+    }
+    [pscustomobject]@{
+        Name = 'telegram'
+        AppliesTo = { param($Request) $Request.Plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -or $Request.Plan.Fallback }
+        GetOptions = { param($Request, $All) Get-RomTelegramOption -Request $Request -All:$All }
+        Folder = { param($Option, $Request) [string]$Request.Plan.Folder }
+        IsSameJob = {
+            param($Job, $Option)
+            (Get-DlJobStateValue -Job $Job -Name 'kind') -eq 'telegram' -and (Get-DlJobStateValue -Job $Job -Name 'command') -eq $Option.Raw.DownloadCmd
+        }
+        Start = { param($Option, $Request, $Context) Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
+        PickFirstWhenUnmatched = $false
+    }
+)
+
+function Get-RomSource {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Name)
+
+    $found = $script:ROM_SOURCES | Where-Object { $_.Name -eq $Name }
+    if (-not $found) { throw "Unknown rom source '$Name'." }
+    return $found
+}
+
+function Get-RomSourcesFor {
+    # The sources to try for this request, in order.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Request)
+
+    return @($script:ROM_SOURCES | Where-Object { & $_.AppliesTo $Request })
+}
 
 function Get-RomRoot {
     # The ROM library root: --dest, then destinations.rom, then EmuDeck's romsPath when that folder exists,
@@ -19,20 +97,6 @@ function Get-RomRoot {
         if ($emuDeck -and (Test-Path -LiteralPath $emuDeck -PathType Container)) { return $emuDeck }
     }
     return (Resolve-DlDestination -Media rom -Override $Override)
-}
-
-function Get-RomStageName {
-    [CmdletBinding()]
-    [OutputType([string[]])]
-    param([Parameter(Mandatory)]$Request)
-
-    $plan = $Request.Plan
-    if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM) { return @('telegram') }
-    $stages = @('rgt')
-    if ($Request.Source -eq 'auto' -and $Request.Slug -eq 'ps2-iso' -and [bool](Get-DlConfig -Section 'rom').ps2TorrentEnabled) { $stages += 'ps2torrent' }
-    if ($Request.Source -eq 'auto' -and $Request.Slug -eq 'wii-iso') { $stages += 'wiiarchive' }
-    if ($plan.Fallback) { $stages += 'telegram' }
-    return $stages
 }
 
 function New-RomOption {
@@ -61,31 +125,26 @@ function Get-RomRgtOption {
     return @{ Options = $options; Context = $null }
 }
 
-function Get-RomPs2Option {
+function Test-RomArchiveWanted {
+    # A Redump archive is only asked on auto, for its own console.
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Request)
+    [OutputType([bool])]
+    param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$Slug)
 
-    $index = Import-Ps2Index
-    $match = Find-RedumpMatch -Index $index -Query $Request.Query -Region $Request.Region -PathRx $script:PS2_ARCHIVE_PATH_RX
-    $options = @(foreach ($candidate in @($match.Candidates)) {
-            $option = New-RomOption -Source 'ps2torrent' -Title $candidate.Title -Detail "$($candidate.Regions) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
-            $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
-            $option
-        })
-    return @{ Options = $options; Context = @{ Index = $index } }
+    return ($Request.Plan.Primary -ne $script:ROM_SOURCE_TELEGRAM -and $Request.Source -eq 'auto' -and $Request.Slug -eq $Slug)
 }
 
-function Get-RomWiiOption {
+function Get-RomArchiveOption {
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Request)
+    param([Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)]$Index, [Parameter(Mandatory)][string]$PathRx)
 
-    $match = Find-RedumpMatch -Index (Import-WiiIndex) -Query $Request.Query -Region $Request.Region -PathRx $script:WII_ARCHIVE_PATH_RX
+    $match = Find-RedumpMatch -Index $Index -Query $Request.Query -Region $Request.Region -PathRx $PathRx
     $options = @(foreach ($candidate in @($match.Candidates)) {
-            $option = New-RomOption -Source 'wiiarchive' -Title $candidate.Title -Detail "$(Split-Path -Leaf $candidate.Path) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
+            $option = New-RomOption -Source $Source -Title $candidate.Title -Detail "$(Split-Path -Leaf $candidate.Path) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
             $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
             $option
         })
-    return @{ Options = $options; Context = $null }
+    return @{ Options = $options; Context = @{ Index = $Index } }
 }
 
 function Get-RomTelegramOption {
@@ -104,23 +163,18 @@ function Get-RomTelegramOption {
     return @{ Options = $options; Context = $search.Context }
 }
 
-function Get-RomStageOption {
-    # What one stage offers; a source that could not be asked gives its reason in Error, so the next one is tried.
+function Get-RomSourceOption {
+    # What one source offers; a source that could not be asked gives its reason in Error, so the next one is tried.
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)]$Request, [switch]$All)
+    param([Parameter(Mandatory)]$Source, [Parameter(Mandatory)]$Request, [switch]$All)
 
     try {
-        $found = switch ($Stage) {
-            'rgt' { Get-RomRgtOption -Request $Request }
-            'ps2torrent' { Get-RomPs2Option -Request $Request }
-            'wiiarchive' { Get-RomWiiOption -Request $Request }
-            default { Get-RomTelegramOption -Request $Request -All:$All }
-        }
-        return @{ Name = $Stage; Options = $found.Options; Context = $found.Context; Error = '' }
+        $found = & $Source.GetOptions $Request $All
+        return @{ Name = $Source.Name; Options = $found.Options; Context = $found.Context; Error = '' }
     } catch {
         $reason = $_.Exception.Message
-        Write-DlLog -Level WARN -Message "$Stage failed: $reason"
-        return @{ Name = $Stage; Options = @(); Context = $null; Error = $reason }
+        Write-DlLog -Level WARN -Message "$($Source.Name) failed: $reason"
+        return @{ Name = $Source.Name; Options = @(); Context = $null; Error = $reason }
     }
 }
 
@@ -191,25 +245,23 @@ function Start-RomWiiJob {
     return $job
 }
 
+function Test-RomSameArchiveJob {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Option)
+
+    return ((Get-DlJobStateValue -Job $Job -Name 'filePath') -eq $Option.Raw.Path)
+}
+
 function Find-RomOpenJob {
-    # The unfinished job already downloading this option, or $null. Titles repeat, so each source is matched by what is unique to it.
+    # The unfinished job already downloading this option, or $null.
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
 
+    $source = Get-RomSource -Name $Option.source
     $destination = Join-Path $Request.Root (Get-RomOptionFolder -Option $Option -Request $Request)
     foreach ($job in @(Get-DlOpenJob -Tool 'rom' -Destination $destination)) {
-        $kind = Get-DlJobStateValue -Job $job -Name 'kind'
-        $same = switch ($Option.source) {
-            'rgt' {
-                $build = [string](Get-DlJobStateValue -Job $job -Name 'build')
-                $kind -eq 'web' -and (Get-DlJobStateValue -Job $job -Name 'sourceUrl') -eq $Option.Raw.Url -and
-                (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
-            }
-            'ps2torrent' { $kind -eq 'torrent' -and (Get-DlJobStateValue -Job $job -Name 'filePath') -eq $Option.Raw.Path }
-            'wiiarchive' { $kind -eq 'web' -and (Get-DlJobStateValue -Job $job -Name 'filePath') -eq $Option.Raw.Path }
-            default { $kind -eq 'telegram' -and (Get-DlJobStateValue -Job $job -Name 'command') -eq $Option.Raw.DownloadCmd }
-        }
-        if ($same) { return $job }
+        if (& $source.IsSameJob $job $Option $Request) { return $job }
     }
     return $null
 }
@@ -224,12 +276,7 @@ function Start-RomOption {
         Join-DlOpenJob -Job $open
         return $open
     }
-    $job = switch ($Option.source) {
-        'rgt' { Start-RomWebJob -Option $Option -Request $Request }
-        'ps2torrent' { Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
-        'wiiarchive' { Start-RomWiiJob -Option $Option -Request $Request }
-        default { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
-    }
+    $job = & (Get-RomSource -Name $Option.source).Start $Option $Request $Context
     if ($job) {
         Write-DlLog -Level SUCCESS -Message "Background job started: $($job.title)"
     }
@@ -242,15 +289,7 @@ function Get-RomOptionFolder {
     [OutputType([string])]
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
 
-    switch ($Option.source) {
-        'ps2torrent' { return 'ps2' }
-        'wiiarchive' { return 'wii' }
-        'telegram' { return [string]$Request.Plan.Folder }
-        default {
-            $slug = if ($Option.Raw.Platform) { [string]$Option.Raw.Platform } else { $Request.Slug }
-            return (Get-RomFolder -Slug $slug -Platform $Request.Platform)
-        }
-    }
+    return (& (Get-RomSource -Name $Option.source).Folder $Option $Request)
 }
 
 function Find-RomInstalled {
