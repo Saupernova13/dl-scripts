@@ -62,7 +62,7 @@ function Get-RomPs2Option {
     param([Parameter(Mandatory)]$Request)
 
     $index = Import-Ps2Index
-    $match = Find-Ps2TorrentMatch -Index $index -Query $Request.Query -Region $Request.Region
+    $match = Find-RedumpMatch -Index $index -Query $Request.Query -Region $Request.Region -PathRx $script:PS2_ARCHIVE_PATH_RX
     $options = @(foreach ($candidate in @($match.Candidates)) {
             $option = New-RomOption -Source 'ps2torrent' -Title $candidate.Title -Detail "$($candidate.Regions) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
             $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
@@ -75,7 +75,7 @@ function Get-RomWiiOption {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Request)
 
-    $match = Find-Ps2TorrentMatch -Index (Import-WiiIndex) -Query $Request.Query -Region $Request.Region -PathRx $script:WII_ARCHIVE_PATH_RX
+    $match = Find-RedumpMatch -Index (Import-WiiIndex) -Query $Request.Query -Region $Request.Region -PathRx $script:WII_ARCHIVE_PATH_RX
     $options = @(foreach ($candidate in @($match.Candidates)) {
             $option = New-RomOption -Source 'wiiarchive' -Title $candidate.Title -Detail "$(Split-Path -Leaf $candidate.Path) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
             $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)

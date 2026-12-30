@@ -72,14 +72,14 @@ Describe 'Wii archive matching' {
         @{ Query = 'Super Mario Galaxy'; Region = ''; Want = 'Super Mario Galaxy (USA) (En,Fr,Es).zip' }
     ) {
         $path = InModuleScope DlScripts -Parameters @{ Index = $script:Index; Query = $Query; Region = $Region } {
-            (Find-Ps2TorrentMatch -Index $Index -Query $Query -Region $Region -PathRx $script:WII_ARCHIVE_PATH_RX).Chosen.Path
+            (Find-RedumpMatch -Index $Index -Query $Query -Region $Region -PathRx $script:WII_ARCHIVE_PATH_RX).Chosen.Path
         }
         Split-Path -Leaf $path | Should -Be $Want
     }
 
     It 'never offers the beta or a file outside the Wii items' {
         $paths = InModuleScope DlScripts -Parameters @{ Index = $script:Index } {
-            @((Find-Ps2TorrentMatch -Index $Index -Query 'Okami' -PathRx $script:WII_ARCHIVE_PATH_RX).Candidates | ForEach-Object { $_.Path })
+            @((Find-RedumpMatch -Index $Index -Query 'Okami' -PathRx $script:WII_ARCHIVE_PATH_RX).Candidates | ForEach-Object { $_.Path })
         }
         $paths.Count | Should -Be 2
         $paths | Should -Not -Match 'Beta|PlayStation'

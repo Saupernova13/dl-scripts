@@ -4,7 +4,7 @@
 # Extensions The Repo serves: archives plus raw disc images. Redump torrent entries are always one of the
 # archive formats.
 $script:ROM_DOWNLOAD_EXTS = @('7z', 'zip', 'rar', 'iso', 'bin', 'img', 'chd', 'pbp')
-$script:PS2_ARCHIVE_RX = '\.(' + ($script:ROM_DOWNLOAD_EXTS -join '|') + ')$'
+$script:ROM_DOWNLOAD_FILE_RX = '\.(' + ($script:ROM_DOWNLOAD_EXTS -join '|') + ')$'
 
 # Used both to find a ROM inside an extracted archive and to recognise a raw download that needs no
 # extraction. Everything is reachable from the Repo's platform slugs.
@@ -84,7 +84,7 @@ function Get-RomRegionRank {
 }
 
 function Test-RomPhrase {
-    # A whole-phrase match against already normalised text (ConvertTo-Ps2Norm).
+    # A whole-phrase match against already normalised text (ConvertTo-RomMatchText).
     [CmdletBinding()]
     [OutputType([bool])]
     param([string]$NormText, [string]$Phrase)
