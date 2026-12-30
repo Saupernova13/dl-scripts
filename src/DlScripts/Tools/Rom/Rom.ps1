@@ -48,7 +48,7 @@ function New-RomRequest {
     # --vita without --platform means the Vita catalogue.
     if (-not $platformName -and $Vita) { $platformName = $script:VITA_SLUG }
     $slug = Get-RomPlatformSlug -Platform $platformName
-    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -ResolvedSlug $slug -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
+    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
     if ($plan.Error) { throw (New-DlUsageError -Message $plan.Error) }
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -and $plan.TgKey -eq 'vita' -and $vitaBuild -eq $script:VITA_BUILD_EMU -and $Vita) {
         Write-DlLog -Level WARN -Message '--vita emu: the Telegram bot only serves NoNpDrm (console) builds; taking that anyway.'

@@ -1,96 +1,78 @@
-# The rom tool's platform and source tables, and the routing built on them: which console is
-# meant, which folder it files into, which Telegram bot serves it, where a request is looked for.
-#
-# Folder names follow EmuDeck's roms layout so emulators and Steam ROM Manager parsers both find
-# the files (PS1 -> 'psx', etc.).
-
-# Repo category slug -> on-disk console folder.
-$script:ROM_SLUG_FOLDERS = @{
-    'ps2-iso' = 'ps2'
-    'psx-iso' = 'psx'
-    'psp' = 'psp'
-    'psx2psp-eboots' = 'psp'
-    'vita' = 'psvita'
-    'n64-roms' = 'n64'
-    'gamecube' = 'gc'
-    'wii-iso' = 'wii'
-    'nds-roms' = 'nds'
-    'gba-roms' = 'gba'
-    'snes-rom' = 'snes'
-    'nes-roms' = 'nes'
-    'famicom_disk_system' = 'fds'
-    'gameboy-color-roms' = 'gbc'
-    'gameboy-roms' = 'gb'
-    'dc-iso' = 'dreamcast'
-    'sega_saturn_isos' = 'saturn'
-    'sega_cd_isos' = 'segacd'
-    'sega_genesis_roms' = 'genesis'
-    'sega_32x_roms' = 'sega32x'
-    'sms_roms' = 'mastersystem'
-    'game-gear' = 'gamegear'
-    'sega-pico' = 'segapico'
-    '3do-iso' = '3do'
-    'amiga' = 'amiga'
-    'arcade' = 'arcade'
-    'msx-roms' = 'msx'
-    'msdos' = 'dos'
-    'windows' = 'windows'
-    'scummvm' = 'scummvm'
-    'neo-geo-cd' = 'neocd'
-    'neo-geo-pocket' = 'ngp'
-    'pc-88' = 'pc88'
-    'pc-98' = 'pc98'
-    'pc-fx' = 'pcfx'
-    'turbografx-16' = 'tg16'
-    'turbografx-cd' = 'tg16cd'
-    'wonderswan' = 'wonderswan'
-}
+# The rom tool's console list and the routing built on it: which console is meant, which folder it files into,
+# which Telegram bot serves it, where a request is looked for.
 
 # Where a request is looked for. auto is The Repo first with the NSWTL bots as the fallback, except
 # for consoles only the bots carry, which go straight to Telegram.
 $script:ROM_SOURCE_RGT = 'rgt'
 $script:ROM_SOURCE_TELEGRAM = 'telegram'
 
-# Platform alias -> canonical key, for every console some NSWTL bot serves. The key names the bot
-# and the ROM folder. The '-iso' / '-roms' spellings are Repo category slugs, so a fallback that
-# only has the resolved slug in hand still finds its bot.
-$script:ROM_TELEGRAM_ALIASES = @{
-    'switch' = 'switch'; 'nsw' = 'switch'; 'ns' = 'switch'
-    '3ds' = '3ds'; 'n3ds' = '3ds'
-    'ps3' = 'ps3'; 'ps4' = 'ps4'; 'ps5' = 'ps5'
-    'xbox360' = 'xbox360'; 'x360' = 'xbox360'
-    'xbox' = 'xbox'
-    'wiiu' = 'wiiu'
-    'ps2' = 'ps2'; 'ps2-iso' = 'ps2'
-    'ps1' = 'psx'; 'psx' = 'psx'; 'psx-iso' = 'psx'
-    'psp' = 'psp'
-    'vita' = 'vita'
-    'nds' = 'nds'; 'ds' = 'nds'; 'nds-roms' = 'nds'
-    'wii' = 'wii'; 'wii-iso' = 'wii'
-    'gamecube' = 'gamecube'; 'gc' = 'gamecube'; 'gcn-iso' = 'gamecube'
-    'dreamcast' = 'dreamcast'; 'dc' = 'dreamcast'; 'dc-iso' = 'dreamcast'
-}
+# One record per console: Key (canonical name), Aliases (what --platform accepts), Slug (The Repo category, '' when
+# The Repo does not carry it), Folder (EmuDeck's roms layout, so emulators and Steam ROM Manager parsers find the
+# files) and Bot (built-in NSWTL bot, '' when none). NSWTL rotates bot names, so rom.telegramBots overrides them;
+# only PSVita_library_bot has been exercised end to end.
+$script:ROM_CONSOLES = @(
+    [pscustomobject]@{ Key = 'ps2'; Aliases = @('ps2'); Slug = 'ps2-iso'; Folder = 'ps2'; Bot = 'PS2_libr_bot' }
+    [pscustomobject]@{ Key = 'psx'; Aliases = @('ps1', 'psx'); Slug = 'psx-iso'; Folder = 'psx'; Bot = 'PSX_library_bot' }
+    [pscustomobject]@{ Key = 'psp'; Aliases = @('psp'); Slug = 'psp'; Folder = 'psp'; Bot = 'PSP_libr_bot' }
+    [pscustomobject]@{ Key = 'eboot'; Aliases = @('eboot'); Slug = 'psx2psp-eboots'; Folder = 'psp'; Bot = '' }
+    [pscustomobject]@{ Key = 'vita'; Aliases = @('vita'); Slug = 'vita'; Folder = 'psvita'; Bot = 'PSVita_library_bot' }
+    [pscustomobject]@{ Key = 'n64'; Aliases = @('n64'); Slug = 'n64-roms'; Folder = 'n64'; Bot = '' }
+    [pscustomobject]@{ Key = 'gamecube'; Aliases = @('gamecube', 'gc'); Slug = 'gamecube'; Folder = 'gc'; Bot = 'Gamecube_library_bot' }
+    [pscustomobject]@{ Key = 'wii'; Aliases = @('wii'); Slug = 'wii-iso'; Folder = 'wii'; Bot = 'Wii_library_bot' }
+    [pscustomobject]@{ Key = 'nds'; Aliases = @('nds', 'ds'); Slug = 'nds-roms'; Folder = 'nds'; Bot = 'NDS_library_bot' }
+    [pscustomobject]@{ Key = 'gba'; Aliases = @('gba'); Slug = 'gba-roms'; Folder = 'gba'; Bot = '' }
+    [pscustomobject]@{ Key = 'snes'; Aliases = @('snes'); Slug = 'snes-rom'; Folder = 'snes'; Bot = '' }
+    [pscustomobject]@{ Key = 'nes'; Aliases = @('nes'); Slug = 'nes-roms'; Folder = 'nes'; Bot = '' }
+    [pscustomobject]@{ Key = 'fds'; Aliases = @('fds'); Slug = 'famicom_disk_system'; Folder = 'fds'; Bot = '' }
+    [pscustomobject]@{ Key = 'gbc'; Aliases = @('gbc'); Slug = 'gameboy-color-roms'; Folder = 'gbc'; Bot = '' }
+    [pscustomobject]@{ Key = 'gb'; Aliases = @('gb'); Slug = 'gameboy-roms'; Folder = 'gb'; Bot = '' }
+    [pscustomobject]@{ Key = 'dreamcast'; Aliases = @('dreamcast', 'dc'); Slug = 'dc-iso'; Folder = 'dreamcast'; Bot = 'Dreamcast_library_bot' }
+    [pscustomobject]@{ Key = 'saturn'; Aliases = @('saturn'); Slug = 'sega_saturn_isos'; Folder = 'saturn'; Bot = '' }
+    [pscustomobject]@{ Key = 'segacd'; Aliases = @('segacd'); Slug = 'sega_cd_isos'; Folder = 'segacd'; Bot = '' }
+    [pscustomobject]@{ Key = 'genesis'; Aliases = @('genesis', 'megadrive'); Slug = 'sega_genesis_roms'; Folder = 'genesis'; Bot = '' }
+    [pscustomobject]@{ Key = '32x'; Aliases = @('32x'); Slug = 'sega_32x_roms'; Folder = 'sega32x'; Bot = '' }
+    [pscustomobject]@{ Key = 'sms'; Aliases = @('sms', 'mastersystem'); Slug = 'sms_roms'; Folder = 'mastersystem'; Bot = '' }
+    [pscustomobject]@{ Key = 'gamegear'; Aliases = @('gamegear', 'gg'); Slug = 'game-gear'; Folder = 'gamegear'; Bot = '' }
+    [pscustomobject]@{ Key = 'pico'; Aliases = @('pico'); Slug = 'sega-pico'; Folder = 'segapico'; Bot = '' }
+    [pscustomobject]@{ Key = '3do'; Aliases = @('3do'); Slug = '3do-iso'; Folder = '3do'; Bot = '' }
+    [pscustomobject]@{ Key = 'amiga'; Aliases = @('amiga'); Slug = 'amiga'; Folder = 'amiga'; Bot = '' }
+    [pscustomobject]@{ Key = 'arcade'; Aliases = @('arcade'); Slug = 'arcade'; Folder = 'arcade'; Bot = '' }
+    [pscustomobject]@{ Key = 'msx'; Aliases = @('msx'); Slug = 'msx-roms'; Folder = 'msx'; Bot = '' }
+    [pscustomobject]@{ Key = 'dos'; Aliases = @('msdos', 'dos'); Slug = 'msdos'; Folder = 'dos'; Bot = '' }
+    [pscustomobject]@{ Key = 'windows'; Aliases = @('windows'); Slug = 'windows'; Folder = 'windows'; Bot = '' }
+    [pscustomobject]@{ Key = 'scummvm'; Aliases = @('scummvm'); Slug = 'scummvm'; Folder = 'scummvm'; Bot = '' }
+    [pscustomobject]@{ Key = 'neogeocd'; Aliases = @('neogeocd'); Slug = 'neo-geo-cd'; Folder = 'neocd'; Bot = '' }
+    [pscustomobject]@{ Key = 'ngp'; Aliases = @('ngp', 'ngpc'); Slug = 'neo-geo-pocket'; Folder = 'ngp'; Bot = '' }
+    [pscustomobject]@{ Key = 'pc88'; Aliases = @('pc88'); Slug = 'pc-88'; Folder = 'pc88'; Bot = '' }
+    [pscustomobject]@{ Key = 'pc98'; Aliases = @('pc98'); Slug = 'pc-98'; Folder = 'pc98'; Bot = '' }
+    [pscustomobject]@{ Key = 'pcfx'; Aliases = @('pcfx'); Slug = 'pc-fx'; Folder = 'pcfx'; Bot = '' }
+    [pscustomobject]@{ Key = 'tg16'; Aliases = @('tg16', 'pcengine'); Slug = 'turbografx-16'; Folder = 'tg16'; Bot = '' }
+    [pscustomobject]@{ Key = 'tgcd'; Aliases = @('tgcd'); Slug = 'turbografx-cd'; Folder = 'tg16cd'; Bot = '' }
+    [pscustomobject]@{ Key = 'wonderswan'; Aliases = @('wonderswan', 'ws'); Slug = 'wonderswan'; Folder = 'wonderswan'; Bot = '' }
+    [pscustomobject]@{ Key = 'switch'; Aliases = @('switch', 'nsw', 'ns'); Slug = ''; Folder = 'switch'; Bot = 'Switch_library_bot' }
+    [pscustomobject]@{ Key = '3ds'; Aliases = @('3ds', 'n3ds'); Slug = ''; Folder = 'n3ds'; Bot = 'N3DS_library_bot' }
+    [pscustomobject]@{ Key = 'ps3'; Aliases = @('ps3'); Slug = ''; Folder = 'ps3'; Bot = 'PS3_libr_bot' }
+    [pscustomobject]@{ Key = 'ps4'; Aliases = @('ps4'); Slug = ''; Folder = 'ps4'; Bot = 'PS4_libr_bot' }
+    [pscustomobject]@{ Key = 'ps5'; Aliases = @('ps5'); Slug = ''; Folder = 'ps5'; Bot = 'PS5_libr_bot' }
+    [pscustomobject]@{ Key = 'xbox360'; Aliases = @('xbox360', 'x360'); Slug = ''; Folder = 'xbox360'; Bot = 'Xbox360_library_bot' }
+    [pscustomobject]@{ Key = 'xbox'; Aliases = @('xbox'); Slug = ''; Folder = 'xbox'; Bot = 'Xbox_library_bot' }
+    [pscustomobject]@{ Key = 'wiiu'; Aliases = @('wiiu'); Slug = ''; Folder = 'wiiu'; Bot = 'Wii_library_bot' }
+)
 
-# Canonical key -> on-disk console folder.
-$script:ROM_TELEGRAM_FOLDERS = @{
-    'switch' = 'switch'; '3ds' = 'n3ds'; 'ps3' = 'ps3'; 'ps4' = 'ps4'; 'ps5' = 'ps5'
-    'xbox360' = 'xbox360'; 'xbox' = 'xbox'; 'wiiu' = 'wiiu'
-    'ps2' = 'ps2'; 'psx' = 'psx'; 'psp' = 'psp'; 'vita' = 'psvita'; 'nds' = 'nds'
-    'wii' = 'wii'; 'gamecube' = 'gc'; 'dreamcast' = 'dreamcast'
-}
+function Get-RomConsole {
+    # The record of a --platform value or a Repo slug; nothing when there is none.
+    [CmdletBinding(DefaultParameterSetName = 'Platform')]
+    param(
+        [Parameter(ParameterSetName = 'Platform')][string]$Platform,
+        [Parameter(ParameterSetName = 'Slug')][string]$Slug
+    )
 
-# Consoles The Repo does not carry: 'auto' sends these straight to Telegram.
-$script:ROM_TELEGRAM_ONLY = @('switch', '3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'xbox', 'wiiu')
-
-# Canonical key -> bot username. NSWTL rotates these, so rom.telegramBots overrides any entry and
-# a missing key falls back to this table. Only PSVita_library_bot has been exercised end to end.
-$script:ROM_TELEGRAM_BOTS = @{
-    'switch' = 'Switch_library_bot'; '3ds' = 'N3DS_library_bot'; 'nds' = 'NDS_library_bot'
-    'psx' = 'PSX_library_bot'; 'ps2' = 'PS2_libr_bot'; 'ps3' = 'PS3_libr_bot'
-    'ps4' = 'PS4_libr_bot'; 'ps5' = 'PS5_libr_bot'; 'psp' = 'PSP_libr_bot'
-    'vita' = 'PSVita_library_bot'; 'wii' = 'Wii_library_bot'; 'wiiu' = 'Wii_library_bot'
-    'gamecube' = 'Gamecube_library_bot'; 'dreamcast' = 'Dreamcast_library_bot'
-    'xbox360' = 'Xbox360_library_bot'; 'xbox' = 'Xbox_library_bot'
+    if ($PSCmdlet.ParameterSetName -eq 'Slug') {
+        if ($Slug) { $script:ROM_CONSOLES | Where-Object { $_.Slug -eq $Slug } }
+        return
+    }
+    $name = ([string]$Platform).Trim().ToLowerInvariant()
+    if ($name) { $script:ROM_CONSOLES | Where-Object { $_.Aliases -contains $name } }
 }
 
 function Get-RomPlatformSlug {
@@ -99,41 +81,26 @@ function Get-RomPlatformSlug {
     [OutputType([string])]
     param([string]$Platform)
 
-    if (-not $Platform) {
-        return ''
-    }
-    return (Get-RgtPlatformSlug -Alias $Platform)
+    $console = Get-RomConsole -Platform $Platform
+    if ($console) { return [string]$console.Slug }
+    return ''
 }
 
 function Get-RomFolder {
-    # The console folder for a Repo slug, else for a Telegram key, else the platform as typed, else 'roms'.
+    # The console folder for a Repo slug, else for the platform, else the platform as typed, else 'roms'.
     [CmdletBinding()]
     [OutputType([string])]
     param([string]$Slug, [string]$Platform)
 
-    if ($Slug -and $script:ROM_SLUG_FOLDERS.ContainsKey($Slug)) {
-        return [string]$script:ROM_SLUG_FOLDERS[$Slug]
-    }
-    $key = Resolve-RomTelegramKey -Platform $Platform
-    if ($key) {
-        return [string]$script:ROM_TELEGRAM_FOLDERS[$key]
+    $console = Get-RomConsole -Slug $Slug
+    if (-not $console) { $console = Get-RomConsole -Platform $Platform }
+    if ($console) {
+        return [string]$console.Folder
     }
     if ($Platform) {
         return $Platform.ToLowerInvariant()
     }
     return 'roms'
-}
-
-function Resolve-RomTelegramKey {
-    # --platform (or a Repo slug) -> canonical Telegram key, $null when no bot serves it.
-    [CmdletBinding()]
-    param([string]$Platform)
-
-    $key = ([string]$Platform).Trim().ToLowerInvariant()
-    if ($key -and $script:ROM_TELEGRAM_ALIASES.ContainsKey($key)) {
-        return [string]$script:ROM_TELEGRAM_ALIASES[$key]
-    }
-    return $null
 }
 
 function Get-RomBotName {
@@ -153,13 +120,15 @@ function Get-RomBotName {
             @($Overrides.PSObject.Properties | ForEach-Object { @{ Name = [string]$_.Name; Value = [string]$_.Value } })
         }
         foreach ($pair in $pairs) {
-            if ((Resolve-RomTelegramKey -Platform $pair.Name) -ne $Key) { continue }
+            $console = Get-RomConsole -Platform $pair.Name
+            if (-not $console -or $console.Key -ne $Key) { continue }
             $name = $pair.Value.Trim().TrimStart('@')
             if ($name) { return $name }
         }
     }
-    if ($script:ROM_TELEGRAM_BOTS.ContainsKey($Key)) {
-        return [string]$script:ROM_TELEGRAM_BOTS[$Key]
+    $own = Get-RomConsole -Platform $Key
+    if ($own) {
+        return [string]$own.Bot
     }
     return ''
 }
@@ -177,7 +146,6 @@ function Resolve-RomSourcePlan {
     param(
         [string]$Source = 'auto',
         [string]$Platform = '',
-        [string]$ResolvedSlug = '',
         $Overrides = $null,
         [bool]$FallbackEnabled = $true
     )
@@ -186,15 +154,17 @@ function Resolve-RomSourcePlan {
         Source = $Source; Primary = $script:ROM_SOURCE_RGT; Fallback = $false; FallbackSkip = ''
         TgKey = $null; Bot = ''; Folder = ''; Error = ''
     }
-    $key = Resolve-RomTelegramKey -Platform $Platform
-    if (-not $key) {
-        $key = Resolve-RomTelegramKey -Platform $ResolvedSlug
+    $console = Get-RomConsole -Platform $Platform
+    # Only a console with a built-in bot is served by Telegram.
+    $key = $null
+    if ($console -and $console.Bot) {
+        $key = $console.Key
+        $plan.Folder = $console.Folder
     }
     $bot = if ($key) { Get-RomBotName -Key $key -Overrides $Overrides } else { '' }
     $plan.TgKey = $key
     $plan.Bot = $bot
-    $plan.Folder = if ($key) { [string]$script:ROM_TELEGRAM_FOLDERS[$key] } else { '' }
-    $telegramOnly = ($key -and ($script:ROM_TELEGRAM_ONLY -contains $key))
+    $telegramOnly = ($key -and -not $console.Slug)
 
     switch ($Source) {
         'telegram' {
