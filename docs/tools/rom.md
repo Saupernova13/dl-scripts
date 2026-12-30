@@ -36,7 +36,8 @@ is a usage error, exit 3).
    `Wii-Redump-2024-Individual-Games-Part1..6` items, 3,740 verified discs, one `.zip` (holding the `.iso`) each. The
    file lists are read into `<data root>\cache\wii-index.json` and re-read after 30 days (an old index is kept when
    archive.org does not answer). Matching is the PS2 archive's; the zip downloads as a web job (resumable) and is
-   unpacked and filed like any other. archive.org serves roughly 0.5 to 1.5 MB/s, so a 4 GB disc takes one to two hours.
+   unpacked and filed like any other. archive.org is slow: about 0.35 MB/s on average in testing (it swings between
+   0.05 and 1.3), so a 4 GB disc can take three hours; `--source telegram` asks the bot instead.
 4. **The console's NSWTL Telegram bot** (`telegramFallback`): the bot is asked through the native Telegram client
    (below); the picked result's `.torrent` goes to qBittorrent.
 
