@@ -23,7 +23,7 @@ BeforeAll {
 }
 
 AfterAll {
-    Remove-Variable RomLib, RomStarted, RomCalls -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable RomLib, RomStarted, RomCalls, RomCovered -Scope Global -ErrorAction SilentlyContinue
     Remove-DlTestRoot $script:Root
 }
 
@@ -154,6 +154,26 @@ Describe 'The Telegram hand-off' {
         $job = InModuleScope DlScripts { @(Get-DlJobList | Where-Object { $_.title -eq 'Mario Kart 8' })[0] }
         $job.effectiveStatus | Should -Be 'failed'
         $job.message | Should -Match 'Could not add the torrent'
+    }
+}
+
+Describe 'The Telegram search' {
+
+    It 'tells the client when the results so far cover the query' {
+        Mock -ModuleName DlScripts Initialize-RomTelegram { }
+        Mock -ModuleName DlScripts Get-TgSession { [pscustomobject]@{ userId = 1 } }
+        Mock -ModuleName DlScripts Set-TgBotSendGap { }
+        Mock -ModuleName DlScripts Get-NswtlBotFamily { 'f' }
+        Mock -ModuleName DlScripts Connect-Telegram { }
+        Mock -ModuleName DlScripts Resolve-TgPeer { 1 }
+        Mock -ModuleName DlScripts Find-TgRomResults {
+            $global:RomCovered = @(
+                (& $EnoughResults @([pscustomobject]@{ Title = 'Mario Kart 8'; Truncated = $false })),
+                (& $EnoughResults @([pscustomobject]@{ Title = 'Zelda'; Truncated = $false })))
+            [pscustomobject]@{ Kind = 'results'; Text = ''; Results = @(); Total = 0; Pages = 1 }
+        }
+        InModuleScope DlScripts { [void](Search-RomTelegram -Query 'mario kart' -Plan ([pscustomobject]@{ Bot = 'b'; Folder = 'switch' })) }
+        $global:RomCovered | Should -Be @($true, $false)
     }
 }
 

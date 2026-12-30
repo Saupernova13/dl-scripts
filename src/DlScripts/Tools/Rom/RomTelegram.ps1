@@ -26,9 +26,8 @@ function Search-RomTelegram {
     Write-DlLog -Level INFO -Message "Searching @$($Plan.Bot) for: $Query"
     [void](Connect-Telegram)
     $peer = Resolve-TgPeer $Plan.Bot
-    # A plain scriptblock: it finds $romQuery in this function's scope (a name no callee reuses).
-    $romQuery = $Query
-    $covers = { param($results) Test-TgResultsCoverQuery -Results $results -Query $romQuery }
+    $coversQuery = Get-Command -Name Test-TgResultsCoverQuery
+    $covers = { param($results) & $coversQuery -Results $results -Query $Query }.GetNewClosure()
     $search = Find-TgRomResults -Peer $peer -Query $Query -Family $family -Platform $Plan.Folder -TimeoutSec ([int]$config.telegramReplyTimeoutSec) `
         -MaxPages ([int]$config.telegramMaxPages) -AllPages:$All -EnoughResults $covers -Password ([string]$config.telegramBotPassword)
     $words = ($search.Text -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' '

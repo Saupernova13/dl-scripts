@@ -23,37 +23,26 @@ function Join-RomNote {
     return (@($Note | Where-Object { $_ }) -join '; ')
 }
 
-function Get-RomOnStep {
-    # A scriptblock that reports installer steps on the job. Plain, not a closure: it finds $romStepJob in the caller's scope.
-    [CmdletBinding()]
-    param()
-
-    return { param($Step) Set-RomStep -Job $romStepJob -Step $Step }
-}
-
 function Invoke-RomWebJob {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
     $state = $Job.state
     $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
-    $romStepJob = $Job
-    $onStep = Get-RomOnStep
+    $onStep = New-RomStepReporter -Job $Job
     $failed = @()
     $installed = @()
     $notes = @()
     $steam = $false
-    $romBase = [long]0
-    $romJob = $Job
+    $offset = [long]0
     foreach ($item in @($state.items)) {
         if ($item.status -eq 'done') { $installed += @($item.path); $steam = $true; continue }
         $name = ([string]$item.label) -replace '[<>:"/\\|?*]', '_'
         $path = Join-Path $work $name
         Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING -Current ([string]$item.label)
         try {
-            $report = { param($done, $total) Update-DlJobProgress -Job $romJob -Done ($romBase + $done) -Total ($romBase + $total) }
-            [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress $report)
-            $romBase += Get-DlFileLength -Path $path
+            [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress (New-RomProgressReporter -Job $Job -Offset $offset))
+            $offset += Get-DlFileLength -Path $path
             $result = Invoke-RomInstall -ContentPath $path -RomDest $Job.destination -Title ([System.IO.Path]::GetFileNameWithoutExtension($path)) `
                 -Folder ([string]$state.platform) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep $onStep
             if ($result.Reason) { throw "$($result.Reason) The download is kept: $path" }

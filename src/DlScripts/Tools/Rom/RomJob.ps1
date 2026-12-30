@@ -36,3 +36,26 @@ function New-RomJobState {
     foreach ($key in $Fields.Keys) { $state[$key] = $Fields[$key] }
     return $state
 }
+
+function New-RomStepReporter {
+    # Reports installer steps on this job. A closure cannot see the module's private functions, so the command is captured.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $setStep = Get-Command -Name Set-RomStep
+    return { param($Step) & $setStep -Job $Job -Step $Step }.GetNewClosure()
+}
+
+function New-RomProgressReporter {
+    # Reports download progress on this job; -Offset adds the bytes of files already downloaded.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job, [long]$Offset = 0)
+
+    $update = Get-Command -Name Update-DlJobProgress
+    return {
+        param($Done, $Total, $Name)
+        $progress = @{ Job = $Job; Done = $Offset + $Done; Total = $Offset + $Total }
+        if ($null -ne $Name) { $progress.Current = [string]$Name }
+        & $update @progress
+    }.GetNewClosure()
+}
