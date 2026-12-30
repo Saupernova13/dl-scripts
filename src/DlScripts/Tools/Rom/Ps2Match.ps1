@@ -63,20 +63,21 @@ function Get-Ps2Regions {
 }
 
 function Get-Ps2Candidate {
-    # Qualifies one index entry against the query: $null (reject) or a ranking record, lower keys better.
+    # Qualifies one index entry against the query: nothing (reject) or a ranking record, lower keys better. A bare
+    # return: a $null would land in the caller's array and crash the ranking when nothing matches.
     [CmdletBinding()]
     param($File, [string[]]$QueryTokens, [string]$NormQuery, [string]$Requested, [string]$PathRx)
 
     $path = [string]$File.path
-    if ($path -notmatch $PathRx -or $path -notmatch $script:PS2_ARCHIVE_RX) { return $null }
+    if ($path -notmatch $PathRx -or $path -notmatch $script:PS2_ARCHIVE_RX) { return }
     $fileName = Split-Path $path -Leaf
-    if ($fileName -match $script:ROM_DEMO_RX) { return $null }
+    if ($fileName -match $script:ROM_DEMO_RX) { return }
     $titlePart = ($fileName -replace $script:PS2_ARCHIVE_RX, '') -replace '\s*\(.*$', ''
     $normTitle = ConvertTo-Ps2Norm -Text $titlePart
     $titleTokens = @(Get-Ps2Significant -Text $titlePart)
-    if (@($QueryTokens | Where-Object { $titleTokens -notcontains $_ }).Count -gt 0) { return $null }
+    if (@($QueryTokens | Where-Object { $titleTokens -notcontains $_ }).Count -gt 0) { return }
     foreach ($keyword in $script:ROM_EDITION_KW) {
-        if ((Test-RomPhrase -NormText $normTitle -Phrase $keyword) -and -not (Test-RomPhrase -NormText $NormQuery -Phrase $keyword)) { return $null }
+        if ((Test-RomPhrase -NormText $normTitle -Phrase $keyword) -and -not (Test-RomPhrase -NormText $NormQuery -Phrase $keyword)) { return }
     }
     $budget = 0
     foreach ($keyword in $script:ROM_BUDGET_KW) {
