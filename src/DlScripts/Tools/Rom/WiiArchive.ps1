@@ -1,4 +1,4 @@
-# The Wii Redump set on archive.org: every verified Wii disc, one .zip per disc (the .iso inside), spread over six
+# The Wii Redump set on archive.org: every verified Wii disc, one .zip per disc (an .rvz inside), spread over six
 # items. The file lists are read once into <data root>\cache\wii-index.json and matched like the PS2 archive.
 
 $script:WII_ARCHIVE_ITEMS = @(1..6 | ForEach-Object { "Wii-Redump-2024-Individual-Games-Part$_" })
