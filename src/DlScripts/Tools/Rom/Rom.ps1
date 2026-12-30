@@ -74,7 +74,12 @@ function Get-RomListResult {
                 label = "[$index] $($option.title) | $($option.detail)" + $(if ($option.picked) { ' <- chosen without --pick' } else { '' })
             }
         })
-    $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)"" --pick <n>"
+    # The numbering depends on the source and the ranking, so the pick must repeat what chose them.
+    $flags = ''
+    if ($Request.Platform) { $flags += " --platform $($Request.Platform)" }
+    if ($Request.Region) { $flags += " --region $($Request.Region)" }
+    if ($Request.Source -and $Request.Source -ne 'auto') { $flags += " --source $($Request.Source)" }
+    $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)""$flags --pick <n>"
     return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $Request.Root })
 }
 
