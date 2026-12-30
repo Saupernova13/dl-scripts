@@ -2,8 +2,6 @@
 # or an NSWTL Telegram bot, installed into the console's folder of the ROM library and added to Steam. Behaviour is
 # in docs/tools/rom.md.
 
-$script:ROM_LAST_FAILURE = ''
-
 Register-DlConfigDefaults -Section 'rom' -Values @{
     maxResults = 10
     vitaBuild = 'emu'
@@ -147,10 +145,11 @@ function Invoke-DlRom {
     $text = $Query.Trim()
     $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam
     $picked = $PSBoundParameters.ContainsKey('Pick')
-    $script:ROM_LAST_FAILURE = ''
+    $lastError = ''
     foreach ($stage in @(Get-RomStageName -Request $request)) {
         $found = Get-RomStageOption -Stage $stage -Request $request -All:($List -or $picked)
-        if (-not $found -or @($found.Options).Count -eq 0) { continue }
+        if ($found.Error) { $lastError = $found.Error; continue }
+        if (@($found.Options).Count -eq 0) { continue }
         if ($List) { return (Get-RomListResult -Request $request -Found $found) }
         $option = $null
         if ($picked) {
@@ -174,7 +173,7 @@ function Invoke-DlRom {
         if ($job) { return (Get-RomStartedResult -Job $job -Request $request) }
         if ($picked) { return (New-DlResult -Tool 'rom' -Status notFound -Title $option.title -Message "No usable download links for $($option.title).") }
     }
-    $why = if ($script:ROM_LAST_FAILURE) { " Last error: $script:ROM_LAST_FAILURE" } else { '' }
+    $why = if ($lastError) { " Last error: $lastError" } else { '' }
     return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message "Nothing found for $text.$why")
 }
 

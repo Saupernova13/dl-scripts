@@ -46,7 +46,11 @@ function Get-RomRgtOption {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Request)
 
-    $results = @(Search-RetroGameTalk -Query $Request.Query -PlatformSlug $Request.Slug -Region $Request.Region -Sort $Request.Sort)
+    try {
+        $results = @(Search-RetroGameTalk -Query $Request.Query -PlatformSlug $Request.Slug -Region $Request.Region -Sort $Request.Sort)
+    } catch {
+        throw (Get-RomFailureReason -Message $_.Exception.Message).Text
+    }
     $shown = @($results | Select-Object -First $Request.MaxResults)
     $default = Select-RgtResult -Results $shown -Query $Request.Query -Region $Request.Region
     $options = @(foreach ($result in $shown) {
@@ -54,7 +58,7 @@ function Get-RomRgtOption {
             $option.picked = [bool]($default -and $result.Url -eq $default.Url)
             $option
         })
-    return @{ Name = 'rgt'; Options = $options; Context = $null }
+    return @{ Options = $options; Context = $null }
 }
 
 function Get-RomPs2Option {
@@ -68,7 +72,7 @@ function Get-RomPs2Option {
             $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
             $option
         })
-    return @{ Name = 'ps2torrent'; Options = $options; Context = @{ Index = $index } }
+    return @{ Options = $options; Context = @{ Index = $index } }
 }
 
 function Get-RomWiiOption {
@@ -81,7 +85,7 @@ function Get-RomWiiOption {
             $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
             $option
         })
-    return @{ Name = 'wiiarchive'; Options = $options; Context = $null }
+    return @{ Options = $options; Context = $null }
 }
 
 function Get-RomTelegramOption {
@@ -97,26 +101,26 @@ function Get-RomTelegramOption {
             $option.picked = [bool]($default -and $result.DownloadCmd -eq $default.DownloadCmd)
             $option
         })
-    return @{ Name = 'telegram'; Options = $options; Context = $search.Context; Total = $search.Total }
+    return @{ Options = $options; Context = $search.Context }
 }
 
 function Get-RomStageOption {
-    # The options one stage offers; $null (with a warning) when the source could not be asked, so the next one is tried.
+    # What one stage offers; a source that could not be asked gives its reason in Error, so the next one is tried.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)]$Request, [switch]$All)
 
     try {
-        switch ($Stage) {
-            'rgt' { return (Get-RomRgtOption -Request $Request) }
-            'ps2torrent' { return (Get-RomPs2Option -Request $Request) }
-            'wiiarchive' { return (Get-RomWiiOption -Request $Request) }
-            default { return (Get-RomTelegramOption -Request $Request -All:$All) }
+        $found = switch ($Stage) {
+            'rgt' { Get-RomRgtOption -Request $Request }
+            'ps2torrent' { Get-RomPs2Option -Request $Request }
+            'wiiarchive' { Get-RomWiiOption -Request $Request }
+            default { Get-RomTelegramOption -Request $Request -All:$All }
         }
+        return @{ Name = $Stage; Options = $found.Options; Context = $found.Context; Error = '' }
     } catch {
-        $reason = if ($Stage -eq 'rgt') { (Get-RomFailureReason -Message $_.Exception.Message).Text } else { $_.Exception.Message }
+        $reason = $_.Exception.Message
         Write-DlLog -Level WARN -Message "$Stage failed: $reason"
-        $script:ROM_LAST_FAILURE = $reason
-        return $null
+        return @{ Name = $Stage; Options = @(); Context = $null; Error = $reason }
     }
 }
 

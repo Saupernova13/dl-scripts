@@ -46,12 +46,12 @@ Describe 'dl rom' {
     }
 
     It 'accepts the <Alias> platform alias' -TestCases @(@{ Alias = 'nsw' }, @{ Alias = 'ns' }, @{ Alias = 'x360' }) {
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'telegram'; Context = @{}; Options = @((New-Opt -Source telegram -Title 'T')) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'T')) } }
         (InModuleScope DlScripts -Parameters @{ Alias = $Alias } { Invoke-DlRom -Query 'x' -Platform $Alias -List }).status | Should -Be 'listed'
     }
 
     It 'starts the default option and reports the job id' {
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Options = @((New-Opt -Title 'Other'), (New-Opt -Title 'Wanted (USA)' -Picked $true)) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'Other'), (New-Opt -Title 'Wanted (USA)' -Picked $true)) } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted' -Platform ps2 }
         $result.status | Should -Be 'started'
         $result.jobId | Should -Be 'job1'
@@ -59,7 +59,7 @@ Describe 'dl rom' {
     }
 
     It 'lists numbered options and starts nothing with --list' {
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -List }
         $result.status | Should -Be 'listed'
         @($result.items).Count | Should -Be 2
@@ -72,14 +72,14 @@ Describe 'dl rom' {
     }
 
     It 'takes the numbered option with --pick and rejects a number out of range' {
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
         (InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Pick 2 }).status | Should -Be 'started'
         $global:RomCalls | Should -Be @('B')
         { InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Pick 3 } } | Should -Throw '*--pick must be between 1 and 2*'
     }
 
     It 'falls through to the next source when the first has nothing' {
-        Mock -ModuleName DlScripts Get-RomStageOption { if ($Stage -eq 'rgt') { $null } else { @{ Name = 'telegram'; Context = @{}; Options = @((New-Opt -Source telegram -Title 'T' -Picked $true)) } } }
+        Mock -ModuleName DlScripts Get-RomStageOption { if ($Stage -eq 'rgt') { @{ Name = 'rgt'; Context = $null; Error = 'down'; Options = @() } } else { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'T' -Picked $true)) } } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform switch -Source auto }
         $result.status | Should -Be 'started'
     }
@@ -88,11 +88,12 @@ Describe 'dl rom' {
         Mock -ModuleName DlScripts Search-RetroGameTalk { throw 'The Repo asks for a login' }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'zzz' -Platform ps2 -Source rgt }
         $result.status | Should -Be 'notFound'
-        $result.message | Should -Match 'Last error'
+        $reason = InModuleScope DlScripts { (Get-RomFailureReason -Message 'The Repo asks for a login').Text }
+        $result.message | Should -BeExactly "Nothing found for zzz. Last error: $reason"
     }
 
     It 'reports a Telegram list with no confident match as notFound, never guessing' {
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'telegram'; Context = @{}; Options = @((New-Opt -Source telegram -Title 'Unrelated')) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'Unrelated')) } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'zzz' -Platform switch -Source telegram }
         $result.status | Should -Be 'notFound'
         $result.message | Should -Match '--pick'
@@ -103,7 +104,7 @@ Describe 'dl rom' {
         $folder = Join-Path $global:RomLib 'ps2'
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $folder 'Wanted Game.iso') -Value 'x'
-        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Options = @((New-Opt -Title 'Wanted Game (USA)' -Picked $true -Raw ([pscustomobject]@{ Platform = 'ps2-iso' }))) } }
+        Mock -ModuleName DlScripts Get-RomStageOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'Wanted Game (USA)' -Picked $true -Raw ([pscustomobject]@{ Platform = 'ps2-iso' }))) } }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted game' -Platform ps2 }
         $result.status | Should -Be 'upToDate'
         $global:RomCalls.Count | Should -Be 0
