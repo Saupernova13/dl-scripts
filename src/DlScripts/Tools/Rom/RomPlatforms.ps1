@@ -126,7 +126,7 @@ function Get-RomBotName {
             if ($name) { return $name }
         }
     }
-    $own = Get-RomConsole -Platform $Key
+    $own = $script:ROM_CONSOLES | Where-Object { $_.Key -eq $Key }
     if ($own) {
         return [string]$own.Bot
     }
