@@ -26,8 +26,8 @@ is a usage error, exit 3).
 `--source auto` (default) tries, in order:
 
 1. **The Repo** (`retrogametalk.com/repo/`): search, then the game page's download links. No account is needed; the
-   members-only wall is browser JavaScript. When the page asks for a login anyway (issue #15) the run says so and
-   moves on to the next source.
+   members-only wall is browser JavaScript. Since late 2026 The Repo sends searches to its login page (issue #15):
+   the search then finds nothing and the run moves on to the next source.
 2. **The PS2 Redump archive torrent** (PS2 only, only when The Repo has nothing): one file of the archive through
    qBittorrent. Every word of the query must appear in the title, numbers count; demos, betas and prototypes are
    rejected; special editions (FES, Undub, Director's Cut, GOTY) are skipped unless the query names one; region order
@@ -254,6 +254,6 @@ Download Manager/aria2c/curl/BITS download backends (one HTTP engine), the Pytho
 | `Telegram is not logged in` | `dl telegram login --phone +<number>` then `--code`. |
 | `qBittorrent's Web UI is not reachable` | Start qBittorrent and enable Tools > Options > Web UI, or set `qbittorrent.url`. |
 | A Telegram job `stalled` | The torrent has no seeds right now; it stays in qBittorrent. `dl resume <id>` waits again. |
-| The Repo run reports a login wall | The site changed its rules (issue #15); the run falls through to the next source. |
+| The Repo finds nothing for any title | Its search now leads to a login page (issue #15); the run falls through to the next source. |
 | A Vita game will not run | Wrong build: Vita3K takes the zip, a console takes NoNpDrm. Use `--vita`. |
 | Steam does not show the game | Run `dl steam-sync`; on a Deck check the queue in `~/.local/share/dlScripts/srm-queue`. |
