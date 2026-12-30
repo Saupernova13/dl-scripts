@@ -26,7 +26,7 @@ is a usage error, exit 3).
 `--source auto` (default) tries, in order:
 
 1. **The Repo** (`retrogametalk.com/repo/`): search, then the game page's download links. No account is needed; the
-   members-only wall is browser JavaScript. Since late 2026 The Repo sends searches to its login page (issue #15):
+   members-only wall is browser JavaScript. The Repo now sends searches to its login page (issue #15):
    the search then finds nothing and the run moves on to the next source.
 2. **The PS2 Redump archive torrent** (PS2 only, only when The Repo has nothing): one file of the archive through
    qBittorrent. Every word of the query must appear in the title, numbers count; demos, betas and prototypes are
