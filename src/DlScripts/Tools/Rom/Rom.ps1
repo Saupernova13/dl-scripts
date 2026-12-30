@@ -1,5 +1,6 @@
-# dl rom: a ROM from The Repo (retrogametalk.com), the PS2 Redump archive torrent or an NSWTL Telegram bot,
-# installed into the console's folder of the ROM library and added to Steam. Behaviour is in docs/tools/rom.md.
+# dl rom: a ROM from The Repo (retrogametalk.com), the PS2 Redump archive torrent, the Wii Redump set on archive.org
+# or an NSWTL Telegram bot, installed into the console's folder of the ROM library and added to Steam. Behaviour is
+# in docs/tools/rom.md.
 
 $script:ROM_LAST_FAILURE = ''
 
@@ -90,9 +91,9 @@ function Invoke-DlRom {
     .SYNOPSIS
     Finds a ROM and downloads it in the background, then installs it into the console's folder and adds it to Steam.
     .DESCRIPTION
-    Sources are tried in order: The Repo (retrogametalk.com); for PS2 the Redump archive torrent when The
-    Repo has nothing; then the console's Telegram bot (log in once with dl telegram login). The Telegram-only
-    consoles (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to their bot. The download
+    Sources are tried in order: The Repo (retrogametalk.com); for PS2 the Redump archive torrent and for Wii
+    the Redump set on archive.org when The Repo has nothing; then the console's Telegram bot (log in once with
+    dl telegram login). The Telegram-only consoles (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to their bot. The download
     runs as a job: check it with dl status <id>, resume it with dl resume <id>; the same command again while its job is unfinished returns
     that job. --list shows the numbered
     options of the first source that has any and downloads nothing; --pick <n> takes one. A game already
@@ -172,4 +173,4 @@ function Invoke-DlRom {
     return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message "Nothing found for $text.$why")
 }
 
-Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 archive and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob' -Control 'Invoke-DlRomControl'
+Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 and Wii archives and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob' -Control 'Invoke-DlRomControl'
