@@ -149,10 +149,8 @@ function Start-RomWebJob {
     $folder = Get-RomFolder -Slug $slug -Platform $Request.Platform
     $build = Get-VitaLinksBuild -Links $selected
     $items = @($selected | ForEach-Object { @{ label = $_.Label; url = $_.Url; status = 'pending'; path = '' } })
-    $state = @{
-        kind = 'web'; query = $Request.Query; platform = $folder; region = $Request.Region; build = $build
-        noExtract = ([bool]$Request.NoExtract -or $build -eq $script:VITA_BUILD_EMU); noSteam = [bool]$Request.NoSteam
-        sourceUrl = $page.Url; items = $items; installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
+    $state = New-RomJobState -Kind 'web' -Request $Request -Platform $folder -Build $build -Fields @{
+        noExtract = ([bool]$Request.NoExtract -or $build -eq $script:VITA_BUILD_EMU); sourceUrl = $page.Url; items = $items
     }
     $job = New-DlJob -Tool 'rom' -Title $page.Title -Destination (Join-Path $Request.Root $folder) -Unit bytes -State $state
     Start-DlJob -Job $job | Out-Null
@@ -164,12 +162,9 @@ function Start-RomPs2Job {
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)]$Context)
 
     $candidate = $Option.Raw
-    $state = @{
-        kind = 'torrent'; query = $Request.Query; platform = 'ps2'; region = $Request.Region; build = ''
-        noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; torrentFile = (Get-Ps2TorrentPath)
-        hash = [string]$Context.Index.infohash_v1; fileIndex = [int]$candidate.Index; filePath = [string]$candidate.Path
-        savePath = (Get-RomStagingDir -Root $Request.Root -Folder 'ps2'); owned = $false
-        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
+    $state = New-RomJobState -Kind 'torrent' -Request $Request -Platform 'ps2' -Fields @{
+        torrentFile = (Get-Ps2TorrentPath); hash = [string]$Context.Index.infohash_v1; fileIndex = [int]$candidate.Index
+        filePath = [string]$candidate.Path; savePath = (Get-RomStagingDir -Root $Request.Root -Folder 'ps2'); owned = $false
     }
     $job = New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'ps2') -Unit bytes -Total ([long]$candidate.Length) -State $state
     Start-DlJob -Job $job | Out-Null
@@ -183,24 +178,13 @@ function Start-RomWiiJob {
 
     $candidate = $Option.Raw
     $url = Get-WiiArchiveUrl -Path $candidate.Path
-    $state = @{
-        kind = 'web'; query = $Request.Query; platform = 'wii'; region = $Request.Region; build = ''
-        noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; sourceUrl = $url; filePath = [string]$candidate.Path
+    $state = New-RomJobState -Kind 'web' -Request $Request -Platform 'wii' -Fields @{
+        sourceUrl = $url; filePath = [string]$candidate.Path
         items = @(@{ label = (Split-Path -Leaf $candidate.Path); url = $url; status = 'pending'; path = '' })
-        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
     }
     $job = New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'wii') -Unit bytes -Total ([long]$candidate.Length) -State $state
     Start-DlJob -Job $job | Out-Null
     return $job
-}
-
-function Get-RomStateField {
-    # A job state field, or $null when an old job lacks it.
-    [CmdletBinding()]
-    param($State, [Parameter(Mandatory)][string]$Name)
-
-    $property = if ($State) { $State.PSObject.Properties[$Name] } else { $null }
-    return $(if ($property) { $property.Value } else { $null })
 }
 
 function Find-RomOpenJob {
@@ -210,17 +194,16 @@ function Find-RomOpenJob {
 
     $destination = Join-Path $Request.Root (Get-RomOptionFolder -Option $Option -Request $Request)
     foreach ($job in @(Get-DlOpenJob -Tool 'rom' -Destination $destination)) {
-        $state = $job.state
-        $kind = Get-RomStateField -State $state -Name 'kind'
+        $kind = Get-DlJobStateValue -Job $job -Name 'kind'
         $same = switch ($Option.source) {
             'rgt' {
-                $build = [string](Get-RomStateField -State $state -Name 'build')
-                $kind -eq 'web' -and (Get-RomStateField -State $state -Name 'sourceUrl') -eq $Option.Raw.Url -and
+                $build = [string](Get-DlJobStateValue -Job $job -Name 'build')
+                $kind -eq 'web' -and (Get-DlJobStateValue -Job $job -Name 'sourceUrl') -eq $Option.Raw.Url -and
                 (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
             }
-            'ps2torrent' { $kind -eq 'torrent' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
-            'wiiarchive' { $kind -eq 'web' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
-            default { $kind -eq 'telegram' -and (Get-RomStateField -State $state -Name 'command') -eq $Option.Raw.DownloadCmd }
+            'ps2torrent' { $kind -eq 'torrent' -and (Get-DlJobStateValue -Job $job -Name 'filePath') -eq $Option.Raw.Path }
+            'wiiarchive' { $kind -eq 'web' -and (Get-DlJobStateValue -Job $job -Name 'filePath') -eq $Option.Raw.Path }
+            default { $kind -eq 'telegram' -and (Get-DlJobStateValue -Job $job -Name 'command') -eq $Option.Raw.DownloadCmd }
         }
         if ($same) { return $job }
     }

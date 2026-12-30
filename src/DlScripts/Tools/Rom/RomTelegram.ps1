@@ -72,11 +72,9 @@ function Start-RomTelegramJob {
     $got = Get-TgRomTorrent -Peer $Context.Peer -Result $Result -Family $Context.Family -OutDir $torrentDir -TimeoutSec ([int]$config.telegramReplyTimeoutSec)
     $saveDir = Get-RomStagingDir -Root $Request.Root -Folder $plan.Folder
     $build = if ($plan.TgKey -eq 'vita') { $script:VITA_BUILD_CONSOLE } else { '' }
-    $state = @{
-        kind = 'telegram'; query = $Request.Query; platform = $plan.Folder; region = $Request.Region; build = $build
-        noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; bot = $plan.Bot; sizeText = [string]$Result.SizeText
-        command = [string]$Result.DownloadCmd; torrentFile = $got.Path; savePath = $saveDir; hash = ''; owned = $false
-        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
+    $state = New-RomJobState -Kind 'telegram' -Request $Request -Platform $plan.Folder -Build $build -Fields @{
+        bot = $plan.Bot; sizeText = [string]$Result.SizeText; command = [string]$Result.DownloadCmd
+        torrentFile = $got.Path; savePath = $saveDir; hash = ''; owned = $false
     }
     $job = New-DlJob -Tool 'rom' -Title $Result.Title -Destination (Join-Path $Request.Root $plan.Folder) -Unit bytes -State $state
     try {

@@ -21,3 +21,18 @@ function Set-RomStep {
     if ($PSBoundParameters.ContainsKey('Current')) { $extra.Current = $Current }
     Update-DlJobProgress -Job $Job -Message $Step -Force @extra
 }
+
+function New-RomJobState {
+    # The state every rom job starts with; -Fields adds what its kind needs (and may override a default).
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Kind, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$Platform,
+        [string]$Build = '', [hashtable]$Fields = @{})
+
+    $state = @{
+        kind = $Kind; query = $Request.Query; platform = $Platform; region = $Request.Region; build = $Build
+        noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam
+        installed = @(); manualNote = ''; handoff = ''; step = $script:ROM_STEP_DOWNLOADING
+    }
+    foreach ($key in $Fields.Keys) { $state[$key] = $Fields[$key] }
+    return $state
+}
