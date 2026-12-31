@@ -119,19 +119,26 @@ Describe 'Test-MangaComicFile' {
 
 Describe 'Get-MangaNyaaCandidate and Select-MangaNyaaPick' {
     BeforeEach {
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Novel = @(Invoke-Module 'ConvertFrom-NyaaFileListHtml' @{ Html = (Get-DlFixture -Area nyaa -Name 'view-novel.html' -Raw) })
-        $script:Manga = @(Invoke-Module 'ConvertFrom-NyaaFileListHtml' @{ Html = (Get-DlFixture -Area nyaa -Name 'view-manga.html' -Raw) })
-        Mock -ModuleName DlScripts Search-Nyaa { $script:Rows }
-        Mock -ModuleName DlScripts Get-NyaaFileList { if ($Id -eq '1694456') { $script:Novel } else { $script:Manga } }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # nyaa.si: the search capture, the light novel pack's file list for 1694456 and the manga one for the rest.
+        function script:Set-Nyaa {
+            param([int]$ViewStatus = 200)
+            $script:Http = Use-DlFakeHttp
+            $script:Http.AddRoute('^GET https://nyaa\.si/\?', (New-DlFakeResponse -Text (Get-DlFixture -Area nyaa -Name 'search-overlord.html' -Raw)))
+            $script:Http.AddRoute('^GET https://nyaa\.si/view/1694456\n', (New-DlFakeResponse -Status $ViewStatus -Text (Get-DlFixture -Area nyaa -Name 'view-novel.html' -Raw)))
+            $script:Http.AddRoute('^GET https://nyaa\.si/view/', (New-DlFakeResponse -Status $ViewStatus -Text (Get-DlFixture -Area nyaa -Name 'view-manga.html' -Raw)))
+        }
+        function script:Get-Asked { @($script:Http.GetRequests() | ForEach-Object { [string]$_.Uri }) }
+        Set-Nyaa
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'ranks by score, verifies only the top three and marks the novel pack rejected' {
         $candidates = @(Invoke-Module 'Get-MangaNyaaCandidate' @{ Query = 'overlord' })
         @($candidates.Id) | Should -Be @('2055077', '1694456', '1590403', '1886021', '1672476')
         @($candidates.Verified) | Should -Be @($true, $false, $true, $null, $null)
-        Should -Invoke -ModuleName DlScripts Search-Nyaa -Times 1 -Exactly
-        Should -Invoke -ModuleName DlScripts Get-NyaaFileList -Times 3 -Exactly
+        @(Get-Asked | Where-Object { $_ -notmatch '/view/' }).Count | Should -Be 1
+        @(Get-Asked | Where-Object { $_ -match '/view/' }).Count | Should -Be 3
         (Invoke-Module 'Select-MangaNyaaPick' @{ Candidates = $candidates; MinSeeds = 5 }).Id | Should -Be '2055077'
         Invoke-Module 'Select-MangaNyaaPick' @{ Candidates = $candidates; MinSeeds = 50 } | Should -BeNullOrEmpty
         (Invoke-Module 'Select-MangaNyaaPick' @{ Candidates = $candidates; MinSeeds = 1 }).Id | Should -Be '2055077'
@@ -139,11 +146,11 @@ Describe 'Get-MangaNyaaCandidate and Select-MangaNyaaPick' {
 
     It 'searches the English-translated literature category sorted by seeders' {
         Invoke-Module 'Get-MangaNyaaCandidate' @{ Query = 'overlord' } | Out-Null
-        Should -Invoke -ModuleName DlScripts Search-Nyaa -Times 1 -Exactly -ParameterFilter { $Category -eq '3_1' -and $Sort -eq 'seeders' -and $Query -eq 'overlord' }
+        @(Get-Asked)[0] | Should -Be 'https://nyaa.si/?f=0&c=3_1&q=overlord&s=seeders&o=desc'
     }
 
     It 'leaves a row unchecked when its file list cannot be read' {
-        Mock -ModuleName DlScripts Get-NyaaFileList { throw 'timed out' }
+        Set-Nyaa -ViewStatus 404
         $candidates = @(Invoke-Module 'Get-MangaNyaaCandidate' @{ Query = 'overlord' })
         @($candidates.Verified | Where-Object { $null -ne $_ }).Count | Should -Be 0
         Invoke-Module 'Select-MangaNyaaPick' @{ Candidates = $candidates } | Should -BeNullOrEmpty
