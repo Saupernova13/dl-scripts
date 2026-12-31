@@ -18,21 +18,29 @@ BeforeAll {
         param([string]$Query, [string]$Action = 'remove')
         InModuleScope DlScripts -Parameters @{ Query = $Query; Action = $Action } { Find-DlDownload -Query $Query -Action $Action }
     }
+    # The torrents (and their files, by hash) the fake qBittorrent has from now on.
+    function script:Set-Torrent {
+        param([object[]]$Torrent = @(), [hashtable]$File = @{})
+        $script:Http = Use-DlFakeHttp
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent $Torrent -File $File
+    }
 }
 
 Describe 'Find-DlDownload' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://qbit' }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
         Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
-        $script:Torrents = @()
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $script:Torrents }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' } }
+        Set-Torrent
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'finds a job by its id without asking qBittorrent' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { throw 'must not be called' }
         $id = New-TestJob 'Saga'
         $found = Find-Download $id
         $found.match.Count | Should -Be 1
@@ -40,10 +48,11 @@ Describe 'Find-DlDownload' {
         $found.match[0].id | Should -Be $id
         $found.match[0].label | Should -Match "^$id  comics  \S+  0/4  Saga$"
         $found.byName | Should -BeFalse
+        $script:Http.GetRequests().Count | Should -Be 0
     }
 
     It 'finds torrents by the start of their hash, in any case, when no job has that id' {
-        $script:Torrents = @(
+        Set-Torrent @(
             (New-TestTorrent 'abcdef0123456789abcdef0123456789abcdef01' 'First'),
             (New-TestTorrent 'abcdef0123450000000000000000000000000000' 'Second'),
             (New-TestTorrent 'ffffff0123456789abcdef0123456789abcdef01' 'Other')
@@ -58,7 +67,7 @@ Describe 'Find-DlDownload' {
     It 'matches whole words of the name, jobs and torrents together' {
         New-TestJob 'Dune Part Two' | Out-Null
         New-TestJob 'Dunes of Mars' | Out-Null
-        $script:Torrents = @((New-TestTorrent ('1' * 40) 'Dune.Part.Two.2024.1080p'), (New-TestTorrent ('2' * 40) 'Dunedin'))
+        Set-Torrent @((New-TestTorrent ('1' * 40) 'Dune.Part.Two.2024.1080p'), (New-TestTorrent ('2' * 40) 'Dunedin'))
         $found = Find-Download 'dune part'
         @($found.match | ForEach-Object { $_.kind } | Sort-Object) | Should -Be @('job', 'torrent')
         $found.byName | Should -BeTrue
@@ -72,7 +81,7 @@ Describe 'Find-DlDownload' {
     It 'counts a torrent an unfinished rom job added as that job, never as a second match' {
         $hash = 'a' * 40
         $id = New-TestJob 'Game Title' 'running' 'rom' @{ hash = $hash; owned = $true }
-        $script:Torrents = @((New-TestTorrent $hash 'Game Title'))
+        Set-Torrent (New-TestTorrent $hash 'Game Title')
         $byName = Find-Download 'game title'
         @($byName.match).Count | Should -Be 1
         $byName.match[0].kind | Should -Be 'job'
@@ -85,14 +94,14 @@ Describe 'Find-DlDownload' {
     It 'keeps a torrent the user already had as a torrent, beside the rom job' {
         $hash = 'b' * 40
         New-TestJob 'Game Title' 'running' 'rom' @{ hash = $hash; owned = $false } | Out-Null
-        $script:Torrents = @((New-TestTorrent $hash 'Game Title'))
+        Set-Torrent (New-TestTorrent $hash 'Game Title')
         @((Find-Download 'game title' 'remove').match | ForEach-Object { $_.kind } | Sort-Object) | Should -Be @('job', 'torrent')
     }
 
     It 'narrows several matches to the ones the action applies to, and keeps all when none apply' {
         $running = New-TestJob 'Show A' 'running'
         $paused = New-TestJob 'Show B' 'paused'
-        $script:Torrents = @(
+        Set-Torrent @(
             (New-TestTorrent ('c' * 40) 'Show C' 'downloading' 0.2),
             (New-TestTorrent ('d' * 40) 'Show D' 'stoppedDL' 0.2),
             (New-TestTorrent ('e' * 40) 'Show E' 'uploading' 1)
@@ -109,7 +118,8 @@ Describe 'Find-DlDownload' {
     }
 
     It 'still finds jobs when qBittorrent does not answer, and says torrents were not searched' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { throw 'refused' }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
         New-TestJob 'Saga' | Out-Null
         $found = Find-Download 'saga'
         @($found.match).Count | Should -Be 1
@@ -123,12 +133,14 @@ Describe 'Find-DlDownload' {
 Describe 'Select-DlDownload' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://qbit' }
-        $script:Torrents = @()
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $script:Torrents }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' } }
+        Set-Torrent
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'lists several matches with their ids and changes nothing' {
         New-TestJob 'Show A' | Out-Null
@@ -142,7 +154,7 @@ Describe 'Select-DlDownload' {
     }
 
     It 'needs an id for --files: a name lists even a single match' {
-        $script:Torrents = @((New-TestTorrent ('f' * 40) 'Only One'))
+        Set-Torrent (New-TestTorrent ('f' * 40) 'Only One')
         $pick = InModuleScope DlScripts { Select-DlDownload -Tool 'remove' -Action remove -Query 'only one' -NeedsId }
         $pick.Download | Should -BeNullOrEmpty
         $pick.Result.status | Should -Be 'listed'
@@ -165,13 +177,10 @@ Describe 'Remove-DlTorrentDownload' {
         $script:Root = New-DlTestRoot
         $script:Save = Join-Path $script:Root 'save'
         New-Item -ItemType Directory -Path (Join-Path $script:Save 'Pack') -Force | Out-Null
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://qbit' }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' }; destinations = @{ tv = (Join-Path $script:Root 'lib-tv'); anime_series = (Join-Path $script:Root 'lib-anime') } }
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
-        Mock -ModuleName DlScripts Select-DlDestination { @{ Path = (Join-Path $script:Root "lib-$Media") } }
         $script:Files = @()
-        Mock -ModuleName DlScripts Get-QBittorrentFile { $script:Files }
         $script:Make = {
             param($Name, $Progress)
             $path = Join-Path $script:Save $Name
@@ -181,10 +190,15 @@ Describe 'Remove-DlTorrentDownload' {
         $script:Torrent = { param($State = 'downloading') [pscustomobject]@{ hash = ('a' * 40); name = 'Pack'; state = $State; save_path = $script:Save; content_path = (Join-Path $script:Save 'Pack') } }
         $script:Remove = {
             param($Torrent, [switch]$DeleteFiles)
+            Set-Torrent $Torrent @{ $Torrent.hash = $script:Files }
             InModuleScope DlScripts -Parameters @{ Torrent = $Torrent; DeleteFiles = [bool]$DeleteFiles } { Remove-DlTorrentDownload -Torrent $Torrent -DeleteFiles:$DeleteFiles }
         }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'deletes only partly downloaded files: progress 0 and 1 survive' {
         & $script:Make 'Pack/partial.bin' 0.4
@@ -196,7 +210,7 @@ Describe 'Remove-DlTorrentDownload' {
         Test-Path (Join-Path $script:Save 'Pack/finished.bin') | Should -BeTrue
         Test-Path (Join-Path $script:Save 'Pack') | Should -BeTrue
         $message | Should -BeLike "*Deleted 1 unfinished*Finished files stay in $($script:Save)*"
-        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1 -Exactly -ParameterFilter { -not $DeleteFiles }
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeLike 'delete *deleteFiles=false*'
     }
 
     It 'removes the torrent folder once nothing is left in it, never the save path' {
@@ -220,16 +234,16 @@ Describe 'Remove-DlTorrentDownload' {
         & $script:Make 'Pack/partial.bin' 0.4
         $message = & $script:Remove (& $script:Torrent $State)
         Test-Path (Join-Path $script:Save 'Pack/partial.bin') | Should -BeTrue
-        Should -Invoke -ModuleName DlScripts Get-QBittorrentFile -Times 0 -Exactly
-        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1 -Exactly
+        @($script:Http.GetRequests() | Where-Object { [string]$_.Uri -like '*/torrents/files*' }).Count | Should -Be 0
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeLike 'delete *'
         $message | Should -BeLike '*no file was deleted*'
     }
 
     It 'asks qBittorrent to delete every file with -DeleteFiles and touches no file itself' {
         & $script:Make 'Pack/finished.bin' 1
         $message = & $script:Remove (& $script:Torrent) -DeleteFiles
-        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 1 -Exactly -ParameterFilter { $DeleteFiles }
-        Should -Invoke -ModuleName DlScripts Get-QBittorrentFile -Times 0 -Exactly
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeLike 'delete *deleteFiles=true*'
+        @($script:Http.GetRequests() | Where-Object { [string]$_.Uri -like '*/torrents/files*' }).Count | Should -Be 0
         Test-Path (Join-Path $script:Save 'Pack/finished.bin') | Should -BeTrue
         $message | Should -BeLike '*with all its files*'
     }
@@ -282,14 +296,15 @@ Describe 'Remove-DlTorrentDownload' {
     It 'warns after five tries when a file stays locked' -Skip:($env:OS -ne 'Windows_NT') {
         & $script:Make 'Pack/partial.bin' 0.4
         $script:Lock = [System.IO.File]::Open((Join-Path $script:Save 'Pack/partial.bin'), 'Open', 'Read', 'None')
-        Mock -ModuleName DlScripts Write-DlLog { }
+        $log = Join-Path $script:Root 'dl.log'
+        InModuleScope DlScripts -Parameters @{ Log = $log } { param($Log) Set-DlLogOption -FilePath $Log }
         try {
             & $script:Remove (& $script:Torrent) | Out-Null
         } finally {
             $script:Lock.Dispose()
         }
         Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 4 -Exactly
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*partial.bin*' }
+        @(@(Get-Content -LiteralPath $log) -like '*`[WARN`]*Could not delete*partial.bin*').Count | Should -Be 1
         Test-Path (Join-Path $script:Save 'Pack/partial.bin') | Should -BeTrue
     }
 }
