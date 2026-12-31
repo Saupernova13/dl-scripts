@@ -47,11 +47,15 @@ Describe 'ConvertFrom-PirateBayJson' {
 }
 
 Describe 'Search-PirateBay' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'asks apibay for the TV category with the query encoded' {
-        $script:Asked = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked += $Uri; Get-DlFixture -Area piratebay -Name 'search-breaking-bad.json' -Raw }
+        $http = Use-DlFakeHttp
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $sent = [regex]::Escape('GET https://apibay.org/q.php?q=Breaking+Bads+%26+co&cat=200') + '\n'
+        $http.AddRoute($sent, (New-DlFakeResponse -Text (Get-DlFixture -Area piratebay -Name 'search-breaking-bad.json' -Raw)))
         $rows = @(InModuleScope DlScripts { Search-PirateBay -Query "Breaking Bad's & co" })
-        $script:Asked | Should -Be @('https://apibay.org/q.php?q=Breaking+Bads+%26+co&cat=200')
+        @($http.GetRequests()).Count | Should -Be 1
         $rows.Count | Should -Be 10
     }
 }
