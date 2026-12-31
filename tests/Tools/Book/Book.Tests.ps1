@@ -1,36 +1,64 @@
+# dl book end to end: the LibGen client, ranking, filing and download (MD5 check included) are real; the mirrors are
+# the fake HTTP handler, serving the client tests' search capture.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    $html = Get-DlFixture -Area libgen -Name 'search-gods-and-generals.html' -Raw
-    $rows = InModuleScope DlScripts -Parameters @{ Html = $html } { ConvertFrom-LibGenSearchHtml -Html $Html }
-    $script:Gods = @($rows | ForEach-Object { $_ })
+    function script:Get-Page { param([string]$Name) Get-DlFixture -Area libgen -Name "search-$Name.html" -Raw }
+    function script:Get-Md5 {
+        param([byte[]]$Bytes)
+        ([System.BitConverter]::ToString([System.Security.Cryptography.MD5]::Create().ComputeHash($Bytes)) -replace '-', '').ToLowerInvariant()
+    }
+    # The mirrors answer a search with -Page. Each book's MD5 is rewritten to that of the small file served for it, so a
+    # download passes the check; -Fail: the files of these books are missing. -Dead: these mirrors answer no search.
+    function script:Set-LibGen {
+        param([string]$Page = (Get-Page 'gods-and-generals'), [string[]]$Fail = @(), [string[]]$Dead = @())
+        $script:Http = Use-DlFakeHttp
+        $script:Md5 = @{}
+        foreach ($old in @([regex]::Matches($Page, '/ads\.php\?md5=([0-9a-fA-F]{32})') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)) {
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes($old.ToLowerInvariant())
+            $new = Get-Md5 $bytes
+            $script:Md5[$old.ToLowerInvariant()] = $new
+            $Page = $Page -replace $old, $new
+            $script:Http.AddRoute("/ads\.php\?md5=$new", (New-DlFakeResponse -Text "<a href=`"get.php?md5=$new&key=K`">GET</a>"))
+            $status = if ($Fail -contains $old) { 404 } else { 200 }
+            $script:Http.AddRoute("/get\.php\?md5=$new", (New-DlFakeResponse -Bytes $bytes -Status $status))
+        }
+        foreach ($mirror in $Dead) { $script:Http.AddRoute("^GET https://$([regex]::Escape($mirror))/", (New-DlFakeResponse -Status 404)) }
+        $script:Http.AddRoute('index\.php.*&page=', (New-DlFakeResponse -Text (Get-Page 'empty')))
+        $script:Http.AddRoute('index\.php', (New-DlFakeResponse -Text $Page))
+    }
+    function script:Get-Asked { param([string]$Match) @($script:Http.GetRequests() | ForEach-Object { [string]$_.Uri } | Where-Object { $_ -match $Match }) }
     function script:Invoke-Book {
         param([hashtable]$Arguments = @{})
         $Arguments.Query = if ($Arguments.ContainsKey('Query')) { $Arguments.Query } else { 'gods and generals' }
-        $Arguments.Dest = $script:Library
+        if (-not $Arguments.ContainsKey('Dest')) { $Arguments.Dest = $script:Library }
         InModuleScope DlScripts -Parameters @{ Arguments = $Arguments } { Invoke-DlBook @Arguments }
     }
     function script:Get-Items {
         return @((Invoke-Book @{ List = $true }).items)
     }
+    $script:Rows = @(InModuleScope DlScripts -Parameters @{ Html = (Get-Page 'gods-and-generals') } { ConvertFrom-LibGenSearchHtml -Html $Html })
+    # The original MD5s in ranking order.
+    $script:Ranked = @(InModuleScope DlScripts -Parameters @{ Books = $script:Rows } {
+            Select-LibGenBook -Books $Books -Query 'gods and generals' -Language 'English' -NovelFormats @('epub', 'azw3', 'mobi', 'pdf') -TextbookFormats @('pdf', 'epub', 'djvu')
+        } | ForEach-Object { $_.Md5 })
 }
 
 Describe 'Invoke-DlBook' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Library = Join-Path $script:Root 'Books'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Saved = @{ Md5s = @(); Mirrors = $null; Fail = @() }
-        Mock -ModuleName DlScripts Search-LibGen { [pscustomobject]@{ Mirror = 'https://libgen.gl'; Books = $script:Gods } }
-        Mock -ModuleName DlScripts Save-LibGenFile {
-            $script:Saved.Md5s += $Md5
-            $script:Saved.Mirrors = $Mirrors
-            if ($script:Saved.Fail -contains $script:Saved.Md5s.Count) { throw 'mirrors down' }
-            [pscustomobject]@{ Path = $Path; Bytes = 1; Resumed = $false }
-        }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ destinations = @{ book = $script:Library } }
+        InModuleScope DlScripts { Resolve-DlDestination -Media book } | Should -BeLike "$($script:Root)*"
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Set-LibGen
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered as book, with its parameters documented' {
         $command = InModuleScope DlScripts { Get-DlCommand -Name 'book' }
@@ -60,7 +88,8 @@ Describe 'Invoke-DlBook' {
         $first.author | Should -Be 'Jeff Shaara'
         $first.path | Should -BeLike (Join-Path $script:Library 'Novels*Jeff Shaara*.epub')
         $first.label | Should -Be "[1] $($first.title) - Jeff Shaara ($($first.year)) epub $($first.size) [novel]"
-        Should -Invoke -ModuleName DlScripts Save-LibGenFile -Times 0 -Exactly
+        @(Get-Asked '/ads\.php|/get\.php').Count | Should -Be 0
+        Test-Path -LiteralPath $script:Library | Should -BeFalse
     }
 
     It '--max-results caps the list and the default is 10' {
@@ -71,13 +100,11 @@ Describe 'Invoke-DlBook' {
     It '--pick downloads only the chosen candidate' {
         $items = Get-Items
         $items.Count | Should -BeGreaterThan 1
-        $candidateTwo = (InModuleScope DlScripts -Parameters @{ Books = $script:Gods } {
-                Select-LibGenBook -Books $Books -Query 'gods and generals' -Language 'English' -NovelFormats @('epub', 'azw3', 'mobi', 'pdf') -TextbookFormats @('pdf', 'epub', 'djvu')
-            })[1]
         $result = Invoke-Book @{ Pick = 2 }
         $result.status | Should -Be 'saved'
-        $script:Saved.Md5s | Should -Be @($candidateTwo.Md5)
+        @(Get-Asked '/get\.php') | Should -Be @("https://libgen.la/get.php?md5=$($script:Md5[$script:Ranked[1]])&key=K")
         $result.paths | Should -Be @($items[1].path)
+        Get-Content -LiteralPath $items[1].path -Raw | Should -Be $script:Ranked[1]
     }
 
     It 'rejects --pick outside the shown range with a usage error naming the range' -TestCases @(
@@ -86,10 +113,11 @@ Describe 'Invoke-DlBook' {
         $failure = try { Invoke-Book @{ Pick = $Pick; MaxResults = 2 }; $null } catch { $_.Exception }
         $failure.Message | Should -BeLike '--pick must be between 1 and 2*'
         InModuleScope DlScripts -Parameters @{ F = $failure } { Test-DlUsageError -Exception $F } | Should -BeTrue
-        Should -Invoke -ModuleName DlScripts Save-LibGenFile -Times 0 -Exactly
+        @(Get-Asked '/get\.php').Count | Should -Be 0
     }
 
     It 'downloads the top candidate and returns the saved shape' {
+        Set-LibGen -Dead 'libgen.la', 'libgen.li'
         $items = Get-Items
         $result = Invoke-Book
         $result.status | Should -Be 'saved'
@@ -99,9 +127,8 @@ Describe 'Invoke-DlBook' {
         $result.format | Should -Be 'epub'
         $result.kind | Should -Be 'novel'
         $result.destination | Should -Be $script:Library
-        $script:Saved.Mirrors[0] | Should -Be 'https://libgen.gl'
-        @($script:Saved.Mirrors).Count | Should -Be 5
-        @($script:Saved.Mirrors | Select-Object -Unique).Count | Should -Be 5
+        Test-Path -LiteralPath $items[0].path | Should -BeTrue
+        @(Get-Asked '/get\.php')[0] | Should -BeLike 'https://libgen.gl/*'
     }
 
     It 'reports a book already in the library as upToDate, even under a differently written name' {
@@ -113,47 +140,48 @@ Describe 'Invoke-DlBook' {
         $result = Invoke-Book
         $result.status | Should -Be 'upToDate'
         $result.paths | Should -Be @($existing)
-        Should -Invoke -ModuleName DlScripts Save-LibGenFile -Times 0 -Exactly
+        @(Get-Asked '/get\.php').Count | Should -Be 0
     }
 
-    It 'falls back to the next candidate when a download fails' {
-        $script:Saved.Fail = @(1)
+    It 'falls back to the next candidate when a download fails on every mirror, the one that answered the search first' {
+        Set-LibGen -Fail $script:Ranked[0] -Dead 'libgen.la', 'libgen.li'
         $items = Get-Items
         $result = Invoke-Book
         $result.status | Should -Be 'saved'
-        $script:Saved.Md5s.Count | Should -Be 2
         $result.paths | Should -Be @($items[1].path)
+        $first = @(Get-Asked "/ads\.php\?md5=$($script:Md5[$script:Ranked[0]])" | ForEach-Object { ([uri]$_).Host })
+        $first | Should -Be @('libgen.gl', 'libgen.la', 'libgen.li', 'libgen.bz', 'libgen.vg')
     }
 
     It 'throws after trying three candidates when every one fails' {
-        $script:Saved.Fail = @(1, 2, 3, 4)
-        { Invoke-Book } | Should -Throw 'Download failed for every candidate tried*mirrors down*'
-        $script:Saved.Md5s.Count | Should -Be 3
+        Set-LibGen -Fail $script:Ranked
+        { Invoke-Book } | Should -Throw 'Download failed for every candidate tried*404*'
+        @(Get-Asked '/get\.php' | ForEach-Object { [regex]::Match($_, 'md5=(\w+)').Groups[1].Value } | Select-Object -Unique).Count | Should -Be 3
     }
 
     It 'returns notFound with the formats seen when rows exist but none is allowed' {
-        $odd = @(1..3 | ForEach-Object { [pscustomobject]@{ Md5 = "$_"; Title = 'Gods and Generals'; Series = ''; Author = 'Shaara, Jeff'; Year = 1996; Language = 'English'; Ext = 'lit'; Size = '1 MB'; Collection = 'f' } })
-        Mock -ModuleName DlScripts Search-LibGen { [pscustomobject]@{ Mirror = 'https://libgen.gl'; Books = $odd } }
+        Set-DlTestConfig @{ destinations = @{ book = $script:Library }; book = @{ novelFormats = @('lit'); textbookFormats = @('lit') } }
         $result = Invoke-Book
         $result.status | Should -Be 'notFound'
-        $result.message | Should -Be 'No match for gods and generals. Rows were found but none in an allowed format. Formats seen: lit'
+        $formats = @($script:Rows | ForEach-Object { $_.Ext } | Sort-Object -Unique) -join ', '
+        $result.message | Should -Be "No match for gods and generals. Rows were found but none in an allowed format. Formats seen: $formats"
     }
 
     It 'returns notFound for a nonsense query, and for a search with no rows' {
         (Invoke-Book @{ Query = 'zzqx plugh xyzzy' }).status | Should -Be 'notFound'
-        Mock -ModuleName DlScripts Search-LibGen { [pscustomobject]@{ Mirror = 'https://libgen.gl'; Books = @() } }
+        Set-LibGen -Page (Get-Page 'empty')
         (Invoke-Book).message | Should -Be 'No match for gods and generals.'
     }
 
     It 'lets a search with no answering mirror through as an error' {
-        Mock -ModuleName DlScripts Search-LibGen { throw 'No Library Genesis mirror answered (tried: a)' }
+        Set-LibGen -Dead 'libgen.la', 'libgen.li', 'libgen.gl', 'libgen.bz', 'libgen.vg'
         { Invoke-Book } | Should -Throw '*No Library Genesis mirror answered*'
     }
 
     It 'refuses a dead drive before searching' {
-        Mock -ModuleName DlScripts Resolve-DlDestination { throw "Destination drive 'Q:\' is not connected" }
-        { Invoke-Book } | Should -Throw '*not connected*'
-        Should -Invoke -ModuleName DlScripts Search-LibGen -Times 0 -Exactly
+        $letter = [char[]]'QRSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
+        { Invoke-Book @{ Dest = "${letter}:\Books" } } | Should -Throw '*not connected*'
+        @($script:Http.GetRequests()).Count | Should -Be 0
     }
 
     It 'registers its config defaults' {
