@@ -18,32 +18,6 @@ BeforeAll {
     }
 }
 
-Describe 'Platform tables' {
-
-    It 'resolves the console aliases to their real Repo category slugs' {
-        # Locked to the live values: a silent regression here sends ROMs to the wrong folder.
-        $expected = @{
-            ps2 = 'ps2-iso'; ps1 = 'psx-iso'; psx = 'psx-iso'; psp = 'psp'; vita = 'vita'; n64 = 'n64-roms'
-            gamecube = 'gamecube'; gc = 'gamecube'; wii = 'wii-iso'; nds = 'nds-roms'; gba = 'gba-roms'
-            snes = 'snes-rom'; nes = 'nes-roms'; gbc = 'gameboy-color-roms'; gb = 'gameboy-roms'
-            dreamcast = 'dc-iso'; saturn = 'sega_saturn_isos'; genesis = 'sega_genesis_roms'; sms = 'sms_roms'
-        }
-        foreach ($alias in $expected.Keys) {
-            Get-RgtPlatformSlug -Alias $alias | Should -BeExactly $expected[$alias]
-        }
-    }
-
-    It 'knows the aliases whatever their case, and nothing for an unknown platform' {
-        Get-RgtPlatformSlug -Alias ' PS2 ' | Should -BeExactly 'ps2-iso'
-        Get-RgtPlatformSlug -Alias 'switch' | Should -BeExactly ''
-    }
-
-    It 'no longer offers a 3ds alias' {
-        # The Repo has no 3DS section; keeping the alias would build a URL that 404s.
-        Get-RgtPlatformSlug -Alias '3ds' | Should -BeExactly ''
-    }
-}
-
 Describe 'Search URL construction' {
 
     BeforeEach {

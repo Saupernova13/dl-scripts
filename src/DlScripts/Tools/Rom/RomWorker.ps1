@@ -1,11 +1,16 @@
-# The rom background worker. A job's state.kind picks the download: web (The Repo links), torrent (one file of
-# the PS2 archive) or telegram (a bot's torrent). Each returns @{ Installed; ManualNote; SteamSync; Reason };
-# a Reason means failed. The shared tail adds the result to Steam and builds the final message.
+# The rom background worker. A job's state.kind picks the download: web (a list of URLs: The Repo's links, or one
+# zip of the Wii archive), torrent (one file of the PS2 archive torrent) or telegram (a bot's torrent). Each returns
+# @{ Installed; ManualNote; SteamSync; Reason }; a Reason means failed. The shared tail adds the result to Steam and
+# builds the final message.
 #
 # Resumable: dl resume <id> re-runs a failed or orphaned job; a done link is skipped, a partial download
 # continues, and a torrent already in qBittorrent is waited for again, not added twice.
 
-$script:ROM_STEP_DOWNLOADING = 'downloading'
+$script:ROM_JOB_RUNNERS = @{
+    web = { param($Job) Invoke-RomWebJob -Job $Job }
+    torrent = { param($Job) Invoke-RomPs2Job -Job $Job }
+    telegram = { param($Job) Invoke-RomTelegramJob -Job $Job }
+}
 
 function Get-RomWorkDir {
     # Beside the ROMs: the final move is a rename, and PowerShell 5.1 cannot move a folder across drives.
@@ -25,47 +30,26 @@ function Join-RomNote {
     return (@($Note | Where-Object { $_ }) -join '; ')
 }
 
-function Set-RomStep {
-    # Records the step on the job and its message, so dl status shows it.
-    [CmdletBinding()]
-    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Step)
-
-    $Job.state.step = $Step
-    Update-DlJobProgress -Job $Job -Message $Step -Force
-}
-
-function Get-RomOnStep {
-    # A scriptblock that reports installer steps on the job. Plain, not a closure: it finds $romStepJob in the caller's scope.
-    [CmdletBinding()]
-    param()
-
-    return { param($Step) Set-RomStep -Job $romStepJob -Step $Step }
-}
-
 function Invoke-RomWebJob {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
     $state = $Job.state
     $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
-    $romStepJob = $Job
-    $onStep = Get-RomOnStep
+    $onStep = New-RomStepReporter -Job $Job
     $failed = @()
     $installed = @()
     $notes = @()
     $steam = $false
-    $romBase = [long]0
-    $romJob = $Job
+    $offset = [long]0
     foreach ($item in @($state.items)) {
         if ($item.status -eq 'done') { $installed += @($item.path); $steam = $true; continue }
         $name = ([string]$item.label) -replace '[<>:"/\\|?*]', '_'
         $path = Join-Path $work $name
-        $state.step = $script:ROM_STEP_DOWNLOADING
-        Update-DlJobProgress -Job $Job -Current ([string]$item.label) -Message $script:ROM_STEP_DOWNLOADING -Force
+        Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING -Current ([string]$item.label)
         try {
-            $report = { param($done, $total) Update-DlJobProgress -Job $romJob -Done ($romBase + $done) -Total ($romBase + $total) }
-            [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress $report)
-            $romBase += Get-DlFileLength -Path $path
+            [void](Save-DlHttpFile -Uri $item.url -Path $path -OnProgress (New-RomProgressReporter -Job $Job -Offset $offset))
+            $offset += Get-DlFileLength -Path $path
             $result = Invoke-RomInstall -ContentPath $path -RomDest $Job.destination -Title ([System.IO.Path]::GetFileNameWithoutExtension($path)) `
                 -Folder ([string]$state.platform) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep $onStep
             if ($result.Reason) { throw "$($result.Reason) The download is kept: $path" }
@@ -94,7 +78,7 @@ function Add-RomSteamStep {
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)]$Outcome)
 
     if ($Job.state.noSteam -or -not [bool](Get-DlConfig -Section 'rom').steamSync -or -not $Outcome.SteamSync -or @($Outcome.Installed).Count -eq 0) { return }
-    Set-RomStep -Job $Job -Step 'steam-sync'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_STEAM_SYNC
     try {
         Sync-RomToSteam -RomDest $Job.destination -RomsBase (Split-Path -Parent $Job.destination) -InstalledCount @($Outcome.Installed).Count -Title $Job.title
     } catch {
@@ -118,12 +102,8 @@ function Invoke-DlRomJob {
     if ($Job.state.kind -eq 'ps5') { return (Invoke-RomPs5Job -Job $Job) }
     Initialize-DlDirectory -Path $Job.destination | Out-Null
     Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING
-    $outcome = switch ($Job.state.kind) {
-        'web' { Invoke-RomWebJob -Job $Job }
-        'torrent' { Invoke-RomPs2Job -Job $Job }
-        'telegram' { Invoke-RomTelegramJob -Job $Job }
-        default { @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "Unknown job kind '$($Job.state.kind)'." } }
-    }
+    $runner = $script:ROM_JOB_RUNNERS[[string]$Job.state.kind]
+    $outcome = if ($runner) { & $runner $Job } else { @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "Unknown job kind '$($Job.state.kind)'." } }
     if ($outcome.Reason) { return @{ Status = 'failed'; Message = [string]$outcome.Reason } }
     $installed = @($outcome.Installed)
     $Job.state.installed = $installed
@@ -132,7 +112,7 @@ function Invoke-DlRomJob {
         $Job.state.handoff = Get-Ps2Handoff -Title $Job.title -Region ([string]$Job.state.region)
     }
     Add-RomSteamStep -Job $Job -Outcome $outcome
-    $Job.state.step = 'done'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_DONE
     Save-DlJob -Job $Job
     $message = "Installed: $($installed -join ', ')"
     if ($outcome.ManualNote) { $message = "Installed - manual step: $($outcome.ManualNote) ($($installed -join ', '))" }

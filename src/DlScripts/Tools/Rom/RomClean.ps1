@@ -12,7 +12,7 @@ function Get-RomProtectedPath {
     foreach ($job in $Job) {
         if ($job.effectiveStatus -eq 'completed') { continue }
         # A PS5 job's destination is not a folder here, so it has no working folder.
-        if ((Get-RomStateField -State $job.state -Name 'kind') -ne 'ps5') { $paths += (Get-RomWorkDir -Job $job) }
+        if ((Get-DlJobStateValue -Job $job -Name 'kind') -ne 'ps5') { $paths += (Get-RomWorkDir -Job $job) }
         if ($job.state.PSObject.Properties['savePath'] -and $job.state.savePath) { $paths += [string]$job.state.savePath }
         if ($job.state.PSObject.Properties['torrentFile'] -and $job.state.torrentFile) { $paths += [string]$job.state.torrentFile }
     }
@@ -31,7 +31,7 @@ function Get-RomCleanTarget {
     foreach ($item in @(if (Test-Path -LiteralPath $workRoot) { Get-ChildItem -LiteralPath $workRoot -Force })) {
         $targets += [pscustomobject]@{ Kind = 'work'; Path = $item.FullName; Note = 'interrupted download or extraction working folder' }
     }
-    $local = @($jobs | Where-Object { (Get-RomStateField -State $_.state -Name 'kind') -ne 'ps5' })
+    $local = @($jobs | Where-Object { (Get-DlJobStateValue -Job $_ -Name 'kind') -ne 'ps5' })
     $roots = @(Get-RomRoot) + @($local | ForEach-Object { Split-Path -Parent $_.destination }) | Where-Object { $_ } | Select-Object -Unique
     foreach ($root in $roots) {
         $staging = Join-Path $root $script:ROM_TORRENT_STAGING
@@ -47,7 +47,7 @@ function Get-RomCleanTarget {
     }
     $debug = Join-Path (Get-DlDataRoot) 'rom-debug.html'
     if (Test-Path -LiteralPath $debug) { $targets += [pscustomobject]@{ Kind = 'work'; Path = $debug; Note = 'saved debug page' } }
-    foreach ($name in 'ps2-index.json', 'ps2-gamedb.json') {
+    foreach ($name in 'ps2-index.json', 'ps2-gamedb.json', 'wii-index.json') {
         $cache = Join-Path (Join-Path (Get-DlDataRoot) 'cache') $name
         if (Test-Path -LiteralPath $cache) { $targets += [pscustomobject]@{ Kind = 'cache'; Path = $cache; Note = 'rebuilt on demand' } }
     }

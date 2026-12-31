@@ -5,6 +5,7 @@
 # for per-file priority, so the emitted "index" drives a selective single-file download. The
 # bundled torrent lives in data/ beside this file; the index built from it is cached under the data root.
 
+$script:PS2_ARCHIVE_PATH_RX = '(?i)/Sony - PlayStation 2/'
 $script:PS2_INDEX_SCHEMA = 1
 $script:PS2_DATA_DIR = Join-Path $PSScriptRoot 'data'
 

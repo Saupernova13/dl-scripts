@@ -24,7 +24,7 @@ function Assert-RomCanStop {
     param([Parameter(Mandatory)]$Job)
 
     $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
-    if ($running -and @('filing', 'steam-sync') -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
+    if ($running -and $script:ROM_UNSTOPPABLE_STEPS -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
         throw 'The ROM is downloaded and is being put in place or added to Steam. Wait a minute, then try again.'
     }
     if (Get-RomOwnedHash -Job $Job) {

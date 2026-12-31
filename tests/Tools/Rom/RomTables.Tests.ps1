@@ -42,7 +42,7 @@ Describe 'Tables: one table per concept' {
             foreach ($build in $script:VITA_BUILD_EMU, $script:VITA_BUILD_CONSOLE, $script:VITA_BUILD_ANY) {
                 $script:VITA_BUILD_LABELS[$build] | Should -Not -BeNullOrEmpty
             }
-            $script:ROM_SLUG_FOLDERS[$script:VITA_SLUG] | Should -BeExactly 'psvita'
+            (Get-RomConsole -Slug $script:VITA_SLUG).Folder | Should -BeExactly 'psvita'
         }
     }
 

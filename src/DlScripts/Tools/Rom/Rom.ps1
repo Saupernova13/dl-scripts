@@ -1,7 +1,6 @@
-# dl rom: a ROM from The Repo (retrogametalk.com), the PS2 Redump archive torrent or an NSWTL Telegram bot,
-# installed into the console's folder of the ROM library and added to Steam. Behaviour is in docs/tools/rom.md.
-
-$script:ROM_LAST_FAILURE = ''
+# dl rom: a ROM from The Repo (retrogametalk.com), the PS2 Redump archive torrent, the Wii Redump set on archive.org
+# or an NSWTL Telegram bot, installed into the console's folder of the ROM library and added to Steam. Behaviour is
+# in docs/tools/rom.md.
 
 Register-DlConfigDefaults -Section 'rom' -Values @{
     maxResults = 10
@@ -54,7 +53,7 @@ function New-RomRequest {
         $Source = $script:ROM_SOURCE_TELEGRAM
     }
     $slug = Get-RomPlatformSlug -Platform $platformName
-    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -ResolvedSlug $slug -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
+    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
     if ($plan.Error) { throw (New-DlUsageError -Message $plan.Error) }
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -and $plan.TgKey -eq 'vita' -and $vitaBuild -eq $script:VITA_BUILD_EMU -and $Vita) {
         Write-DlLog -Level WARN -Message '--vita emu: the Telegram bot only serves NoNpDrm (console) builds; taking that anyway.'
@@ -71,8 +70,8 @@ function Assert-RomPs5Request {
     [CmdletBinding()]
     param([string]$Platform, [string]$Source, [string]$Dest, [switch]$NoExtract)
 
-    $key = Resolve-RomTelegramKey -Platform $Platform
-    $folder = if ($key) { [string]$script:ROM_TELEGRAM_FOLDERS[$key] } else { '' }
+    $console = Get-RomConsole -Platform $Platform
+    $folder = if ($console -and $console.Bot) { [string]$console.Folder } else { '' }
     $usable = "--platform $($script:ROM_PS5_RULES.Keys -join ', ')"
     $problem = if (-not $Platform) { "--to ps5 needs $usable." }
     elseif (-not $folder -or -not $script:ROM_PS5_RULES.Contains($folder)) { "--to ps5 cannot take '$Platform'; use $usable." }
@@ -94,11 +93,15 @@ function Get-RomListResult {
                 label = "[$index] $($option.title) | $($option.detail)" + $(if ($option.picked) { ' <- chosen without --pick' } else { '' })
             }
         })
-    $destination = $Request.Root
+    # The numbering depends on the source and the ranking, so the pick must repeat what chose them.
     $flags = ''
+    if ($Request.Platform) { $flags += " --platform $($Request.Platform)" }
+    if ($Request.Region) { $flags += " --region $($Request.Region)" }
+    if ($Request.Source -and $Request.Source -ne 'auto' -and -not $Request.To) { $flags += " --source $($Request.Source)" }
+    $destination = $Request.Root
     if ($Request.To) {
         $destination = Get-RomPs5Destination -Platform $Request.Plan.Folder
-        $flags = " --platform $($Request.Platform) --to $($Request.To)"
+        $flags += " --to $($Request.To)"
     }
     $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)""$flags --pick <n>"
     return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $destination })
@@ -117,9 +120,9 @@ function Invoke-DlRom {
     .SYNOPSIS
     Finds a ROM and downloads it in the background, then installs it into the console's folder and adds it to Steam.
     .DESCRIPTION
-    Sources are tried in order: The Repo (retrogametalk.com); for PS2 the Redump archive torrent when The
-    Repo has nothing; then the console's Telegram bot (log in once with dl telegram login). The Telegram-only
-    consoles (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to their bot. The download
+    Sources are tried in order: The Repo (retrogametalk.com); for PS2 the Redump archive torrent and for Wii
+    the Redump set on archive.org when The Repo has nothing; then the console's Telegram bot (log in once with
+    dl telegram login). The Telegram-only consoles (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to their bot. The download
     runs as a job: check it with dl status <id>, resume it with dl resume <id>; the same command again while its job is unfinished returns
     that job. --list shows the numbered
     options of the first source that has any and downloads nothing; --pick <n> takes one. A game already
@@ -156,7 +159,7 @@ function Invoke-DlRom {
         [ValidateSet('ps2', 'ps1', 'psx', 'psp', 'eboot', 'vita', 'n64', 'gamecube', 'gc', 'wii', 'wiiu', 'nds', 'ds', 'gba', 'snes', 'nes', 'fds', 'gbc', 'gb',
             'dreamcast', 'dc', 'saturn', 'segacd', 'genesis', 'megadrive', '32x', 'sms', 'mastersystem', 'gamegear', 'gg', 'pico', '3do', 'amiga', 'arcade',
             'msx', 'msdos', 'dos', 'windows', 'scummvm', 'neogeocd', 'ngp', 'ngpc', 'pc88', 'pc98', 'pcfx', 'tg16', 'pcengine', 'tgcd', 'wonderswan', 'ws',
-            'switch', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'xbox')][string]$Platform,
+            'switch', 'nsw', 'ns', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'x360', 'xbox')][string]$Platform,
         [ValidateSet('usa', 'europe', 'japan', 'world', 'korea')][string]$Region,
         [ValidateSet('emu', 'console', 'any')][string]$Vita,
         [ValidateSet('auto', 'rgt', 'telegram')][string]$Source = 'auto',
@@ -172,10 +175,12 @@ function Invoke-DlRom {
     $text = $Query.Trim()
     $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam -To $To
     $picked = $PSBoundParameters.ContainsKey('Pick')
-    $script:ROM_LAST_FAILURE = ''
-    foreach ($stage in @(Get-RomStageName -Request $request)) {
-        $found = Get-RomStageOption -Stage $stage -Request $request -All:($List -or $picked)
-        if (-not $found -or @($found.Options).Count -eq 0) { continue }
+    $lastError = ''
+    # Not $source: that is the --source parameter.
+    foreach ($romSource in @(Get-RomSourcesFor -Request $request)) {
+        $found = Get-RomSourceOption -Source $romSource -Request $request -All:($List -or $picked)
+        if ($found.Error) { $lastError = $found.Error; continue }
+        if (@($found.Options).Count -eq 0) { continue }
         if ($List) { return (Get-RomListResult -Request $request -Found $found) }
         $option = $null
         if ($picked) {
@@ -185,7 +190,7 @@ function Invoke-DlRom {
             $option = @($found.Options)[$Pick - 1]
         } else {
             $option = @($found.Options | Where-Object { $_.picked }) | Select-Object -First 1
-            if (-not $option -and $stage -eq 'telegram') {
+            if (-not $option -and -not $romSource.PickFirstWhenUnmatched) {
                 $message = "The bot listed $(@($found.Options).Count) result(s) but none has every word of '$text' in its title. See them with --list and take one with --pick."
                 return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message $message)
             }
@@ -200,8 +205,8 @@ function Invoke-DlRom {
         if ($job) { return (Get-RomStartedResult -Job $job -Request $request) }
         if ($picked) { return (New-DlResult -Tool 'rom' -Status notFound -Title $option.title -Message "No usable download links for $($option.title).") }
     }
-    $why = if ($script:ROM_LAST_FAILURE) { " Last error: $script:ROM_LAST_FAILURE" } else { '' }
+    $why = if ($lastError) { " Last error: $lastError" } else { '' }
     return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message "Nothing found for $text.$why")
 }
 
-Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 archive and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob' -Control 'Invoke-DlRomControl'
+Register-DlCommand -Name 'rom' -Function 'Invoke-DlRom' -Summary 'ROMs from The Repo, the PS2 and Wii archives and the NSWTL Telegram bots' -Worker 'Invoke-DlRomJob' -Control 'Invoke-DlRomControl'

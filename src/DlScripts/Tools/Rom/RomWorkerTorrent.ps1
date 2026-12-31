@@ -11,14 +11,6 @@ function Get-RomWaitOptions {
     return @{ TimeoutSec = $TimeoutSec; StallSec = $StallSec; PollSec = 3 }
 }
 
-function Get-RomProgressBlock {
-    # A progress callback for Wait-RomTorrent. Plain, not a closure: it finds $romProgressJob in the caller's scope.
-    [CmdletBinding()]
-    param()
-
-    return { param($done, $total, $name) Update-DlJobProgress -Job $romProgressJob -Done $done -Total $total -Current $name }
-}
-
 function Invoke-RomPs2Job {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
@@ -48,14 +40,12 @@ function Invoke-RomPs2Job {
         # The user's own torrent: ask for the one file, leave every other setting as it is.
         [void](Invoke-QBittorrentApi -BaseUrl $baseUrl -Path '/api/v2/torrents/filePrio' -Method POST -Form @{ hash = $hash; id = "$index"; priority = '1' })
     }
-    $romProgressJob = $Job
     $wait = Get-RomWaitOptions -TimeoutSec ([int](Get-DlConfig -Section 'rom').ps2TorrentTimeoutSec)
-    $torrent = Wait-RomTorrent -Hash $hash -FileIndex $index -OwnsTorrent:$owned -OnProgress (Get-RomProgressBlock) @wait
+    $torrent = Wait-RomTorrent -Hash $hash -FileIndex $index -OwnsTorrent:$owned -OnProgress (New-RomProgressReporter -Job $Job) @wait
     $downloaded = Join-Path ([string]$torrent.save_path) ([string]$files[$index].name)
     if ($owned) { Remove-QBittorrentTorrent -BaseUrl $baseUrl -Hash $hash }
-    $romStepJob = $Job
     $result = Invoke-RomInstall -ContentPath $downloaded -RomDest $Job.destination -Title ([System.IO.Path]::GetFileNameWithoutExtension($downloaded)) -Folder ([string]$state.platform) `
-        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (Get-RomOnStep)
+        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (New-RomStepReporter -Job $Job)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     # A failed install deletes nothing: dl resume adds the torrent again and it finds its data.
     if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
@@ -80,9 +70,8 @@ function Invoke-RomTelegramJob {
         $content = [string]$state.contentPath
     } else {
         $config = Get-DlConfig -Section 'rom'
-        $romProgressJob = $Job
         $wait = Get-RomWaitOptions -TimeoutSec ([int]$config.telegramTorrentTimeoutSec) -StallSec ([double]$config.telegramStallTimeoutSec)
-        $torrent = Wait-RomTorrent -Hash $hash -OwnsTorrent:$owned -OnProgress (Get-RomProgressBlock) @wait
+        $torrent = Wait-RomTorrent -Hash $hash -OwnsTorrent:$owned -OnProgress (New-RomProgressReporter -Job $Job) @wait
         $content = [string]$torrent.content_path
         $save = [string]$torrent.save_path
         # Without a folder of its own the content is the save path itself, and filing it would move everything beside it.
@@ -97,9 +86,8 @@ function Invoke-RomTelegramJob {
         }
     }
     $work = Initialize-DlDirectory -Path (Get-RomWorkDir -Job $Job)
-    $romStepJob = $Job
     $result = Invoke-RomInstall -ContentPath $content -RomDest $Job.destination -Title $Job.title -Folder ([string]$state.platform) `
-        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (Get-RomOnStep)
+        -Mode $(if ($owned) { 'move' } else { 'copy' }) -WorkDir $work -NoExtract:([bool]$state.noExtract) -OnStep (New-RomStepReporter -Job $Job)
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     if ($result.Reason) { return @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = [string]$result.Reason } }
     $left = if ($owned) { Remove-RomLeftover -Path $content } else { '' }
