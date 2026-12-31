@@ -465,7 +465,39 @@ function Get-DlFakeQBittorrentChange {
     return @($Handler.GetRequests() | Where-Object { $_.Method -eq 'POST' } | ForEach-Object { "$(([string]$_.Uri -split '/')[-1]) $($_.Body)" })
 }
 
-Export-ModuleMember -Function Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
+function New-DlGetComicsSearch {
+    <#
+    .SYNOPSIS
+    A getcomics.org search page as the captures in fixtures/getcomics have it, linking page -NextPage when given.
+    .PARAMETER Row
+    "Title|url" per result, newest first.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string[]]$Row = @(), [int]$NextPage)
+
+    $html = foreach ($entry in $Row) {
+        $title, $url = $entry -split '\|'
+        "<h1 class=`"post-title`"><a href=`"$url`">$title</a></h1>"
+    }
+    $next = if ($NextPage) { "<a href=`"https://getcomics.org/page/$NextPage/?s=x`">Next</a>" } else { '' }
+    return "<html>$($html -join '')$next</html>"
+}
+
+function New-DlGetComicsPost {
+    <#
+    .SYNOPSIS
+    A getcomics.org volume-list post: -Files volumes of 100 MB, each with a PIXELDRAIN link to dls/<Key><n>. No files: external hosts only.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$Title, [string]$Key = 'x', [int]$Files = 1, [string]$Size = '300 MB')
+
+    $items = for ($i = 1; $i -le $Files; $i++) { "<li>$Title part $i (100 MB) :<br /><a href=`"https://getcomics.org/dls/$Key$i`"><span>PIXELDRAIN</span></a></li>" }
+    return "<h1 class=`"post-title`">$Title</h1><p><strong>Size :</strong> $Size</p><ul>$($items -join '')</ul>"
+}
+
+Export-ModuleMember -Function New-DlGetComicsSearch, New-DlGetComicsPost, Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
     Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
     Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip, Set-DlTestConfig, Add-DlFakeQBittorrent,
