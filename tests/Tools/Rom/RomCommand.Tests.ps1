@@ -17,7 +17,9 @@ BeforeAll {
 
     function Start-It {
         InModuleScope DlScripts -Parameters @{ R = $script:Result; Q = $script:Request; P = $script:Plan } {
-            param($R, $Q, $P) Start-RomTelegramJob -Result $R -Context @{ Peer = 1; Family = 'f'; Plan = $P } -Request $Q
+            param($R, $Q, $P)
+            $Q | Add-Member -NotePropertyName Plan -NotePropertyValue $P -Force
+            & (Get-RomSource -Name telegram).Start ([pscustomobject]@{ Raw = $R }) $Q @{ Peer = 1; Family = 'f' }
         }
     }
 }
@@ -50,8 +52,8 @@ Describe 'dl rom' {
         @{ Slug = 'wii-iso'; Want = @('rgt', 'wiiarchive', 'telegram') }
     ) {
         InModuleScope DlScripts -Parameters @{ Slug = $Slug; Want = $Want } {
-            @($script:ROM_SOURCES.Name) | Should -Be @('rgt', 'ps2torrent', 'wiiarchive', 'telegram')
-            $request = [pscustomobject]@{ Source = 'auto'; Slug = $Slug; Plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true } }
+            @($script:ROM_SOURCES.Name) | Should -Be @('rgt', 'ps2torrent', 'wiiarchive', 'telegram', 'ps5')
+            $request = [pscustomobject]@{ Source = 'auto'; Slug = $Slug; To = ''; Plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true } }
             @(Get-RomSourcesFor -Request $request).Name | Should -Be $Want
         }
     }
@@ -153,6 +155,8 @@ Describe 'dl rom --to ps5' {
         $result.status | Should -Be 'listed'
         $result.destination | Should -Be 'PS5 home screen'
         $result.message | Should -BeLike '*--platform ps4 --to ps5 --pick <n>*'
+        $result.source | Should -Be 'telegram'
+        $result.items[0].source | Should -Be 'telegram'
         $result.items[1].picked | Should -BeTrue
         $result.items[0].picked | Should -BeFalse
     }

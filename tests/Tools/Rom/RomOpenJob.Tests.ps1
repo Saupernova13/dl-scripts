@@ -7,7 +7,7 @@ BeforeAll {
     function script:Start-It {
         param($Option, [string]$VitaBuild = 'any', [string]$To = '')
         InModuleScope DlScripts -Parameters @{ Option = $Option; Root = $script:Library; VitaBuild = $VitaBuild; To = $To } {
-            $request = [pscustomobject]@{ Root = $Root; Slug = 'ps2-iso'; Platform = 'ps2'; VitaBuild = $VitaBuild; Plan = [pscustomobject]@{ Folder = 'switch' }; To = $To }
+            $request = [pscustomobject]@{ Root = $(if ($To) { 'PS5 switch' } else { $Root }); Slug = 'ps2-iso'; Platform = 'ps2'; VitaBuild = $VitaBuild; Plan = [pscustomobject]@{ Folder = 'switch' }; To = $To }
             Start-RomOption -Option $Option -Request $request -Context @{}
         }
     }
@@ -33,6 +33,8 @@ Describe 'Start-RomOption with an unfinished job' {
             Mock Start-RomPs2Job {
                 New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'ps2') -Unit bytes -State @{ kind = 'torrent'; filePath = $Option.Raw.Path }
             }
+            Mock Assert-RomQbitRunning { }
+            Mock Get-RomTorrentFile { @{ Path = 'x.torrent' } }
             Mock Start-RomTelegramJob {
                 New-DlJob -Tool 'rom' -Title $Result.Title -Destination (Join-Path $Request.Root 'switch') -Unit bytes -State @{ kind = 'telegram'; command = $Result.DownloadCmd }
             }
@@ -77,14 +79,18 @@ Describe 'Start-RomOption with an unfinished job' {
 
     It 'matches a PS5 request only against PS5 jobs' {
         InModuleScope DlScripts {
+            Mock Import-DlPs5Tools { }
+            Mock Get-DlPs5Address { 'console' }
+            Mock Get-RomTorrentFile { @{ Path = 'x.torrent' } }
             Mock Start-RomPs5Job {
                 New-DlJob -Tool 'rom' -Title $Result.Title -Destination 'PS5 switch' -Unit bytes -State @{ kind = 'ps5'; command = $Result.DownloadCmd }
             }
         }
         $local = Start-It -Option $script:Tg
-        $first = Start-It -Option $script:Tg -To 'ps5'
+        $ps5 = New-Option 'ps5' $script:Tg.Raw
+        $first = Start-It -Option $ps5 -To 'ps5'
         $first.id | Should -Not -Be $local.id
-        (Start-It -Option $script:Tg -To 'ps5').id | Should -Be $first.id
+        (Start-It -Option $ps5 -To 'ps5').id | Should -Be $first.id
         (Start-It -Option $script:Tg).id | Should -Be $local.id
         Should -Invoke -ModuleName DlScripts Start-RomPs5Job -Times 1 -Exactly
     }

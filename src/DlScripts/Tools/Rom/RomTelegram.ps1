@@ -60,31 +60,36 @@ function Get-RomTorrentFile {
     return (Get-TgRomTorrent -Peer $Context.Peer -Result $Result -Family $Context.Family -OutDir $torrentDir -TimeoutSec ([int](Get-DlConfig -Section 'rom').telegramReplyTimeoutSec))
 }
 
-function Start-RomTelegramJob {
-    # Fetches the picked result's .torrent, creates the job, hands the torrent to qBittorrent and starts the
-    # worker. A torrent qBittorrent already had is recorded as such and never re-added.
+function Assert-RomQbitRunning {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]$Result,
-        [Parameter(Mandatory)]$Context,
-        [Parameter(Mandatory)]$Request
-    )
+    param()
 
     $baseUrl = Get-DlQBittorrentUrl
     if (-not (Test-QBittorrentRunning -BaseUrl $baseUrl)) {
         throw "qBittorrent's Web UI is not reachable at ${baseUrl}: start qBittorrent (and enable Tools > Options > Web UI), or set qbittorrent.url."
     }
-    $plan = $Context.Plan
-    $got = Get-RomTorrentFile -Result $Result -Context $Context
+}
+
+function Start-RomTelegramJob {
+    # Creates the job for the picked result, hands its .torrent to qBittorrent and starts the
+    # worker. A torrent qBittorrent already had is recorded as such and never re-added.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Result,
+        [Parameter(Mandatory)]$Request,
+        [Parameter(Mandatory)][string]$TorrentFile
+    )
+
+    $plan = $Request.Plan
     $saveDir = Get-RomStagingDir -Root $Request.Root -Folder $plan.Folder
     $build = if ($plan.TgKey -eq 'vita') { $script:VITA_BUILD_CONSOLE } else { '' }
     $state = New-RomJobState -Kind 'telegram' -Request $Request -Platform $plan.Folder -Build $build -Fields @{
         bot = $plan.Bot; sizeText = [string]$Result.SizeText; command = [string]$Result.DownloadCmd
-        torrentFile = $got.Path; savePath = $saveDir; hash = ''; owned = $false
+        torrentFile = $TorrentFile; savePath = $saveDir; hash = ''; owned = $false
     }
     $job = New-DlJob -Tool 'rom' -Title $Result.Title -Destination (Join-Path $Request.Root $plan.Folder) -Unit bytes -State $state
     try {
-        $added = Add-RomTorrent -TorrentPath $got.Path -SavePath $saveDir -JobId $job.id
+        $added = Add-RomTorrent -TorrentPath $TorrentFile -SavePath $saveDir -JobId $job.id
     } catch {
         Complete-DlJob -Job $job -Status failed -Message "Could not add the torrent to qBittorrent: $($_.Exception.Message)"
         throw

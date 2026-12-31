@@ -7,7 +7,8 @@ BeforeAll {
         InModuleScope DlScripts {
             $request = [pscustomobject]@{ Query = 'game'; Region = ''; NoExtract = $false; NoSteam = $false; To = 'ps5'; Plan = [pscustomobject]@{ Folder = 'ps4'; Bot = 'bot' } }
             $result = [pscustomobject]@{ Title = 'Game [FPKG]'; SizeText = '1 GB'; DownloadCmd = '/download1' }
-            Start-RomPs5Job -Result $result -Context @{ Peer = 1; Family = 'f' } -Request $request
+            $option = [pscustomobject]@{ Raw = $result }
+            & (Get-RomSource -Name ps5).Start $option $request @{ Peer = 1; Family = 'f' }
         }
     }
     function script:New-Torrent {

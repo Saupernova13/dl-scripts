@@ -48,21 +48,20 @@ function Start-RomPs5Job {
     # Adds the picked result's torrent to the PS5 and starts the worker. Anything that fails after the add takes
     # the torrent, and what it downloaded, off the console again.
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Context, [Parameter(Mandatory)]$Request)
+    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$TorrentFile)
 
     Import-DlPs5Tools
     $address = Get-DlPs5Address
     if (-not $address) { throw 'The PS5 does not answer. Turn it on and check that Transmission runs.' }
     $url = Get-DlPs5TransmissionUrl -Address $address
-    $torrentFile = (Get-RomTorrentFile -Result $Result -Context $Context).Path
-    $added = Add-TransmissionTorrent -BaseUrl $url -TorrentBytes ([System.IO.File]::ReadAllBytes($torrentFile)) -DownloadDir $script:ROM_PS5_DOWNLOAD_DIR
+    $added = Add-TransmissionTorrent -BaseUrl $url -TorrentBytes ([System.IO.File]::ReadAllBytes($TorrentFile)) -DownloadDir $script:ROM_PS5_DOWNLOAD_DIR
     if ($added.AlreadyPresent) {
         throw "The PS5 already has this download ($($added.Name)). Continue its job with dl resume, or delete it in Transmission first."
     }
     $job = $null
     try {
         $release = Get-RomPs5Release -BaseUrl $url -Hash $added.Hash -Platform $Request.Plan.Folder -Title $Result.Title
-        $job = New-RomPs5Job -Result $Result -Request $Request -Release $release -Hash $added.Hash -TorrentFile $torrentFile
+        $job = New-RomPs5Job -Result $Result -Request $Request -Release $release -Hash $added.Hash -TorrentFile $TorrentFile
         Start-TransmissionTorrent -BaseUrl $url -Hash $added.Hash
         Start-DlJob -Job $job | Out-Null
     } catch {

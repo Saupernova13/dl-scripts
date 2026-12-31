@@ -5,27 +5,31 @@
 #   ps2torrent  the PS2 Redump archive torrent, one file of it (only for PS2, when The Repo has nothing)
 #   wiiarchive  the Wii Redump set on archive.org, one .zip of it (only for Wii, when The Repo has nothing)
 #   telegram    the console's NSWTL bot: a torrent
+#   ps5         the same bot, its torrent downloaded by the PS5 (--to ps5, the only source then)
 #
 # Each source returns numbered options; the command lists them (--list) or starts one (--pick, else the default).
 # The scriptblocks of a record run in this module, so they may call its functions:
 #
+#   Shown                               the source name the command reports
 #   AppliesTo($Request)                 whether to ask this source
 #   GetOptions($Request, $All)          @{ Options; Context }
-#   Folder($Option, $Request)           the console folder the option installs into
+#   Destination($Option, $Request)      where the option's job puts the game
+#   Installed($Option, $Request)        the path of a copy already there, or nothing
 #   IsSameJob($Job, $Option, $Request)  whether an open job is already downloading the option
 #   Start($Option, $Request, $Context)  the started job, or nothing when the pick has no usable download
 #   PickFirstWhenUnmatched              take the first option when none matched the query (else report notFound)
 
 $script:ROM_SOURCES = @(
     [pscustomobject]@{
-        Name = 'rgt'
+        Name = 'rgt'; Shown = 'rgt'
         AppliesTo = { param($Request) $Request.Plan.Primary -ne $script:ROM_SOURCE_TELEGRAM }
         GetOptions = { param($Request) Get-RomRgtOption -Request $Request }
-        Folder = {
+        Destination = {
             param($Option, $Request)
             $slug = if ($Option.Raw.Platform) { [string]$Option.Raw.Platform } else { $Request.Slug }
-            Get-RomFolder -Slug $slug -Platform $Request.Platform
+            Join-Path $Request.Root (Get-RomFolder -Slug $slug -Platform $Request.Platform)
         }
+        Installed = { param($Option, $Request) Find-RomInLibrary -Option $Option -Request $Request }
         # Titles repeat, so each source matches a job by what is unique to it.
         IsSameJob = {
             param($Job, $Option, $Request)
@@ -37,37 +41,60 @@ $script:ROM_SOURCES = @(
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'ps2torrent'
+        Name = 'ps2torrent'; Shown = 'ps2torrent'
         AppliesTo = { param($Request) (Test-RomArchiveWanted -Request $Request -Slug 'ps2-iso') -and [bool](Get-DlConfig -Section 'rom').ps2TorrentEnabled }
         GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'ps2torrent' -Index (Import-Ps2Index) -PathRx $script:PS2_ARCHIVE_PATH_RX }
-        Folder = { 'ps2' }
+        Destination = { param($Option, $Request) Join-Path $Request.Root 'ps2' }
+        Installed = { param($Option, $Request) Find-RomInLibrary -Option $Option -Request $Request }
         IsSameJob = { param($Job, $Option) Test-RomSameArchiveJob -Job $Job -Option $Option }
         Start = { param($Option, $Request, $Context) Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'wiiarchive'
+        Name = 'wiiarchive'; Shown = 'wiiarchive'
         AppliesTo = { param($Request) Test-RomArchiveWanted -Request $Request -Slug 'wii-iso' }
         GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'wiiarchive' -Index (Import-WiiIndex) -PathRx $script:WII_ARCHIVE_PATH_RX }
-        Folder = { 'wii' }
+        Destination = { param($Option, $Request) Join-Path $Request.Root 'wii' }
+        Installed = { param($Option, $Request) Find-RomInLibrary -Option $Option -Request $Request }
         IsSameJob = { param($Job, $Option) Test-RomSameArchiveJob -Job $Job -Option $Option }
         Start = { param($Option, $Request) Start-RomWiiJob -Option $Option -Request $Request }
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'telegram'
-        AppliesTo = { param($Request) $Request.Plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -or $Request.Plan.Fallback }
+        Name = 'telegram'; Shown = 'telegram'
+        AppliesTo = { param($Request) -not $Request.To -and ($Request.Plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -or $Request.Plan.Fallback) }
         GetOptions = { param($Request, $All) Get-RomTelegramOption -Request $Request -All:$All }
-        Folder = { param($Option, $Request) [string]$Request.Plan.Folder }
+        Destination = { param($Option, $Request) Join-Path $Request.Root ([string]$Request.Plan.Folder) }
+        Installed = { param($Option, $Request) Find-RomInLibrary -Option $Option -Request $Request }
         IsSameJob = {
-            param($Job, $Option, $Request)
-            $kind = if ($Request.To) { 'ps5' } else { 'telegram' }
-            (Get-DlJobStateValue -Job $Job -Name 'kind') -eq $kind -and (Get-DlJobStateValue -Job $Job -Name 'command') -eq $Option.Raw.DownloadCmd
+            param($Job, $Option)
+            (Get-DlJobStateValue -Job $Job -Name 'kind') -eq 'telegram' -and (Get-DlJobStateValue -Job $Job -Name 'command') -eq $Option.Raw.DownloadCmd
         }
         Start = {
             param($Option, $Request, $Context)
-            if ($Request.To) { Start-RomPs5Job -Result $Option.Raw -Context $Context -Request $Request }
-            else { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
+            # Before the bot is asked: its download quota is not spent on a job that cannot start.
+            Assert-RomQbitRunning
+            Start-RomTelegramJob -Result $Option.Raw -Request $Request -TorrentFile (Get-RomTorrentFile -Result $Option.Raw -Context $Context).Path
+        }
+        PickFirstWhenUnmatched = $false
+    }
+    [pscustomobject]@{
+        Name = 'ps5'; Shown = 'telegram'
+        AppliesTo = { param($Request) [bool]$Request.To }
+        # On the PS5 an installer file beats a game folder.
+        GetOptions = { param($Request, $All) Get-RomTelegramOption -Request $Request -All:$All -Source 'ps5' -PreferTitle '\[(FPKG|PKG)\]' }
+        Destination = { param($Option, $Request) $Request.Root }
+        # What is on the console is not looked up: the job itself refuses to overwrite it.
+        Installed = { }
+        IsSameJob = {
+            param($Job, $Option)
+            (Get-DlJobStateValue -Job $Job -Name 'kind') -eq 'ps5' -and (Get-DlJobStateValue -Job $Job -Name 'command') -eq $Option.Raw.DownloadCmd
+        }
+        Start = {
+            param($Option, $Request, $Context)
+            Import-DlPs5Tools
+            if (-not (Get-DlPs5Address)) { throw 'The PS5 does not answer. Turn it on and check that Transmission runs.' }
+            Start-RomPs5Job -Result $Option.Raw -Request $Request -TorrentFile (Get-RomTorrentFile -Result $Option.Raw -Context $Context).Path
         }
         PickFirstWhenUnmatched = $false
     }
@@ -154,19 +181,18 @@ function Get-RomArchiveOption {
 
 function Get-RomTelegramOption {
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Request, [switch]$All)
+    param([Parameter(Mandatory)]$Request, [switch]$All, [string]$Source = 'telegram', [string]$PreferTitle)
 
     $search = Search-RomTelegram -Query $Request.Query -Plan $Request.Plan -All:$All
     $shown = @($search.Results | Select-Object -First $Request.MaxResults)
     $default = $null
-    if ($Request.To) {
-        # On the PS5 an installer file beats a game folder.
-        $default = Select-TgResult -Results @($shown | Where-Object { $_.Title -match '\[(FPKG|PKG)\]' }) -Query $Request.Query -Region $Request.Region
+    if ($PreferTitle) {
+        $default = Select-TgResult -Results @($shown | Where-Object { $_.Title -match $PreferTitle }) -Query $Request.Query -Region $Request.Region
     }
     if (-not $default) { $default = Select-TgResult -Results $search.Results -Query $Request.Query -Region $Request.Region }
     $options = @(foreach ($result in $shown) {
             $detail = (@($Request.Plan.Folder, $result.SizeText, $result.DownloadCmd) | Where-Object { $_ }) -join ' | '
-            $option = New-RomOption -Source 'telegram' -Title $result.Title -Detail $detail -Raw $result
+            $option = New-RomOption -Source $Source -Title $result.Title -Detail $detail -Raw $result
             $option.picked = [bool]($default -and $result.DownloadCmd -eq $default.DownloadCmd)
             $option
         })
@@ -180,11 +206,11 @@ function Get-RomSourceOption {
 
     try {
         $found = & $Source.GetOptions $Request $All
-        return @{ Name = $Source.Name; Options = $found.Options; Context = $found.Context; Error = '' }
+        return @{ Name = $Source.Shown; Options = $found.Options; Context = $found.Context; Error = '' }
     } catch {
         $reason = $_.Exception.Message
-        Write-DlLog -Level WARN -Message "$($Source.Name) failed: $reason"
-        return @{ Name = $Source.Name; Options = @(); Context = $null; Error = $reason }
+        Write-DlLog -Level WARN -Message "$($Source.Shown) failed: $reason"
+        return @{ Name = $Source.Shown; Options = @(); Context = $null; Error = $reason }
     }
 }
 
@@ -269,8 +295,7 @@ function Find-RomOpenJob {
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
 
     $source = Get-RomSource -Name $Option.source
-    $folder = Get-RomOptionFolder -Option $Option -Request $Request
-    $destination = if ($Request.To) { Get-RomPs5Destination -Platform $folder } else { Join-Path $Request.Root $folder }
+    $destination = Get-RomOptionDestination -Option $Option -Request $Request
     foreach ($job in @(Get-DlOpenJob -Tool 'rom' -Destination $destination)) {
         if (& $source.IsSameJob $job $Option $Request) { return $job }
     }
@@ -294,13 +319,20 @@ function Start-RomOption {
     return $job
 }
 
-function Get-RomOptionFolder {
-    # The console folder an option installs into.
+function Get-RomOptionDestination {
+    # Where an option's job puts the game.
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
 
-    return (& (Get-RomSource -Name $Option.source).Folder $Option $Request)
+    return (& (Get-RomSource -Name $Option.source).Destination $Option $Request)
+}
+
+function Find-RomInLibrary {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
+
+    return (Find-RomInstalled -Folder (Get-RomOptionDestination -Option $Option -Request $Request) -Title $Option.title)
 }
 
 function Find-RomInstalled {

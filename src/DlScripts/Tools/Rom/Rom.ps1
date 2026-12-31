@@ -50,17 +50,19 @@ function New-RomRequest {
     if (-not $platformName -and $Vita) { $platformName = $script:VITA_SLUG }
     if ($To) {
         Assert-RomPs5Request -Platform $platformName -Source $Source -Dest $Dest -NoExtract:$NoExtract
-        $Source = $script:ROM_SOURCE_TELEGRAM
     }
+    # --to names where it goes; only the bots' torrents can go there.
+    $asked = if ($To) { $script:ROM_SOURCE_TELEGRAM } else { $Source }
     $slug = Get-RomPlatformSlug -Platform $platformName
-    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
+    $plan = Resolve-RomSourcePlan -Source $asked -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
     if ($plan.Error) { throw (New-DlUsageError -Message $plan.Error) }
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -and $plan.TgKey -eq 'vita' -and $vitaBuild -eq $script:VITA_BUILD_EMU -and $Vita) {
         Write-DlLog -Level WARN -Message '--vita emu: the Telegram bot only serves NoNpDrm (console) builds; taking that anyway.'
     }
+    $root = if ($To) { Get-RomPs5Destination -Platform $plan.Folder } else { Get-RomRoot -Override $Dest }
     return [pscustomobject]@{
         Query = $Query; Platform = $platformName; Slug = $slug; Region = $Region; VitaBuild = $vitaBuild; Source = $Source; Sort = $Sort
-        Plan = $plan; Root = $(if ($To) { '' } else { Get-RomRoot -Override $Dest }); MaxResults = [int]$config.maxResults
+        Plan = $plan; Root = $root; MaxResults = [int]$config.maxResults
         NoExtract = [bool]$NoExtract; NoSteam = [bool]$NoSteam; To = $To
     }
 }
@@ -89,7 +91,7 @@ function Get-RomListResult {
     $items = @(foreach ($option in $Found.Options) {
             $index++
             [pscustomobject]@{
-                index = $index; source = $option.source; title = $option.title; detail = $option.detail; picked = $option.picked
+                index = $index; source = (Get-RomSource -Name $option.source).Shown; title = $option.title; detail = $option.detail; picked = $option.picked
                 label = "[$index] $($option.title) | $($option.detail)" + $(if ($option.picked) { ' <- chosen without --pick' } else { '' })
             }
         })
@@ -97,14 +99,10 @@ function Get-RomListResult {
     $flags = ''
     if ($Request.Platform) { $flags += " --platform $($Request.Platform)" }
     if ($Request.Region) { $flags += " --region $($Request.Region)" }
-    if ($Request.Source -and $Request.Source -ne 'auto' -and -not $Request.To) { $flags += " --source $($Request.Source)" }
-    $destination = $Request.Root
-    if ($Request.To) {
-        $destination = Get-RomPs5Destination -Platform $Request.Plan.Folder
-        $flags += " --to $($Request.To)"
-    }
+    if ($Request.Source -and $Request.Source -ne 'auto') { $flags += " --source $($Request.Source)" }
+    if ($Request.To) { $flags += " --to $($Request.To)" }
     $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)""$flags --pick <n>"
-    return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $destination })
+    return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $Request.Root })
 }
 
 function Get-RomStartedResult {
@@ -196,8 +194,7 @@ function Invoke-DlRom {
             }
             if (-not $option) { $option = @($found.Options)[0] }
         }
-        $present = $null
-        if (-not $request.To) { $present = Find-RomInstalled -Folder (Join-Path $request.Root (Get-RomOptionFolder -Option $option -Request $request)) -Title $option.title }
+        $present = & (Get-RomSource -Name $option.source).Installed $option $request
         if ($present) {
             return (New-DlResult -Tool 'rom' -Status upToDate -Title $option.title -Message "$($option.title) is already installed: $present" -Data @{ paths = @($present) })
         }
