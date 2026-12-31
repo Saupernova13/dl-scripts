@@ -1,18 +1,34 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
+    # The drive registry answers from now on with -Pick as the folder, or with no drive.
+    function script:Set-Registry {
+        param([string]$Pick)
+        $answer = @{ pick = $null }
+        if ($Pick) { $answer.pick = @{ absPath = $Pick } }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('^GET http://127\.0\.0\.1:9600/resolve\?media=', (New-DlFakeResponse -Json $answer))
+    }
+    function script:Find-Log {
+        param([string]$Pattern)
+        $log = Join-Path $script:Root 'dl.log'
+        if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log) -like $Pattern }
+    }
 }
 
 Describe 'Resolve-DlDestination' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:HomeFolder = Join-Path $script:Root 'home'
-        InModuleScope DlScripts { Clear-DlConfigCache }
-        Mock -ModuleName DlScripts Write-DlLog { }
+        InModuleScope DlScripts -Parameters @{ Log = (Join-Path $script:Root 'dl.log') } { param($Log) Clear-DlConfigCache; Set-DlLogOption -Quiet:$true -FilePath $Log }
         Mock -ModuleName DlScripts Get-DlHomeDir { $script:HomeFolder }
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $null }
+        Set-Registry
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'registers its config defaults' {
         $defaults = InModuleScope DlScripts { @{ Registry = (Get-DlConfig -Section 'driveRegistry').url; Keys = @((Get-DlConfig -Section 'destinations').Keys) } }
@@ -23,48 +39,43 @@ Describe 'Resolve-DlDestination' {
     It 'uses -Override first and never asks the registry' {
         $dest = Join-Path $script:Root 'chosen'
         $config = @{ destinations = @{ tv = (Join-Path $script:Root 'config-tv') } }
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), ($config | ConvertTo-Json))
+        Set-DlTestConfig $config
         $result = InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media tv -Override $Dest }
         $result | Should -Be $dest
         Test-Path -LiteralPath $dest -PathType Container | Should -BeFalse
-        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
+        $script:Http.GetRequests().Count | Should -Be 0
     }
 
     It 'uses destinations.<media> from config before the registry' {
         $configured = Join-Path $script:Root 'config-tv'
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (@{ destinations = @{ tv = $configured } } | ConvertTo-Json))
-        InModuleScope DlScripts { Clear-DlConfigCache }
+        Set-DlTestConfig @{ destinations = @{ tv = $configured } }
         $result = InModuleScope DlScripts { Resolve-DlDestination -Media tv }
         $result | Should -Be $configured
-        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
+        $script:Http.GetRequests().Count | Should -Be 0
     }
 
     It 'puts a download in the Downloads folder without asking the registry or warning' {
         $result = InModuleScope DlScripts { Resolve-DlDestination -Media download }
         $result | Should -Be (Join-Path $script:HomeFolder 'Downloads')
-        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+        $script:Http.GetRequests().Count | Should -Be 0
+        Find-Log '*`[WARN`]*' | Should -BeNullOrEmpty
     }
 
     It 'lets --dest and config choose a download folder first' {
         $dest = Join-Path $script:Root 'chosen'
         (InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media download -Override $Dest }) | Should -Be $dest
         $configured = Join-Path $script:Root 'config-dl'
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (@{ destinations = @{ download = $configured } } | ConvertTo-Json))
-        InModuleScope DlScripts { Clear-DlConfigCache }
+        Set-DlTestConfig @{ destinations = @{ download = $configured } }
         (InModuleScope DlScripts { Resolve-DlDestination -Media download }) | Should -Be $configured
-        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -Times 0 -Exactly
+        $script:Http.GetRequests().Count | Should -Be 0
     }
 
     It 'asks the registry at the configured URL when nothing else chooses' {
         $picked = Join-Path $script:Root 'registry-movies'
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $picked }
+        Set-Registry $picked
         $result = InModuleScope DlScripts { Resolve-DlDestination -Media movie }
         $result | Should -Be $picked
-        Should -Invoke -ModuleName DlScripts Get-DriveRegistryPath -ParameterFilter { $BaseUrl -eq 'http://127.0.0.1:9600' -and $Media -eq 'movie' } -Times 1 -Exactly
+        [string]$script:Http.GetRequests()[0].Uri | Should -Be 'http://127.0.0.1:9600/resolve?media=movie'
     }
 
     It 'falls back to a folder under home with a warning' -TestCases @(
@@ -83,27 +94,24 @@ Describe 'Resolve-DlDestination' {
         $result = InModuleScope DlScripts -Parameters @{ Media = $Media } { Resolve-DlDestination -Media $Media }
         $result | Should -Be $expected
         Test-Path -LiteralPath $expected -PathType Container | Should -BeFalse
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like "*'$Media'*" } -Times 1 -Exactly
+        @(Find-Log "*``[WARN``]*'$Media'*").Count | Should -Be 1
     }
 
     It 'logs the folder and where it came from' {
         $dest = Join-Path $script:Root 'chosen'
         $configured = Join-Path $script:Root 'config-comic'
         $picked = Join-Path $script:Root 'registry-comic'
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (@{ destinations = @{ comic = $configured } } | ConvertTo-Json))
-        InModuleScope DlScripts { Clear-DlConfigCache }
+        Set-DlTestConfig @{ destinations = @{ comic = $configured } }
         InModuleScope DlScripts -Parameters @{ Dest = $dest } { Resolve-DlDestination -Media comic -Override $Dest | Out-Null; Resolve-DlDestination -Media comic | Out-Null }
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $dest (--dest)" } -Times 1 -Exactly
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $configured (config destinations.comic)" } -Times 1 -Exactly
-        [System.IO.File]::Delete((Join-Path $env:DL_CONFIG_HOME 'config.json'))
-        InModuleScope DlScripts { Clear-DlConfigCache }
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $picked }
+        @(Find-Log "*``[INFO``] Destination: $dest (--dest)").Count | Should -Be 1
+        @(Find-Log "*``[INFO``] Destination: $configured (config destinations.comic)").Count | Should -Be 1
+        Set-DlTestConfig @{}
+        Set-Registry $picked
         InModuleScope DlScripts { Resolve-DlDestination -Media comic | Out-Null }
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $picked (drive registry)" } -Times 1 -Exactly
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $null }
+        @(Find-Log "*``[INFO``] Destination: $picked (drive registry)").Count | Should -Be 1
+        Set-Registry
         InModuleScope DlScripts { Resolve-DlDestination -Media comic | Out-Null }
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'INFO' -and $Message -eq "Destination: $(Join-Path $script:HomeFolder 'Comics') (home fallback)" } -Times 1 -Exactly
+        @(Find-Log "*``[INFO``] Destination: $(Join-Path $script:HomeFolder 'Comics') (home fallback)").Count | Should -Be 1
     }
 
     It 'appends -SubPath to the chosen folder'  {
@@ -115,15 +123,15 @@ Describe 'Resolve-DlDestination' {
     It 'creates no folder, whether the choice is -Override, config, the registry or the home fallback' {
         $override = Join-Path $script:Root 'override'
         InModuleScope DlScripts -Parameters @{ Base = $override } { Resolve-DlDestination -Media tv -Override $Base } | Out-Null
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $null }
         InModuleScope DlScripts { Resolve-DlDestination -Media movie } | Out-Null
         Test-Path -LiteralPath $override | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:HomeFolder 'Movies') | Should -BeFalse
     }
 
     It 'lets a registry error through' {
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { throw 'registry exploded' }
-        { InModuleScope DlScripts { Resolve-DlDestination -Media tv } } | Should -Throw '*registry exploded*'
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('/resolve', (New-DlFakeResponse -Status 500))
+        { InModuleScope DlScripts { Resolve-DlDestination -Media tv } } | Should -Throw '*500*'
     }
 
     It 'rejects a media type outside the registry vocabulary' {
@@ -141,7 +149,7 @@ Describe 'Resolve-DlDestination' {
         }
         $path = "${dead}:\Media"
         { InModuleScope DlScripts -Parameters @{ Dead = $path } { Resolve-DlDestination -Media tv -Override $Dead } } | Should -Throw "*not connected*$path*"
-        Mock -ModuleName DlScripts Get-DriveRegistryPath { $path }
+        Set-Registry $path
         { InModuleScope DlScripts { Resolve-DlDestination -Media tv } } | Should -Throw "*not connected*$path*"
         Test-Path -LiteralPath $path | Should -BeFalse
     }
