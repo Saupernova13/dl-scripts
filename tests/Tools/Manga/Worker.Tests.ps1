@@ -1,3 +1,5 @@
+# The manga worker and its control, with the real Weeb Central client over the fake HTTP handler.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
@@ -28,21 +30,25 @@ Describe 'Invoke-DlMangaJob' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Omniscient Reader'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        $script:Bad = @{ Fail = $true }
-        Mock -ModuleName DlScripts Get-WeebCentralImageUrl {
-            if ($ChapterId -eq 'idbad' -and $script:Bad.Fail) { return @('https://x.test/bad.png') }
-            if ($ChapterId -eq 'idnone') { return @() }
-            @("https://x.test/$ChapterId-001.png", "https://x.test/$ChapterId-002.jpg?v=1", "https://x.test/$ChapterId-003")
+        $script:Http = Use-DlFakeHttp
+        # idbad's one page is missing the first time it is asked for, and there the next.
+        $script:Http.AddRoute('^GET https://x\.test/bad\.png', (New-DlFakeResponse -Status 404))
+        $script:Http.AddRoute('^GET https://x\.test/bad\.png', (New-DlFakeResponse -Bytes ([byte[]](1, 2, 3, 4))))
+        $script:Http.AddRoute('^GET https://x\.test/', (New-DlFakeResponse -Bytes ([byte[]](1, 2, 3, 4))))
+        $pages = @{ idbad = @('bad.png'); idnone = @() }
+        foreach ($id in 'id1', 'id2', 'id3', 'id7', 'idsp', 'idbad', 'idnone') {
+            $names = if ($pages.ContainsKey($id)) { $pages[$id] } else { @("$id-001.png", "$id-002.jpg?v=1", "$id-003.webp") }
+            $html = (@($names | ForEach-Object { "<img src=`"https://x.test/$_`">" }) -join '') + '<img src="/static/broken.jpg">'
+            $script:Http.AddRoute("^GET https://weebcentral\.com/chapters/$id/images", (New-DlFakeResponse -Text $html))
         }
-        Mock -ModuleName DlScripts Get-WeebCentralImageBytes {
-            if ($Uri -like '*bad.png') { throw 'HTTP 500' }
-            , ([byte[]](1, 2, 3, 4))
-        }
+        function script:Get-Asked { param([string]$Id) @($script:Http.GetRequests() | Where-Object { ([string]$_.Uri) -match "/chapters/$Id/images" }) }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'skips done and on-disk chapters, records a failure, writes specials and carries on' {
         New-Item -ItemType Directory -Path $script:Folder -Force | Out-Null
@@ -61,13 +67,13 @@ Describe 'Invoke-DlMangaJob' {
         Test-Path -LiteralPath (Join-Path (Join-Path $script:Folder 'Specials') 'Omniscient Reader - Side Story.cbz') | Should -BeTrue
         @(Get-ChildItem -LiteralPath $script:Folder -Recurse -Filter '*.part').Count | Should -Be 0
         @($run.Job.state.items | ForEach-Object { $_.status }) | Should -Be @('done', 'failed', 'done', 'done', 'done')
-        $run.Job.state.items[1].error | Should -BeLike 'Page 1 of Chapter 2 failed*HTTP 500*'
+        $run.Job.state.items[1].error | Should -BeLike 'Page 1 of Chapter 2 failed*404*'
         $run.Job.progress.done | Should -Be 4
         $run.Job.progress.total | Should -Be 5
         $run.Job.progress.current | Should -Be ''
         $saved = InModuleScope DlScripts -Parameters @{ Id = $job.id } { Get-DlJobRecord -Id $Id }
         $saved.state.items[1].status | Should -Be 'failed'
-        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 3 -Exactly
+        @(Get-Asked '\w+').Count | Should -Be 3
     }
 
     It 'writes ComicInfo.xml first, then the pages in order, named by their extension' {
@@ -75,7 +81,7 @@ Describe 'Invoke-DlMangaJob' {
         (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
         $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $script:Folder 'Omniscient Reader Ch.007.cbz'))
         try {
-            @($zip.Entries.FullName) | Should -Be @('ComicInfo.xml', '001.png', '002.jpg', '003.jpg')
+            @($zip.Entries.FullName) | Should -Be @('ComicInfo.xml', '001.png', '002.jpg', '003.webp')
             $reader = New-Object System.IO.StreamReader($zip.Entries[0].Open())
             $xml = [xml]$reader.ReadToEnd()
             $reader.Dispose()
@@ -96,9 +102,7 @@ Describe 'Invoke-DlMangaJob' {
     }
 
     It 'does not pause when manga.chapterDelayMs is 0' {
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), '{"manga":{"chapterDelayMs":0}}')
-        InModuleScope DlScripts { Clear-DlConfigCache }
+        Set-DlTestConfig @{ manga = @{ chapterDelayMs = 0 } }
         $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'id2' '2' 'Chapter 2'))
         Invoke-Worker (New-MangaJob $items $script:Folder).id | Out-Null
         Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 0 -Exactly
@@ -114,13 +118,12 @@ Describe 'Invoke-DlMangaJob' {
         $items = @((New-Item2 'id1' '1' 'Chapter 1'), (New-Item2 'idbad' '2' 'Chapter 2'))
         $job = New-MangaJob $items $script:Folder
         (Invoke-Worker $job.id).Outcome.Status | Should -Be 'failed'
-        $script:Bad.Fail = $false
         $second = Invoke-Worker $job.id
         $second.Outcome.Status | Should -Be 'completed'
         $second.Outcome.Message | Should -Be "2 chapters in $($script:Folder)"
         $second.Job.progress.done | Should -Be 2
-        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 1 -Exactly -ParameterFilter { $ChapterId -eq 'id1' }
-        Should -Invoke -ModuleName DlScripts Get-WeebCentralImageUrl -Times 2 -Exactly -ParameterFilter { $ChapterId -eq 'idbad' }
+        @(Get-Asked 'id1').Count | Should -Be 1
+        @(Get-Asked 'idbad').Count | Should -Be 2
         Test-Path -LiteralPath (Join-Path $script:Folder 'Omniscient Reader Ch.002.cbz') | Should -BeTrue
     }
 
