@@ -13,7 +13,9 @@ BeforeAll {
     function script:Get-Result { [pscustomobject]@{ Title = 'Game [FPKG]'; SizeText = '1 GB'; DownloadCmd = '/download1' } }
     function script:Start-It {
         InModuleScope DlScripts -Parameters @{ Request = (Get-Request); Result = (Get-Result); File = $script:TorrentFile } {
-            Start-RomPs5Job -Result $Result -Request $Request -TorrentFile $File
+            $link = New-RomPs5Link
+            Connect-RomPs5 -Link $link
+            Start-RomPs5Job -Result $Result -Request $Request -TorrentFile $File -Link $link
         }
     }
     # What the command runs for a pick: the console is checked, the bot asked, the job started.
@@ -83,6 +85,8 @@ Describe 'Start-RomPs5Job' {
         Add-Answer -Method 'session-get'
         Add-Console
         $job = Start-Pick
+        # One probe for the whole start: the refused call and its repeat with the session id.
+        @($script:Http.GetRequests() | Where-Object { $_.Body -like '*"session-get"*' }).Count | Should -Be 2
         @(Get-Sent).method | Should -Be @('torrent-add', 'torrent-get', 'free-space', 'torrent-rename-path', 'torrent-get', 'torrent-start-now')
         @(Get-Sent)[0].arguments.metainfo | Should -Be ([System.Convert]::ToBase64String($global:TorrentBytes))
         @(Get-Sent)[3].arguments.path | Should -Be 'My Game'

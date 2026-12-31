@@ -93,8 +93,9 @@ $script:ROM_SOURCES = @(
             param($Option, $Request, $Context)
             # Before the bot is asked: its download quota is not spent on a console that is off.
             Import-DlPs5Tools
-            Connect-RomPs5 -Link (New-RomPs5Link)
-            Start-RomPs5Job -Result $Option.Raw -Request $Request -TorrentFile (Get-RomTorrentFile -Result $Option.Raw -Context $Context).Path
+            $link = New-RomPs5Link
+            Connect-RomPs5 -Link $link
+            Start-RomPs5Job -Result $Option.Raw -Request $Request -TorrentFile (Get-RomTorrentFile -Result $Option.Raw -Context $Context).Path -Link $link
         }
         PickFirstWhenUnmatched = $false
     }

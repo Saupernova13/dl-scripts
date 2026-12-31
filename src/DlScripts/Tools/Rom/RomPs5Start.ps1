@@ -45,15 +45,13 @@ function New-RomPs5Job {
 }
 
 function Start-RomPs5Job {
-    # Adds the picked result's torrent to the PS5 and starts the worker. Anything that fails after the add takes
+    # Adds the picked result's torrent to the PS5 that -Link is connected to and starts the worker. Anything that fails after the add takes
     # the torrent, and what it downloaded, off the console again.
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$TorrentFile)
+    param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$TorrentFile,
+        [Parameter(Mandatory)][hashtable]$Link)
 
-    Import-DlPs5Tools
-    $link = New-RomPs5Link
-    Connect-RomPs5 -Link $link
-    $url = $link.Url
+    $url = $Link.Url
     $added = Add-TransmissionTorrent -BaseUrl $url -TorrentBytes ([System.IO.File]::ReadAllBytes($TorrentFile)) -DownloadDir $script:ROM_PS5_DOWNLOAD_DIR
     if ($added.AlreadyPresent) {
         throw "The PS5 already has this download ($($added.Name)). Continue its job with dl resume, or delete it in Transmission first."
