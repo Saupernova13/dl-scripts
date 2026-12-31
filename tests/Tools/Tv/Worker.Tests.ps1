@@ -1,3 +1,6 @@
+# The tv worker end to end: KissKH and the CDN are the fake HTTP handler, the files are real, and ffmpeg is the
+# mocked native tool.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
@@ -21,49 +24,56 @@ BeforeAll {
             @{ Job = $job; Outcome = $outcome }
         }
     }
+    # A fresh site: per episode id 900+n a video (903 is not released, 905 is HLS); -Video overrides an episode's answer.
+    function script:Set-Site {
+        param([hashtable]$Video = @{}, [int]$SubtitleStatus = 200, [int]$TrackStatus = 200)
+        $script:Http = Use-DlFakeHttp
+        foreach ($id in 901, 902, 903, 904, 905, 906) {
+            $url = if ($id -eq 903) { '' } elseif ($id -eq 905) { 'https://cdn.test/905/index.m3u8' } else { "https://cdn.test/$id.mp4" }
+            $script:Http.AddRoute("^GET https://kk\.test/api/DramaList/Episode/$id\.png", (New-DlFakeResponse -Json @{ Video = $url }))
+            $tracks = @(@{ land = 'en'; src = "https://cdn.test/$id.en.srt" }, @{ land = 'ar'; src = "https://cdn.test/$id.ar.srt" })
+            $script:Http.AddRoute("^GET https://kk\.test/api/Sub/$id\?", (New-DlFakeResponse -Json $tracks -Status $TrackStatus))
+        }
+        foreach ($id in $Video.Keys) { $script:Http.AddRoute("^GET https://cdn\.test/$id\.mp4", $Video[$id]) }
+        $script:Http.AddRoute('^GET https://cdn\.test/\d+\.en\.srt', (New-DlFakeResponse -Text "1`n00:00:01,000 --> 00:00:02,000`nHello from en`n" -Status $SubtitleStatus))
+        $script:Http.AddRoute('^GET https://cdn\.test/\d+\.ar\.srt', (New-DlFakeResponse -Text "1`n00:00:01,000 --> 00:00:02,000`nHello from ar`n" -Status $SubtitleStatus))
+        $script:Http.AddRoute('^GET https://cdn\.test/905/index\.m3u8', (New-DlFakeResponse -Text "#EXTM3U`n#EXTINF:4,`nseg0.ts`n#EXTINF:4,`nseg1.ts`n#EXT-X-ENDLIST`n"))
+        $script:Http.AddRoute('^GET https://cdn\.test/905/seg', (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 1000)))
+        $script:Http.AddRoute('^GET https://cdn\.test/902\.mp4', (New-DlFakeResponse -Status 404))
+        $script:Http.AddRoute('^GET https://cdn\.test/\d+\.mp4', (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 1000)))
+    }
+    function script:Get-Asked { param([string]$Match) @($script:Http.GetRequests() | Where-Object { ([string]$_.Uri) -match $Match }) }
 }
 
 Describe 'Invoke-DlTvJob' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Bad Buddy'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        Mock -ModuleName DlScripts Get-KissKHStreamUrl {
-            if ($EpisodeId -eq 903) { return $null }
-            if ($EpisodeId -eq 905) { return "https://cdn.test/$EpisodeId/index.m3u8" }
-            "https://cdn.test/$EpisodeId.mp4"
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # Videos are fetched on a session of their own.
+        Mock -ModuleName DlScripts New-DlHttpClientHandler { $script:Http }
+        # ffmpeg is found (on PATH, else here) and only its run is faked: it writes the output it is given.
+        $tools = Join-Path $script:Root 'tools'
+        New-Item -ItemType Directory -Path $tools -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $tools 'ffmpeg.exe'), [byte[]](1))
+        Mock -ModuleName DlScripts Get-DlKnownToolDirectory { Join-Path $script:Root 'tools' }
+        Mock -ModuleName DlScripts Invoke-DlNativeTool {
+            [System.IO.File]::WriteAllBytes($ArgumentList[-1], [byte[]](1, 2))
+            [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' }
         }
-        Mock -ModuleName DlScripts Save-DlHttpFile {
-            if ($Uri -like '*/902.mp4') { throw 'HTTP 500' }
-            [System.IO.Directory]::CreateDirectory((Split-Path $Path)) | Out-Null
-            [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] 1000))
-            if ($OnProgress) { & $OnProgress 500 1000; & $OnProgress 1000 1000 }
-            [pscustomobject]@{ Path = $Path; Bytes = 1000; Resumed = $false }
-        }
-        Mock -ModuleName DlScripts Save-DlHlsStream {
-            [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] 2000))
-            if ($OnProgress) { & $OnProgress 2000 0 }
-            [pscustomobject]@{ Path = $Path; Bytes = 2000 }
-        }
-        Mock -ModuleName DlScripts ConvertTo-DlMp4 { $mp4 = [System.IO.Path]::ChangeExtension($Path, '.mp4'); Move-Item -LiteralPath $Path -Destination $mp4; $mp4 }
-        Mock -ModuleName DlScripts Get-KissKHSubtitleTrack { @([pscustomobject]@{ land = 'en'; src = 'https://cdn.test/s.srt' }, [pscustomobject]@{ land = 'ar'; src = 'https://cdn.test/s.txt1' }) }
-        Mock -ModuleName DlScripts Get-KissKHSubtitle { "1`n00:00:01,000 --> 00:00:02,000`nHello from $($Track.land)`n" }
+        Set-Site
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'downloads every episode, writes the .srt beside it, reports progress and counts each episode once' {
-        $job = New-TvJob @((New-Item2 1), (New-Item2 2 -Size 1000), (New-Item2 4)) $script:Folder
-        Mock -ModuleName DlScripts Save-DlHttpFile {
-            [System.IO.Directory]::CreateDirectory((Split-Path $Path)) | Out-Null
-            [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] 1000))
-            if ($OnProgress) { & $OnProgress 500 1000; & $OnProgress 1000 1000 }
-            [pscustomobject]@{ Path = $Path; Bytes = 1000; Resumed = $false }
-        }
+        $job = New-TvJob @((New-Item2 1), (New-Item2 4), (New-Item2 6)) $script:Folder
         $run = Invoke-Worker $job.id
         $run.Outcome.Status | Should -Be 'completed'
         $run.Outcome.Message | Should -Be "3 episodes in $($script:Folder)"
-        foreach ($n in 1, 2, 4) {
+        foreach ($n in 1, 4, 6) {
             Test-Path -LiteralPath (Join-Path $script:Folder ('Bad Buddy S01E{0:D2}.mp4' -f $n)) | Should -BeTrue
             [System.IO.File]::ReadAllText((Join-Path $script:Folder ('Bad Buddy S01E{0:D2}.en.srt' -f $n))) | Should -BeLike '*Hello from en*'
         }
@@ -72,16 +82,16 @@ Describe 'Invoke-DlTvJob' {
         $run.Job.progress.total | Should -Be 3000
         $run.Job.progress.current | Should -Be ''
         @($run.Job.state.items | ForEach-Object { $_.status }) | Should -Be @('done', 'done', 'done')
-        Should -Invoke -ModuleName DlScripts Save-DlHttpFile -Times 3 -Exactly
+        @(Get-Asked '/\d+\.mp4$').Count | Should -Be 3
     }
 
-    It 'sends the KissKH Referer and the cap to the HLS download and remuxes the result' {
-        $job = New-TvJob @(, (New-Item2 5 -Size 2000)) $script:Folder -MaxGB 2
-        $run = Invoke-Worker $job.id
-        $run.Outcome.Status | Should -Be 'completed'
-        Should -Invoke -ModuleName DlScripts Save-DlHlsStream -Times 1 -Exactly -ParameterFilter {
-            $Headers['Referer'] -eq 'https://kk.test/' -and $MaxBytes -eq 2147483648 -and $Path -like '*Bad Buddy S01E05.ts'
-        }
+    It 'sends the KissKH Referer on the HLS download and remuxes the result to .mp4' {
+        $job = New-TvJob @(, (New-Item2 5 -Size 2000)) $script:Folder
+        (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
+        $segments = @(Get-Asked '/905/seg')
+        $segments.Count | Should -Be 2
+        $segments[0].Headers['Referer'] | Should -Be 'https://kk.test/'
+        Should -Invoke -ModuleName DlScripts Invoke-DlNativeTool -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains (Join-Path $script:Folder 'Bad Buddy S01E05.ts') }
         Test-Path -LiteralPath (Join-Path $script:Folder 'Bad Buddy S01E05.mp4') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:Folder 'Bad Buddy S01E05.ts') | Should -BeFalse
     }
@@ -92,7 +102,7 @@ Describe 'Invoke-DlTvJob' {
         $run.Outcome.Status | Should -Be 'failed'
         $run.Outcome.Message | Should -Be '2 of 4 episodes failed: E02, E03'
         @($run.Job.state.items | ForEach-Object { $_.status }) | Should -Be @('done', 'failed', 'failed', 'done')
-        $run.Job.state.items[1].error | Should -BeLike '*HTTP 500*'
+        $run.Job.state.items[1].error | Should -BeLike '*404*'
         $run.Job.state.items[2].error | Should -Be 'not released yet'
         $run.Job.progress.done | Should -Be 2000
         $run.Job.progress.total | Should -Be 4000
@@ -113,40 +123,33 @@ Describe 'Invoke-DlTvJob' {
         }
         $run = Invoke-Worker $job.id
         $run.Outcome.Status | Should -Be 'completed'
-        Should -Invoke -ModuleName DlScripts Save-DlHttpFile -Times 1 -Exactly
-        Should -Invoke -ModuleName DlScripts Get-KissKHStreamUrl -Times 1 -Exactly
+        @(Get-Asked '\.mp4$').Count | Should -Be 1
+        @(Get-Asked '/api/DramaList/Episode/').Count | Should -Be 1
         $run.Job.progress.done | Should -Be 3000
         $run.Job.progress.done | Should -Be $run.Job.progress.total
         @($run.Job.state.items | ForEach-Object { $_.status }) | Should -Be @('done', 'done', 'done')
     }
 
-    It 'aborts an episode past the size cap, removes its .part and goes on' {
-        Mock -ModuleName DlScripts Save-DlHttpFile {
-            if ($Uri -like '*/901.mp4') {
-                [System.IO.Directory]::CreateDirectory((Split-Path $Path)) | Out-Null
-                [System.IO.File]::WriteAllBytes("$Path.part", (New-Object byte[] 5000))
-                & $OnProgress 5000 9000
-            }
-            [System.IO.File]::WriteAllBytes($Path, (New-Object byte[] 1000))
-            [pscustomobject]@{ Path = $Path; Bytes = 1000; Resumed = $false }
-        }
-        $job = New-TvJob @((New-Item2 1), (New-Item2 4)) $script:Folder -MaxGB 0.000001
+    It 'aborts an episode past the size cap, file or HLS, removes its partial files and goes on' {
+        Set-Site -Video @{ 901 = (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 5000)) }
+        # A cap of 1073 bytes: episode 1 is 5000, episode 5 is two 1000 byte segments, episode 4 fits.
+        $job = New-TvJob @((New-Item2 1), (New-Item2 4), (New-Item2 5)) $script:Folder -MaxGB 0.000001
         $run = Invoke-Worker $job.id
         $run.Outcome.Status | Should -Be 'failed'
-        $run.Outcome.Message | Should -Be '1 of 2 episodes failed: E01'
+        $run.Outcome.Message | Should -Be '2 of 3 episodes failed: E01, E05'
         $run.Job.state.items[0].error | Should -BeLike '*cap*'
-        Test-Path -LiteralPath (Join-Path $script:Folder 'Bad Buddy S01E01.mp4.part') | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $script:Folder | Where-Object { $_.Name -match 'E0[15]' }) | Should -BeNullOrEmpty
         Test-Path -LiteralPath (Join-Path $script:Folder 'Bad Buddy S01E04.mp4') | Should -BeTrue
     }
 
     It 'never fails an episode over its subtitles' {
-        Mock -ModuleName DlScripts Get-KissKHSubtitle { throw 'cipher changed' }
+        Set-Site -SubtitleStatus 404
         $job = New-TvJob @(, (New-Item2 1)) $script:Folder
         (Invoke-Worker $job.id).Outcome.Status | Should -Be 'completed'
         Test-Path -LiteralPath (Join-Path $script:Folder 'Bad Buddy S01E01.mp4') | Should -BeTrue
         @(Get-ChildItem -LiteralPath $script:Folder -Filter '*.srt').Count | Should -Be 0
 
-        Mock -ModuleName DlScripts Get-KissKHSubtitleTrack { throw 'sub route down' }
+        Set-Site -TrackStatus 404
         $again = New-TvJob @(, (New-Item2 4)) $script:Folder
         (Invoke-Worker $again.id).Outcome.Status | Should -Be 'completed'
     }
@@ -172,7 +175,8 @@ Describe 'Invoke-DlTvControl' {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Bad [Buddy]'
         New-Item -ItemType Directory -Path $script:Folder | Out-Null
-        Mock -ModuleName DlScripts Select-DlDestination { @{ Path = (Join-Path $script:Root "lib-$Media") } }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ destinations = @{ tv = (Join-Path $script:Root 'lib-tv'); anime_series = (Join-Path $script:Root 'lib-anime') } }
         $script:Touch = { param($Name) [System.IO.File]::WriteAllBytes((Join-Path $script:Folder $Name), [byte[]](1)); $Name }
         $script:Control = {
             param($Action)
