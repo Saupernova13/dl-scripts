@@ -406,7 +406,7 @@ function Add-DlFakeQBittorrent {
     <#
     .SYNOPSIS
     Gives a fake handler (Use-DlFakeHttp) the qBittorrent Web API at http://qbit: the torrent list, each torrent's
-    files, and add, stop, start and delete, which succeed. Point qbittorrent.url at it with Set-DlTestConfig.
+    files, and add, stop, start, delete and file priority, which succeed. Point qbittorrent.url at it with Set-DlTestConfig.
     Calling it again on the same handler queues the next answer of the list and the files: each request takes
     one, and the last one stays.
     .PARAMETER Torrent
@@ -428,7 +428,7 @@ function Add-DlFakeQBittorrent {
         $Handler.AddRoute("^GET $api/files\?hash=$hash", (New-DlFakeResponse -Json @($File[$hash])))
     }
     $Handler.AddRoute("^POST $api/add", (New-DlFakeResponse -Text 'Ok.'))
-    $Handler.AddRoute("^POST $api/(stop|start|delete)", (New-DlFakeResponse))
+    $Handler.AddRoute("^POST $api/(stop|start|delete|filePrio)", (New-DlFakeResponse))
 }
 
 function Get-DlFakeQBittorrentChange {
