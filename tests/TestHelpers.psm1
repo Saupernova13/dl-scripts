@@ -372,7 +372,58 @@ function Get-DlTestMockViolation {
     }
 }
 
+function Set-DlTestConfig {
+    <#
+    .SYNOPSIS
+    Writes config.json into the test root (New-DlTestRoot first) and drops the config cache.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Value)
+
+    New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (ConvertTo-Json -InputObject $Value -Depth 10))
+    & (Get-Module -Name DlScripts) { Clear-DlConfigCache }
+}
+
+function Add-DlFakeQBittorrent {
+    <#
+    .SYNOPSIS
+    Gives a fake handler (Use-DlFakeHttp) the qBittorrent Web API at http://qbit: the torrent list, each torrent's
+    files, and add, stop, start and delete, which succeed. Point qbittorrent.url at it with Set-DlTestConfig.
+    .PARAMETER Torrent
+    The torrents torrents/info lists, whatever it is asked for.
+    .PARAMETER File
+    The torrents' files, keyed by hash.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Handler,
+        [object[]]$Torrent = @(),
+        [hashtable]$File = @{}
+    )
+
+    $api = 'http://qbit/api/v2/torrents'
+    $Handler.AddRoute("^GET $api/info", (New-DlFakeResponse -Json @($Torrent)))
+    foreach ($hash in $File.Keys) {
+        $Handler.AddRoute("^GET $api/files\?hash=$hash", (New-DlFakeResponse -Json @($File[$hash])))
+    }
+    $Handler.AddRoute("^POST $api/add", (New-DlFakeResponse -Text 'Ok.'))
+    $Handler.AddRoute("^POST $api/(stop|start|delete)", (New-DlFakeResponse))
+}
+
+function Get-DlFakeQBittorrentChange {
+    <#
+    .SYNOPSIS
+    The POSTs a fake qBittorrent received, as "<action> <body>" (such as "stop hashes=<hash>").
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Handler)
+
+    return @($Handler.GetRequests() | Where-Object { $_.Method -eq 'POST' } | ForEach-Object { "$(([string]$_.Uri -split '/')[-1]) $($_.Body)" })
+}
+
 Export-ModuleMember -Function Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
     Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
-    Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip
+    Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip, Set-DlTestConfig, Add-DlFakeQBittorrent,
+    Get-DlFakeQBittorrentChange
