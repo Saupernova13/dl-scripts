@@ -45,7 +45,7 @@ Describe 'Invoke-DlRomControl' {
         It 'refuses while the ROM is being <Step>' -TestCases @(@{ Step = 'filing' }, @{ Step = 'steam-sync' }) {
             $state = & $script:OwnedState
             $state.step = $Step
-            { Invoke-Control (New-RomControlJob $state) 'check' } | Should -Throw '*put in place or added to Steam*'
+            { Invoke-Control (New-RomControlJob $state) 'check' } | Should -Throw '*being installed, filed or added to Steam*'
         }
 
         It 'does not refuse a failed job that was left on the Steam step' {
@@ -167,7 +167,7 @@ Describe 'Invoke-DlRomControl for a PS5 job' {
 
     It 'refuses while the job is <Step>' -TestCases @(@{ Step = 'installing' }, @{ Step = 'filing' }, @{ Step = 'cleaning up' }) {
         $script:Ps5State.step = $Step
-        { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*being installed on the PS5*'
+        { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*being installed, filed or added to Steam*'
     }
 
     It 'refuses while the PS5 does not answer' {

@@ -16,6 +16,16 @@ function Get-RomOwnedHash {
     return ''
 }
 
+function Assert-RomStepStoppable {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
+    if ($running -and $script:ROM_UNSTOPPABLE_STEPS -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
+        throw 'The game is being installed, filed or added to Steam. Wait a few minutes, then try again.'
+    }
+}
+
 function Assert-RomCanStop {
     # Throws when stopping the job now would do harm: killing the filing step can leave half a game in the
     # library, killing the Steam step can leave Steam closed or the Deck stuck in desktop mode, and an owned
@@ -23,10 +33,7 @@ function Assert-RomCanStop {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
-    $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
-    if ($running -and $script:ROM_UNSTOPPABLE_STEPS -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
-        throw 'The ROM is downloaded and is being put in place or added to Steam. Wait a minute, then try again.'
-    }
+    Assert-RomStepStoppable -Job $Job
     if (Get-RomOwnedHash -Job $Job) {
         $baseUrl = Get-DlQBittorrentUrl
         if (-not (Test-QBittorrentRunning -BaseUrl $baseUrl)) {
@@ -60,12 +67,7 @@ function Invoke-RomPs5Control {
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
 
     $link = @{ Address = ''; Url = ''; Hash = [string](Get-DlJobStateValue -Job $Job -Name 'ps5Hash' -Default ''); Missed = $false }
-    if ($Action -eq 'check') {
-        $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
-        if ($running -and @('installing', 'filing', 'cleaning up') -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
-            throw 'The game is being installed on the PS5 or its download cleared away. Wait a few minutes, then try again.'
-        }
-    }
+    if ($Action -eq 'check') { Assert-RomStepStoppable -Job $Job }
     if (-not $link.Hash) { return }
     Import-DlPs5Tools
     Connect-RomPs5 -Link $link

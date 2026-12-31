@@ -96,7 +96,7 @@ function Update-RomPs5Download {
         $Watch.Kicked = $now
         Restart-RomPs5Torrent -Link $Link -Stop
     }
-    Update-DlJobProgress -Job $Job -Done $have -Total ([long]$Torrent.sizeWhenDone) -Current ([string]$Torrent.name) -Message 'downloading'
+    Update-DlJobProgress -Job $Job -Done $have -Total ([long]$Torrent.sizeWhenDone) -Current ([string]$Torrent.name) -Message $script:ROM_STEP_DOWNLOADING
     return $false
 }
 
@@ -114,7 +114,7 @@ function Test-RomPs5Download {
     [OutputType([bool])]
     param($Job, [hashtable]$Link)
 
-    Set-RomStep -Job $Job -Step 'verifying'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_VERIFYING
     Stop-TransmissionTorrent -BaseUrl $Link.Url -Hash $Link.Hash
     # Verifying right after a stop would start it again.
     [void](Wait-RomPs5State -Job $Job -Link $Link -Until { param($t) $t.status -eq 0 })
@@ -135,7 +135,7 @@ function Receive-RomPs5Download {
 
     $watch = @{ Bytes = [long]-1; Started = $false; Kicked = [datetime]::MinValue }
     for ($round = 1; $round -le $script:ROM_PS5_VERIFY_ROUNDS; $round++) {
-        Set-RomStep -Job $Job -Step 'downloading'
+        Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING
         Wait-RomPs5Download -Job $Job -Link $Link -Watch $watch
         if (Test-RomPs5Download -Job $Job -Link $Link) {
             $Job.state.verified = $true
@@ -156,7 +156,7 @@ function Install-RomPs5Item {
 
     $pending = @($Job.state.items | Where-Object { $_.action -eq 'install' -and $_.status -ne 'done' })
     if ($pending.Count -eq 0) { return }
-    Set-RomStep -Job $Job -Step 'installing'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_INSTALLING
     Connect-RomPs5 -Link $Link
     $paths = @($pending | ForEach-Object { "$($script:ROM_PS5_DOWNLOAD_DIR)/$($_.source)" })
     $results = @(Install-DlPs5Pkg -Address $Link.Address -Path $paths -Name $Job.title)
@@ -175,7 +175,7 @@ function Move-RomPs5Item {
     param($Job, [hashtable]$Link)
 
     foreach ($item in @($Job.state.items | Where-Object { $_.action -ne 'install' -and $_.status -ne 'done' })) {
-        Set-RomStep -Job $Job -Step 'filing'
+        Set-RomStep -Job $Job -Step $script:ROM_STEP_FILING
         Connect-RomPs5 -Link $Link
         $source = "$($script:ROM_PS5_DOWNLOAD_DIR)/$($item.source)"
         $target = [string]$item.target
@@ -203,7 +203,7 @@ function Remove-RomPs5Download {
     [OutputType([string])]
     param($Job, [hashtable]$Link)
 
-    Set-RomStep -Job $Job -Step 'cleaning up'
+    Set-RomStep -Job $Job -Step $script:ROM_STEP_CLEANING_UP
     Connect-RomPs5 -Link $Link
     Stop-TransmissionTorrent -BaseUrl $Link.Url -Hash $Link.Hash
     Remove-TransmissionTorrent -BaseUrl $Link.Url -Hash $Link.Hash
@@ -244,7 +244,7 @@ function Invoke-RomPs5Job {
             }
             $state.ps5Hash = ''
         }
-        Set-RomStep -Job $Job -Step 'done'
+        Set-RomStep -Job $Job -Step $script:ROM_STEP_DONE
         $after = if ($state.manualNote) { [string]$state.manualNote } else { 'The download was deleted from the console.' }
         return @{ Status = 'completed'; Message = "On the PS5: $(@($state.installed) -join ', '). $after" }
     } catch {
