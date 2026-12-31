@@ -6,13 +6,20 @@ BeforeAll {
 Describe 'Add-DlTorrent' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Added = @{ Args = $null }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ BaseUrl = $BaseUrl; Uri = $Uri; SavePath = $SavePath; ContentLayout = $ContentLayout } }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # qBittorrent's settings file is looked up in the test root, never this PC's.
+        $script:AppData = $env:APPDATA
+        $env:APPDATA = $script:Root
+        Mock -ModuleName DlScripts Test-DlWindows { $true }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('^POST http://[^/]+/api/v2/torrents/add', (New-DlFakeResponse -Text 'Ok.'))
         $script:Save = Join-Path $script:Root 'Manga/Manhwa/Solo Leveling'
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        $env:APPDATA = $script:AppData
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'leaves qbittorrent.url empty so the address follows qBittorrent''s own settings' {
         (InModuleScope DlScripts { (Get-DlConfig -Section 'qbittorrent').url }) | Should -BeNullOrEmpty
@@ -42,20 +49,22 @@ Describe 'Add-DlTorrent' {
     }
 
     It 'uses the port found in qBittorrent''s settings when the config sets no url' {
-        Mock -ModuleName DlScripts Get-QBittorrentWebUiPort { 9123 }
+        New-Item -ItemType Directory -Path (Join-Path $script:Root 'qBittorrent') | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $script:Root 'qBittorrent\qBittorrent.ini'), "WebUI\Port=9123`r`n")
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
-        $script:Added.Args.BaseUrl | Should -Be 'http://localhost:9123'
+        [string]$script:Http.GetRequests()[0].Uri | Should -Be 'http://localhost:9123/api/v2/torrents/add'
     }
 
     It 'creates the save folder, adds the torrent and returns the queued result' {
-        Mock -ModuleName DlScripts Get-QBittorrentWebUiPort { 0 }
         $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } {
             Add-DlTorrent -Tool 'manga' -Title 'Solo Leveling v01-14' -Uri 'magnet:?xt=urn:btih:abc' -SavePath $Save
         }
         Test-Path -LiteralPath $script:Save -PathType Container | Should -BeTrue
-        $script:Added.Args.BaseUrl | Should -Be 'http://localhost:8080'
-        $script:Added.Args.Uri | Should -Be 'magnet:?xt=urn:btih:abc'
-        $script:Added.Args.SavePath | Should -Be $script:Save
+        $request = $script:Http.GetRequests()[0]
+        [string]$request.Uri | Should -Be 'http://localhost:8080/api/v2/torrents/add'
+        $sent = [uri]::UnescapeDataString($request.Body.Replace('+', ' ')) -split '&'
+        $sent | Should -Contain 'urls=magnet:?xt=urn:btih:abc'
+        $sent | Should -Contain "savepath=$($script:Save)"
         $result.tool | Should -Be 'manga'
         $result.status | Should -Be 'queued'
         $result.title | Should -Be 'Solo Leveling v01-14'
@@ -63,20 +72,18 @@ Describe 'Add-DlTorrent' {
     }
 
     It 'uploads torrent bytes when given them instead of a link' {
-        $script:Added.Args = $null
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { $script:Added.Args = @{ Bytes = $TorrentBytes; Name = $TorrentName; Uri = $PSBoundParameters['Uri'] } }
-        $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'game' -Title 'T' -TorrentBytes ([byte[]](1, 2, 3)) -TorrentName 'g.torrent' -SavePath $Save }
-        $script:Added.Args.Bytes | Should -Be @(1, 2, 3)
-        $script:Added.Args.Name | Should -Be 'g.torrent'
-        $script:Added.Args.Uri | Should -BeNullOrEmpty
+        $result = InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'game' -Title 'T' -TorrentBytes ([System.Text.Encoding]::ASCII.GetBytes('d4:infoe')) -TorrentName 'g.torrent' -SavePath $Save }
+        $body = $script:Http.GetRequests()[0].Body
+        $body | Should -BeLike '*filename="g.torrent"*d4:infoe*'
+        $body | Should -Not -BeLike '*name="urls"*'
         $result.status | Should -Be 'queued'
     }
 
     It 'passes the content layout on only when given' {
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'anime' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
-        $script:Added.Args.ContentLayout | Should -BeNullOrEmpty
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'anime' -Title 'T' -Uri 'magnet:?x' -SavePath $Save -ContentLayout NoSubfolder } | Out-Null
-        $script:Added.Args.ContentLayout | Should -Be 'NoSubfolder'
+        $script:Http.GetRequests()[0].Body | Should -Not -Match 'contentLayout'
+        $script:Http.GetRequests()[1].Body | Should -Match 'contentLayout=NoSubfolder'
     }
 
     It 'adds the caller''s data to the result' {
@@ -89,15 +96,14 @@ Describe 'Add-DlTorrent' {
     }
 
     It 'uses the url from config.json' {
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), '{"qbittorrent":{"url":"http://deck:9090"}}')
-        InModuleScope DlScripts { Clear-DlConfigCache }
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://deck:9090' } }
         InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } | Out-Null
-        $script:Added.Args.BaseUrl | Should -Be 'http://deck:9090'
+        [string]$script:Http.GetRequests()[0].Uri | Should -Be 'http://deck:9090/api/v2/torrents/add'
     }
 
     It 'returns no result when qBittorrent refuses' {
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { throw 'qBittorrent rejected it' }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('/api/v2/torrents/add', (New-DlFakeResponse -Text 'Fails.'))
         { InModuleScope DlScripts -Parameters @{ Save = $script:Save } { Add-DlTorrent -Tool 'x' -Title 'T' -Uri 'magnet:?x' -SavePath $Save } } | Should -Throw '*rejected*'
     }
 }
