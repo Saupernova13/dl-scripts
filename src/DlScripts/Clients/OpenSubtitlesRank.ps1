@@ -65,7 +65,7 @@ function Get-OpenSubtitlesCandidate {
             Score   = [Math]::Round($score, 2)
         }
     }
-    return @($ranked | Sort-Object -Property Score -Descending)
+    return @($ranked | Select-DlBestFirst)
 }
 
 function Find-OpenSubtitles {
