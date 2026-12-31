@@ -1,3 +1,5 @@
+# dl movie end to end: YTS and qBittorrent are the fake HTTP handler, fed the client tests' capture.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
@@ -7,25 +9,33 @@ BeforeAll {
         $Arguments.Dest = $script:Library
         InModuleScope DlScripts -Parameters @{ Arguments = $Arguments } { Invoke-DlMovie @Arguments }
     }
-    $script:Fixture = @(InModuleScope DlScripts -Parameters @{ Json = (Get-DlFixture -Area yts -Name 'search-batman.json' -Raw) } { ConvertFrom-YtsJson -Json $Json })
+    function script:Set-MovieConfig {
+        param([hashtable]$Movie = @{})
+        Set-DlTestConfig @{ movie = $Movie; qbittorrent = @{ url = 'http://qbit' }; destinations = @{ movie = $script:Library } }
+        InModuleScope DlScripts { Resolve-DlDestination -Media movie } | Should -BeLike "$($script:Root)*"
+    }
+    # What qBittorrent was asked to add: one decoded request body per add.
+    function script:Get-Added { @(Get-DlFakeQBittorrentChange -Handler $script:Http | Where-Object { $_ -like 'add *' } | ForEach-Object { [System.Net.WebUtility]::UrlDecode($_) }) }
+    function script:Get-Log { [System.IO.File]::ReadAllText($script:Log) }
 }
 
 Describe 'Invoke-DlMovie' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Library = Join-Path $script:Root 'Movies'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Movies = $script:Fixture
-        $script:Asked = @{ Query = $null; BaseUrl = $null }
-        Mock -ModuleName DlScripts Search-Yts { $script:Asked.Query = $Query; $script:Asked.BaseUrl = $BaseUrl; $script:Movies }
-        $script:Started = $null
-        Mock -ModuleName DlScripts Add-DlTorrent {
-            $script:Started = @{ Tool = $Tool; Title = $Title; Uri = $Uri; SavePath = $SavePath; Data = $Data }
-            [pscustomobject]@{ tool = $Tool; status = 'queued'; title = $Title; destination = $SavePath }
-        }
+        $script:Log = Join-Path $script:Root 'movie.log'
+        InModuleScope DlScripts -Parameters @{ Log = $script:Log } { Set-DlLogOption -Quiet:$true -FilePath $Log }
+        Set-MovieConfig
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('query_term=zzzqqq', (New-DlFakeResponse -Text (Get-DlFixture -Area yts -Name 'search-empty.json' -Raw)))
+        $script:Http.AddRoute('^GET https://yts\.(bz|example)/api/v2/list_movies\.json', (New-DlFakeResponse -Text (Get-DlFixture -Area yts -Name 'search-batman.json' -Raw)))
+        Add-DlFakeQBittorrent -Handler $script:Http
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered, takes the query from position 0, documents every parameter and has its config defaults' {
         (InModuleScope DlScripts { Get-DlCommand -Name 'movie' }).Function | Should -Be 'Invoke-DlMovie'
@@ -48,27 +58,26 @@ Describe 'Invoke-DlMovie' {
         $result = Invoke-Movie
         $result.status | Should -Be 'queued'
         $result.title | Should -Be 'Batman: Knightfall, Part 1 (2026) 1080p web'
-        $script:Started.Tool | Should -Be 'movie'
-        $script:Started.SavePath | Should -Be $script:Library
-        $script:Started.Uri | Should -BeLike 'magnet:?xt=urn:btih:*'
-        $script:Started.Data.seeds | Should -Be 100
-        $script:Started.Data.size | Should -Not -BeNullOrEmpty
-        $script:Asked.Query | Should -Be 'Batman'
-        $script:Asked.BaseUrl | Should -Be 'https://yts.bz'
+        $result.destination | Should -Be $script:Library
+        $result.seeds | Should -Be 100
+        $result.size | Should -Not -BeNullOrEmpty
+        $added = @(Get-Added)
+        $added.Count | Should -Be 1
+        $added[0] | Should -BeLike '*magnet:?xt=urn:btih:*'
+        $added[0] | Should -BeLike "*savepath=$($script:Library)*"
+        ([string]$script:Http.GetRequests()[0].Uri) | Should -BeLike 'https://yts.bz/*query_term=Batman*'
     }
 
-    It 'passes movie.ytsBaseUrl to the client' {
-        InModuleScope DlScripts { Write-DlTextFile -Path (Get-DlConfigPath) -Content '{"movie":{"ytsBaseUrl":"https://yts.example"}}'; Clear-DlConfigCache }
+    It 'searches the site at movie.ytsBaseUrl' {
+        Set-MovieConfig @{ ytsBaseUrl = 'https://yts.example' }
         Invoke-Movie | Out-Null
-        $script:Asked.BaseUrl | Should -Be 'https://yts.example'
+        ([string]$script:Http.GetRequests()[0].Uri) | Should -BeLike 'https://yts.example/*'
     }
 
     It 'prefers --quality, with 4k meaning 2160p, over movie.quality' {
-        Invoke-Movie @{ Quality = '4k' } | Out-Null
-        $script:Started.Title | Should -Be 'Batman: Knightfall, Part 1 (2026) 2160p BluRay'
-        InModuleScope DlScripts { Write-DlTextFile -Path (Get-DlConfigPath) -Content '{"movie":{"quality":"720p"}}'; Clear-DlConfigCache }
-        Invoke-Movie @{ Pick = 2 } | Out-Null
-        $script:Started.Title | Should -Be 'Heart of Batman (2018) 720p BluRay'
+        (Invoke-Movie @{ Quality = '4k' }).title | Should -Be 'Batman: Knightfall, Part 1 (2026) 2160p BluRay'
+        Set-MovieConfig @{ quality = '720p' }
+        (Invoke-Movie @{ Pick = 2 }).title | Should -Be 'Heart of Batman (2018) 720p BluRay'
     }
 
     It 'lists the movies numbered with the default marked and queues nothing' {
@@ -83,7 +92,7 @@ Describe 'Invoke-DlMovie' {
         $result.items[1].quality | Should -Be '1080p'
         $result.items[1].type | Should -Be 'bluray'
         $result.message | Should -BeLike '*--pick <n>*'
-        $script:Started | Should -BeNullOrEmpty
+        Get-Added | Should -BeNullOrEmpty
     }
 
     It 'flags a title that does not match, with imdb and plot, warns and still queues' {
@@ -91,46 +100,42 @@ Describe 'Invoke-DlMovie' {
         $listed.items[0].titleMatch | Should -BeFalse
         $listed.items[0].imdb | Should -Be 'tt32333324'
         $listed.items[0].plot | Should -BeLike 'When the mysterious behemoth k*'
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -ParameterFilter { $Level -eq 'WARN' -and $Message -like 'YTS has no title matching "Avengers Doomsday 2026". Batman: Knightfall, Part 1 (2026) may be a different film: When the mysterious*(https://www.imdb.com/title/tt32333324/)' }
-        $script:Started | Should -BeNullOrEmpty
+        Get-Log | Should -BeLike '*WARN*YTS has no title matching "Avengers Doomsday 2026". Batman: Knightfall, Part 1 (2026) may be a different film: When the mysterious*(https://www.imdb.com/title/tt32333324/)*'
+        Get-Added | Should -BeNullOrEmpty
         $result = Invoke-Movie @{ Query = 'Avengers Doomsday 2026' }
         $result.status | Should -Be 'queued'
-        $script:Started.Data.titleMatch | Should -BeFalse
-        $script:Started.Data.imdb | Should -Be 'tt32333324'
-        $script:Started.Data.plot | Should -BeLike 'When the mysterious behemoth k*'
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*no title matching*' }
+        $result.titleMatch | Should -BeFalse
+        $result.imdb | Should -Be 'tt32333324'
+        $result.plot | Should -BeLike 'When the mysterious behemoth k*'
+        @([regex]::Matches((Get-Log), 'no title matching')).Count | Should -Be 2
     }
 
     It 'marks a matching title and does not warn' {
         $listed = Invoke-Movie @{ List = $true }
         $listed.items[0].titleMatch | Should -BeTrue
         $listed.items[0].imdb | Should -Be 'tt32333324'
-        Invoke-Movie | Out-Null
-        $script:Started.Data.titleMatch | Should -BeTrue
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*no title matching*' }
+        (Invoke-Movie).titleMatch | Should -BeTrue
+        Get-Log | Should -Not -BeLike '*no title matching*'
     }
 
     It '--pick n queues candidate n from the same numbering' {
         $listed = Invoke-Movie @{ List = $true }
-        Invoke-Movie @{ Pick = 3 } | Out-Null
-        $script:Started.Title | Should -BeLike "$($listed.items[2].title)*"
+        (Invoke-Movie @{ Pick = 3 }).title | Should -BeLike "$($listed.items[2].title)*"
     }
 
     It 'rejects a --pick outside the list, naming the range' {
         { Invoke-Movie @{ Pick = 0 } } | Should -Throw '*--pick must be between 1 and 4*'
         { Invoke-Movie @{ Pick = 5 } } | Should -Throw '*--pick must be between 1 and 4*'
-        $script:Started | Should -BeNullOrEmpty
+        Get-Added | Should -BeNullOrEmpty
     }
 
     It 'honours movie.maxResults' {
-        InModuleScope DlScripts { Write-DlTextFile -Path (Get-DlConfigPath) -Content '{"movie":{"maxResults":2}}'; Clear-DlConfigCache }
+        Set-MovieConfig @{ maxResults = 2 }
         @((Invoke-Movie @{ List = $true }).items).Count | Should -Be 2
     }
 
     It 'is notFound when YTS has no movie' {
-        $script:Movies = @()
-        $result = Invoke-Movie @{ Query = 'zzzqqq' }
-        $result.status | Should -Be 'notFound'
-        $script:Started | Should -BeNullOrEmpty
+        (Invoke-Movie @{ Query = 'zzzqqq' }).status | Should -Be 'notFound'
+        Get-Added | Should -BeNullOrEmpty
     }
 }
