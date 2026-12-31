@@ -1,48 +1,65 @@
+# dl manga end to end: matching, shelves, folders and jobs are real; Weeb Central, nyaa.si and qBittorrent are the
+# fake HTTP handler, fed the client tests' page captures, and no worker process starts.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    function script:Invoke-Module {
-        param([string]$Function, [hashtable]$Arguments = @{})
-        InModuleScope DlScripts -Parameters @{ Function = $Function; Arguments = $Arguments } { & $Function @Arguments }
-    }
     function script:Invoke-Manga {
         param([hashtable]$Arguments = @{})
         if (-not $Arguments.ContainsKey('Query')) { $Arguments.Query = 'overlord' }
-        $Arguments.Dest = $script:Library
+        if (-not $Arguments.ContainsKey('Dest')) { $Arguments.Dest = $script:Library }
         InModuleScope DlScripts -Parameters @{ Arguments = $Arguments } { Invoke-DlManga @Arguments }
     }
-    $script:SearchRows = @(Invoke-Module 'ConvertFrom-WeebCentralSearchHtml' @{ Html = (Get-DlFixture -Area weebcentral -Name 'search.html' -Raw) } | Select-Object *)
-    $script:SearchRows[0].Title = 'Overlord'
-    $script:ManhwaSeries = Invoke-Module 'ConvertFrom-WeebCentralSeriesHtml' @{ Html = (Get-DlFixture -Area weebcentral -Name 'series.html' -Raw); Id = '01J76XYDMWWJX3T4BFWR84FQQK' }
-    $script:ManhwaSeries.Title = 'Overlord'
-    $script:ChapterList = @(Invoke-Module 'ConvertFrom-WeebCentralChapterHtml' @{ Html = (Get-DlFixture -Area weebcentral -Name 'chapters.html' -Raw) })
-    $script:NyaaRows = @(Invoke-Module 'ConvertFrom-NyaaSearchHtml' @{ Html = (Get-DlFixture -Area nyaa -Name 'search-overlord.html' -Raw) })
-    $script:NovelFiles = @(Invoke-Module 'ConvertFrom-NyaaFileListHtml' @{ Html = (Get-DlFixture -Area nyaa -Name 'view-novel.html' -Raw) })
-    $script:MangaFiles = @(Invoke-Module 'ConvertFrom-NyaaFileListHtml' @{ Html = (Get-DlFixture -Area nyaa -Name 'view-manga.html' -Raw) })
+    function script:Get-Page { param([string]$Area, [string]$Name) Get-DlFixture -Area $Area -Name $Name -Raw }
+    function script:Set-MangaConfig {
+        param([hashtable]$Manga = @{})
+        Set-DlTestConfig @{ manga = $Manga; qbittorrent = @{ url = 'http://qbit' }; destinations = @{ manga = $script:Library } }
+        InModuleScope DlScripts { Resolve-DlDestination -Media manga } | Should -BeLike "$($script:Root)*"
+    }
+    # A nyaa.si results table, as the capture lays one out.
+    function script:New-NyaaPage {
+        param([int]$Count)
+        $rows = foreach ($i in 1..$Count) {
+            "<tr class=`"default`"><td><a href=`"/view/$i`" title=`"Overlord v$i`">Overlord v$i</a></td><td class=`"text-center`"><a href=`"magnet:?n=$i`">m</a></td>" +
+            "<td class=`"text-center`">1 MiB</td><td class=`"text-center`">2026-01-01</td><td class=`"text-center`">$(100 - $i)</td><td class=`"text-center`">0</td><td class=`"text-center`">0</td></tr>"
+        }
+        return "<table>$($rows -join '')</table>"
+    }
+    # The search captures, retitled Overlord. -Found $false: Weeb Central knows nothing. -Type: the series' type.
+    function script:Set-Site {
+        param([bool]$Found = $true, [string]$Type = 'Manhwa', [int]$SearchStatus = 200, [string]$Nyaa = (Get-Page nyaa 'search-overlord.html'), [string]$View = 'view-manga.html')
+        $script:Http = Use-DlFakeHttp
+        $hits = if ($Found) { (Get-Page weebcentral 'search.html').Replace('Omniscient Reader', 'Overlord') } else { '' }
+        $series = (Get-Page weebcentral 'series.html').Replace('Omniscient Reader', 'Overlord').Replace('Manhwa', $Type)
+        $script:Http.AddRoute('^POST https://weebcentral\.com/search/simple', (New-DlFakeResponse -Text $hits -Status $SearchStatus))
+        $script:Http.AddRoute('^GET https://weebcentral\.com/series/\w+/full-chapter-list', (New-DlFakeResponse -Text (Get-Page weebcentral 'chapters.html')))
+        $script:Http.AddRoute('^GET https://weebcentral\.com/series/', (New-DlFakeResponse -Text $series))
+        $script:Http.AddRoute('^GET https://nyaa\.si/\?', (New-DlFakeResponse -Text $Nyaa))
+        $script:Http.AddRoute('^GET https://nyaa\.si/view/1694456\n', (New-DlFakeResponse -Text (Get-Page nyaa 'view-novel.html')))
+        $script:Http.AddRoute('^GET https://nyaa\.si/view/', (New-DlFakeResponse -Text (Get-Page nyaa $View)))
+        Add-DlFakeQBittorrent -Handler $script:Http
+    }
+    function script:Get-Asked { param([string]$Match) @($script:Http.GetRequests() | Where-Object { ([string]$_.Uri) -match $Match }) }
+    # What qBittorrent was asked to add: one decoded request body per add.
+    function script:Get-Added { @(Get-DlFakeQBittorrentChange -Handler $script:Http | Where-Object { $_ -like 'add *' } | ForEach-Object { [uri]::UnescapeDataString($_) }) }
+    function script:Get-MangaJobs { InModuleScope DlScripts { @(Get-DlJobList) } }
+    function script:Get-MangaJob { param([string]$Id) InModuleScope DlScripts -Parameters @{ Id = $Id } { Get-DlJobRecord -Id $Id } }
+    $script:NyaaRows = @(InModuleScope DlScripts -Parameters @{ Html = (Get-Page nyaa 'search-overlord.html') } { ConvertFrom-NyaaSearchHtml -Html $Html })
 }
 
 Describe 'Invoke-DlManga' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Library = Join-Path $script:Root 'Manga'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Series = $script:ManhwaSeries
-        $script:Found = $true
-        Mock -ModuleName DlScripts Search-WeebCentral { if ($script:Found) { $script:SearchRows } else { @() } }
-        Mock -ModuleName DlScripts Get-WeebCentralSeries { $script:Series }
-        Mock -ModuleName DlScripts Get-WeebCentralChapterList { $script:ChapterList }
-        Mock -ModuleName DlScripts Search-Nyaa { $script:NyaaRows | Select-Object * }
-        Mock -ModuleName DlScripts Get-NyaaFileList { if ($Id -eq '1694456') { $script:NovelFiles } else { $script:MangaFiles } }
-        $script:Started = @{ Job = $null; Torrent = $null }
-        Mock -ModuleName DlScripts Start-DlJob { $script:Started.Job = $Job; 4242 }
-        Mock -ModuleName DlScripts Add-DlTorrent {
-            $script:Started.Torrent = @{ Tool = $Tool; Title = $Title; Uri = $Uri; SavePath = $SavePath; Data = $Data }
-            [pscustomobject]@{ tool = $Tool; status = 'queued'; title = $Title; destination = $SavePath }
-        }
-        function script:Use-MangaSeries { $s = $script:ManhwaSeries | Select-Object *; $s.Type = 'Manga'; $script:Series = $s }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-MangaConfig
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+        Set-Site
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered with a worker, takes the query from position 0 and documents every parameter' {
         $command = InModuleScope DlScripts { Get-DlCommand -Name 'manga' }
@@ -68,13 +85,14 @@ Describe 'Invoke-DlManga' {
             $result.destination | Should -Be (Join-Path (Join-Path $script:Library 'Manhwa') 'Overlord')
             $result.jobId | Should -Match '^[0-9a-f]{12}$'
             $result.message | Should -Be "Check: dl status $($result.jobId)"
-            Should -Invoke -ModuleName DlScripts Search-Nyaa -Times 0 -Exactly
-            $script:Started.Job.id | Should -Be $result.jobId
+            @(Get-Asked 'nyaa\.si').Count | Should -Be 0
+            @(Get-MangaJobs).id | Should -Be $result.jobId
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
         }
 
         It 'saves the job with every chapter listed up front and the series metadata for ComicInfo' {
             $result = Invoke-Manga
-            $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+            $job = Get-MangaJob $result.jobId
             $job.tool | Should -Be 'manga'
             $job.status | Should -Be 'pending'
             $job.progress.unit | Should -Be 'items'
@@ -95,7 +113,7 @@ Describe 'Invoke-DlManga' {
         It 'honours --from and --to and skips specials when a range is given' {
             $result = Invoke-Manga @{ From = 100; To = 318 }
             $result.chapters | Should -Be 3
-            $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+            $job = Get-MangaJob $result.jobId
             @($job.state.items.label) | Should -Be @('Chapter 100.5', 'Chapter 317', 'Chapter 318')
         }
 
@@ -105,7 +123,8 @@ Describe 'Invoke-DlManga' {
             $again.status | Should -Be 'started'
             $again.jobId | Should -Be $first.jobId
             $again.chapters | Should -Be 7
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 1
         }
 
         It 'starts a job for only the chapters no unfinished job has' {
@@ -113,7 +132,7 @@ Describe 'Invoke-DlManga' {
             $second = Invoke-Manga
             $second.jobId | Should -Not -Be $first.jobId
             $second.chapters | Should -Be 4
-            @($script:Started.Job.state.items.label) | Should -Not -Contain 'Chapter 317'
+            @((Get-MangaJob $second.jobId).state.items.label) | Should -Not -Contain 'Chapter 317'
         }
 
         It 'only lists the chapters whose .cbz is not on disk' {
@@ -132,14 +151,14 @@ Describe 'Invoke-DlManga' {
             $result.status | Should -Be 'upToDate'
             $result.title | Should -Be 'Overlord'
             $result.message | Should -BeLike 'Overlord is up to date*'
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 0
         }
 
         It 'returns notFound when the range holds no chapters' {
             $result = Invoke-Manga @{ From = 5000 }
             $result.status | Should -Be 'notFound'
             $result.message | Should -Be 'No chapters on Weeb Central for Overlord in that range.'
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 0
         }
 
         It '--shelf overrides the shelf of the folder and the job' {
@@ -149,70 +168,69 @@ Describe 'Invoke-DlManga' {
         }
 
         It '--chapters takes the chapters of a Manga series that would otherwise be a torrent' {
-            Use-MangaSeries
+            Set-Site -Type 'Manga'
             (Invoke-Manga @{ Chapters = $true }).status | Should -Be 'started'
-            Should -Invoke -ModuleName DlScripts Search-Nyaa -Times 0 -Exactly
+            @(Get-Asked 'nyaa\.si').Count | Should -Be 0
         }
     }
 
     Context 'torrents' {
         It 'queues the best verified torrent of a Manga series in <root>/<Shelf>/<Series>' {
-            Use-MangaSeries
+            Set-Site -Type 'Manga'
             $result = Invoke-Manga
             $result.status | Should -Be 'queued'
             $best = $script:NyaaRows | Where-Object Id -eq '2055077'
-            $script:Started.Torrent.Tool | Should -Be 'manga'
-            $script:Started.Torrent.Title | Should -Be $best.Title
-            $script:Started.Torrent.Uri | Should -Be $best.Magnet
-            $script:Started.Torrent.SavePath | Should -Be (Join-Path (Join-Path $script:Library 'Manga') 'Overlord')
-            $script:Started.Torrent.Data.seeders | Should -Be $best.Seeders
-            $script:Started.Torrent.Data.size | Should -Be $best.Size
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            $result.tool | Should -Be 'manga'
+            $result.title | Should -Be $best.Title
+            $result.destination | Should -Be (Join-Path (Join-Path $script:Library 'Manga') 'Overlord')
+            $result.seeders | Should -Be $best.Seeders
+            $result.size | Should -Be $best.Size
+            $added = @(Get-Added)
+            $added.Count | Should -Be 1
+            $added[0].Contains($best.Magnet) | Should -BeTrue
+            $added[0].Contains($result.destination) | Should -BeTrue
+            @(Get-MangaJobs).Count | Should -Be 0
         }
 
         It 'uses the query as the series folder when Weeb Central has no match' {
-            $script:Found = $false
-            Invoke-Manga @{ Query = 'overlord' } | Out-Null
-            $script:Started.Torrent.SavePath | Should -Be (Join-Path (Join-Path $script:Library 'Manga') 'overlord')
+            Set-Site -Found $false
+            (Invoke-Manga @{ Query = 'overlord' }).destination | Should -BeExactly (Join-Path (Join-Path $script:Library 'Manga') 'overlord')
         }
 
         It 'still finds a torrent when Weeb Central is unreachable' {
-            Mock -ModuleName DlScripts Search-WeebCentral { throw 'offline' }
+            Set-Site -SearchStatus 404
             (Invoke-Manga @{ Query = 'overlord' }).status | Should -Be 'queued'
         }
 
         It '--volumes takes a torrent even for a manhwa' {
             (Invoke-Manga @{ Volumes = $true }).status | Should -Be 'queued'
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 0
         }
 
         It 'falls back to chapters when no torrent has enough seeders' {
-            Use-MangaSeries
-            New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), '{"manga":{"minSeeds":5000}}')
-            InModuleScope DlScripts { Clear-DlConfigCache }
+            Set-Site -Type 'Manga'
+            Set-MangaConfig -Manga @{ minSeeds = 5000 }
             (Invoke-Manga).status | Should -Be 'started'
         }
     }
 
     Context 'nothing to download' {
         It 'returns notFound when neither source has the title' {
-            $script:Found = $false
-            Mock -ModuleName DlScripts Search-Nyaa { @() }
+            Set-Site -Found $false -Nyaa '<table></table>'
             $result = Invoke-Manga @{ Query = 'zzqx' }
             $result.status | Should -Be 'notFound'
             $result.message | Should -Be 'Nothing found for zzqx on Weeb Central or nyaa.si.'
         }
 
         It 'returns notFound for --chapters without a Weeb Central match' {
-            $script:Found = $false
+            Set-Site -Found $false
             $result = Invoke-Manga @{ Query = 'overlord'; Chapters = $true }
             $result.status | Should -Be 'notFound'
             $result.message | Should -BeLike 'Chapters need a Weeb Central match*'
         }
 
         It 'returns notFound for --volumes without a usable torrent' {
-            Mock -ModuleName DlScripts Get-NyaaFileList { $script:NovelFiles }
+            Set-Site -View 'view-novel.html'
             $result = Invoke-Manga @{ Volumes = $true }
             $result.status | Should -Be 'notFound'
             $result.message | Should -BeLike 'No usable nyaa.si torrent*'
@@ -227,9 +245,9 @@ Describe 'Invoke-DlManga' {
         }
 
         It 'refuses a dead drive before searching' {
-            Mock -ModuleName DlScripts Resolve-DlDestination { throw "Destination drive 'Q:\' is not connected" }
-            { Invoke-Manga } | Should -Throw '*not connected*'
-            Should -Invoke -ModuleName DlScripts Search-WeebCentral -Times 0 -Exactly
+            $letter = [char[]]'QRSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
+            { Invoke-Manga @{ Dest = "${letter}:\Manga" } } | Should -Throw '*not connected*'
+            @($script:Http.GetRequests()).Count | Should -Be 0
         }
     }
 
@@ -259,12 +277,12 @@ Describe 'Invoke-DlManga' {
             $result.items[2].files | Should -Be 'rejected: not comic files'
             $result.items[5].files | Should -Be 'not checked'
             $result.message | Should -Be '6 option(s). Download one with: dl manga "overlord" --pick <n>'
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
-            Should -Invoke -ModuleName DlScripts Add-DlTorrent -Times 0 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 0
+            @(Get-Added).Count | Should -Be 0
         }
 
         It '--list marks the torrent the tool would take for a Manga series' {
-            Use-MangaSeries
+            Set-Site -Type 'Manga'
             $result = Invoke-Manga @{ List = $true }
             $result.items[0].picked | Should -BeFalse
             $result.items[1].picked | Should -BeTrue
@@ -272,7 +290,7 @@ Describe 'Invoke-DlManga' {
         }
 
         It '--list without a Weeb Central match lists only the torrents' {
-            $script:Found = $false
+            Set-Site -Found $false
             $result = Invoke-Manga @{ Query = 'overlord'; List = $true }
             @($result.items).Count | Should -Be 5
             $result.items[0].kind | Should -Be 'torrent'
@@ -280,8 +298,7 @@ Describe 'Invoke-DlManga' {
         }
 
         It '--list returns notFound when there is nothing to list' {
-            $script:Found = $false
-            Mock -ModuleName DlScripts Search-Nyaa { @() }
+            Set-Site -Found $false -Nyaa '<table></table>'
             (Invoke-Manga @{ Query = 'zzqx'; List = $true }).status | Should -Be 'notFound'
         }
 
@@ -294,14 +311,13 @@ Describe 'Invoke-DlManga' {
         It '--pick n downloads that torrent, even when it is not the default and not verified' {
             $result = Invoke-Manga @{ Pick = 3 }
             $result.status | Should -Be 'queued'
-            $script:Started.Torrent.Title | Should -Be ($script:NyaaRows | Where-Object Id -eq '1694456').Title
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            $result.title | Should -Be ($script:NyaaRows | Where-Object Id -eq '1694456').Title
+            @(Get-MangaJobs).Count | Should -Be 0
         }
 
         It '--pick numbers the torrents from 1 when there is no chapters option' {
-            $script:Found = $false
-            Invoke-Manga @{ Query = 'overlord'; Pick = 1 } | Out-Null
-            $script:Started.Torrent.Title | Should -Be ($script:NyaaRows | Where-Object Id -eq '2055077').Title
+            Set-Site -Found $false
+            (Invoke-Manga @{ Query = 'overlord'; Pick = 1 }).title | Should -Be ($script:NyaaRows | Where-Object Id -eq '2055077').Title
         }
 
         It '--pick keeps the chapter range' {
@@ -309,13 +325,11 @@ Describe 'Invoke-DlManga' {
         }
 
         It '--list shows at most the ten best torrents, and --pick numbers the same list' {
-            $script:Many = 1..15 | ForEach-Object { [pscustomobject]@{ Id = "$_"; Title = "Overlord v$_"; Url = "https://nyaa.si/view/$_"; Magnet = "magnet:?n=$_"; Size = '1 MiB'; Seeders = (100 - $_); Leechers = 0 } }
-            Mock -ModuleName DlScripts Search-Nyaa { $script:Many }
+            Set-Site -Nyaa (New-NyaaPage -Count 15)
             $result = Invoke-Manga @{ List = $true }
             @($result.items).Count | Should -Be 11
             $result.items[10].title | Should -Be 'Overlord v10'
-            Invoke-Manga @{ Pick = 11 } | Out-Null
-            $script:Started.Torrent.Title | Should -Be 'Overlord v10'
+            (Invoke-Manga @{ Pick = 11 }).title | Should -Be 'Overlord v10'
             { Invoke-Manga @{ Pick = 12 } } | Should -Throw '*between 1 and 11*'
         }
 
@@ -325,8 +339,8 @@ Describe 'Invoke-DlManga' {
                 $failure.Message | Should -BeLike '--pick must be between 1 and 6*'
                 InModuleScope DlScripts -Parameters @{ Failure = $failure } { Test-DlUsageError -Exception $Failure } | Should -BeTrue
             }
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
-            Should -Invoke -ModuleName DlScripts Add-DlTorrent -Times 0 -Exactly
+            @(Get-MangaJobs).Count | Should -Be 0
+            @(Get-Added).Count | Should -Be 0
         }
     }
 }
