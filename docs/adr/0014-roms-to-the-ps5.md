@@ -25,6 +25,6 @@ need to carry the data.
 ## Consequences
 
 - A PS5 job's `destination` is a label (`PS5 home screen`, `PS5 switch`), not a folder. Code that handles rom jobs
-  checks `state.kind` before using it as a path.
+  asks `Test-RomLocalJob` (the kind's `Local` in `Tools/Rom/RomJob.ps1`) before using it as a path.
 - The job needs the console on to progress. While it is off the worker waits.
 - There is no Steam step, installed-game check or ROM library for these jobs.
