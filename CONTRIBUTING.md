@@ -86,9 +86,12 @@ the code you changed, one file at a time:
 .\tests\Invoke-Tests.ps1 -Path tests\Architecture.Tests.ps1          # layers, ASCII, CRLF, top-level statements
 ```
 
-The offline suites mock the network (a fake HTTP handler, trimmed captures of real pages in
-`tests/fixtures/`) and run everything else for real against temp folders. Add cases when you touch URL
-building, parsing or selection. The `Live` suites catch a site changing underneath us (a renamed category,
+A test runs the real code, against temp folders. It may mock only what `tests/EdgeFunctions.psd1` lists
+and commands from outside the module; `tests/Architecture.Tests.ps1` enforces this. HTTP goes through
+`Use-DlFakeHttp` (trimmed captures of real pages are in `tests/fixtures/`). The network, detached
+processes and Telegram are blocked in tests unless faked. Destinations must point into the test root.
+
+Add cases when you touch URL building, parsing or selection. The `Live` suites catch a site changing underneath us (a renamed category,
 a filter that stops matching, a login appearing); run one whenever its tool starts finding nothing.
 
 Before opening a PR:
