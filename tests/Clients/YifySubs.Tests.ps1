@@ -6,56 +6,61 @@ BeforeAll {
 
 Describe 'Get-YifySubsCandidate' {
     BeforeEach {
-        $script:Calls = @()
-        $script:Page = Get-DlFixture -Area yifysubs -Name 'movie-page.html' -Raw
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Calls += $Uri; $script:Page }
+        $script:Http = Use-DlFakeHttp
+        $script:Page = New-DlFakeResponse -Text (Get-DlFixture -Area yifysubs -Name 'movie-page.html' -Raw)
+        Mock -ModuleName DlScripts Wait-DlDelay { }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'keeps only the wanted language and names the best-matching release' {
+        $script:Http.AddRoute('.', $script:Page)
         $found = @(InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId 'tt14308636' -VideoName 'Spirited.2022.1080p.WEBRip.x264-RARBG' })
         $found.Count | Should -Be 1
         $found[0].Url | Should -Be 'https://subtitles.yts-subs.com/subtitles/spirited-2022-english-yify-461113.zip'
         $found[0].Source | Should -Be 'yify'
         $found[0].Name | Should -Be 'Spirited.2022.1080p.WEBRip.x264-RARBG'
-        $script:Calls | Should -Be @('https://yts-subs.com/movie-imdb/tt14308636')
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://yts-subs.com/movie-imdb/tt14308636')
     }
 
     It 'pads a short IMDb id to seven digits' {
-        $script:Page = ''
+        $script:Http.AddRoute('.', (New-DlFakeResponse))
         @(InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '95705' -VideoName 'x' }).Count | Should -Be 0
-        $script:Calls | Should -Be @('https://yts-subs.com/movie-imdb/tt0095705')
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://yts-subs.com/movie-imdb/tt0095705')
     }
 
     It 'uses the base and download URLs it is given' {
+        $script:Http.AddRoute('.', $script:Page)
         $found = @(InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '1' -VideoName 'Spirited' -BaseUrl 'https://mirror.test/' -DownloadUrl 'https://files.test/z/' })
-        $script:Calls | Should -Be @('https://mirror.test/movie-imdb/tt0000001')
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://mirror.test/movie-imdb/tt0000001')
         $found[0].Url | Should -Be 'https://files.test/z/spirited-2022-english-yify-461113.zip'
     }
 
     It 'gives no candidates when the site has no such film' {
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $failure = New-Object System.Net.Http.HttpRequestException 'GET x returned 404 Not Found'
-            $failure.Data['StatusCode'] = 404
-            throw $failure
-        }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Status 404 -Text 'x'))
         @(InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '1' -VideoName 'x' }).Count | Should -Be 0
     }
 
     It 'lets other site failures through' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw (New-Object System.Net.Http.HttpRequestException 'down') }
-        { InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '1' -VideoName 'x' } } | Should -Throw 'down'
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
+        { InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '1' -VideoName 'x' } } | Should -Throw '*injected network failure*'
     }
 
     It 'gives none for a language it cannot name' {
         @(InModuleScope DlScripts { Get-YifySubsCandidate -ImdbId '1' -VideoName 'x' -Language 'zzz' }).Count | Should -Be 0
-        $script:Calls.Count | Should -Be 0
+        @($script:Http.GetRequests()).Count | Should -Be 0
     }
 }
 
 Describe 'Get-YifySubsBytes' {
     BeforeEach {
         $script:Candidate = [pscustomobject]@{ Url = 'https://subtitles.yts-subs.com/subtitles/a.zip' }
+        $script:Http = Use-DlFakeHttp
+        function script:Set-Download {
+            param([byte[]]$Bytes)
+            $script:Http.AddRoute('^GET https://subtitles\.yts-subs\.com/subtitles/a\.zip\n', (New-DlFakeResponse -Bytes $Bytes))
+        }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'returns the bytes of the largest srt inside the zip' {
         $stream = New-Object System.IO.MemoryStream
@@ -66,14 +71,13 @@ Describe 'Get-YifySubsBytes' {
             $writer.Dispose()
         }
         $zip.Dispose()
-        $script:Zip = $stream.ToArray()
-        Mock -ModuleName DlScripts Invoke-DlHttp { , $script:Zip }
+        Set-Download $stream.ToArray()
         $bytes = InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-YifySubsBytes -Candidate $Candidate }
         [System.Text.Encoding]::UTF8.GetString($bytes) | Should -Be 'Hello there, this one is longer'
     }
 
     It 'throws when the answer is not a zip' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { , [System.Text.Encoding]::UTF8.GetBytes('<html>nope</html>') }
+        Set-Download ([System.Text.Encoding]::UTF8.GetBytes('<html>nope</html>'))
         { InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-YifySubsBytes -Candidate $Candidate } } | Should -Throw '*no subtitle archive*'
     }
 
@@ -84,8 +88,7 @@ Describe 'Get-YifySubsBytes' {
         $writer.Write('x')
         $writer.Dispose()
         $zip.Dispose()
-        $script:Zip = $stream.ToArray()
-        Mock -ModuleName DlScripts Invoke-DlHttp { , $script:Zip }
+        Set-Download $stream.ToArray()
         { InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-YifySubsBytes -Candidate $Candidate } } | Should -Throw '*no subtitle archive*'
     }
 }
