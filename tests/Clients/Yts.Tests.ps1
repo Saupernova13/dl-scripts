@@ -63,18 +63,21 @@ Describe 'ConvertFrom-YtsJson' {
 }
 
 Describe 'Search-Yts' {
+    BeforeEach { $script:Http = Use-DlFakeHttp }
+    AfterEach { Reset-DlFakeHttp }
+
     It 'asks the given base URL for the query encoded, sorted by seeds, limited to 50' {
-        $script:Asked = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked += $Uri; Get-DlFixture -Area yts -Name 'search-batman.json' -Raw }
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $sent = [regex]::Escape('GET https://yts.example/api/v2/list_movies.json?query_term=Batman+%26+co&sort_by=seeds&limit=50') + '\n'
+        $script:Http.AddRoute($sent, (New-DlFakeResponse -Text (Get-DlFixture -Area yts -Name 'search-batman.json' -Raw)))
         $movies = @(InModuleScope DlScripts { Search-Yts -Query 'Batman & co' -BaseUrl 'https://yts.example/' })
-        $script:Asked | Should -Be @('https://yts.example/api/v2/list_movies.json?query_term=Batman+%26+co&sort_by=seeds&limit=50')
+        @($script:Http.GetRequests()).Count | Should -Be 1
         $movies.Count | Should -Be 4
     }
 
     It 'defaults to yts.bz' {
-        $script:Asked = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked += $Uri; Get-DlFixture -Area yts -Name 'search-empty.json' -Raw }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Text (Get-DlFixture -Area yts -Name 'search-empty.json' -Raw)))
         @(InModuleScope DlScripts { Search-Yts -Query 'x' }).Count | Should -Be 0
-        $script:Asked[0] | Should -BeLike 'https://yts.bz/api/v2/list_movies.json?*'
+        $script:Http.GetRequests()[0].Uri | Should -BeLike 'https://yts.bz/api/v2/list_movies.json?*'
     }
 }
