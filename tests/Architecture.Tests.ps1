@@ -1,7 +1,8 @@
 # Enforces docs/architecture.md: the layer rule, files that only define things, and text format.
-# It parses the source with the PowerShell AST and never imports the module.
+# It parses the source and the tests with the PowerShell AST and never imports the module.
 
 BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot 'TestHelpers.psm1') -Force
     $sourceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/DlScripts'
     $script:LayerNames = @('Core', 'Clients', 'Tools', 'Cli')
     $script:ClientForbidden = @('Get-DlConfig*', '*-DlJob*', 'Resolve-DlDestination')
@@ -109,6 +110,12 @@ Describe 'Architecture' {
             }
         }
         $violations | Should -BeNullOrEmpty
+    }
+
+    It 'has no test that mocks an internal function' {
+        $tests = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' -Recurse -File).FullName
+        $violations = @(Get-DlTestMockViolation -Path $tests | ForEach-Object { '{0}:{1} mocks {2}' -f $_.File, $_.Line, $_.Command })
+        $violations | Should -BeNullOrEmpty -Because "only tests/EdgeFunctions.psd1 and commands from outside the module may be mocked: $($violations -join '; ')"
     }
 
     It 'keeps every source file ASCII with CRLF line endings' {
