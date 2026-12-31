@@ -13,12 +13,6 @@ BeforeAll {
         foreach ($key in $Over.Keys) { $row[$key] = $Over[$key] }
         [pscustomobject]$row
     }
-    function script:New-HttpError {
-        param([int]$Status)
-        $failure = New-Object System.Net.Http.HttpRequestException 'GET x returned an error'
-        $failure.Data['StatusCode'] = $Status
-        $failure
-    }
 }
 
 Describe 'Get-OpenSubtitlesHash' {
@@ -53,24 +47,29 @@ Describe 'Get-OpenSubtitlesTitleYear' {
 Describe 'Search-OpenSubtitles' {
     BeforeEach {
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        $script:Calls = @()
-        $script:Answer = Get-DlFixture -Area opensubtitles -Name 'search-imdb.json' -Raw | ConvertFrom-Json
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Calls += , @{ Uri = $Uri; Headers = $Headers; As = $As }; $script:Answer }
+        $script:Http = Use-DlFakeHttp
+        function script:Set-Answer {
+            param([string]$Text = (Get-DlFixture -Area opensubtitles -Name 'search-imdb.json' -Raw), [string]$Route = '.')
+            $script:Http.AddRoute($Route, (New-DlFakeResponse -Text $Text))
+        }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'orders the segments alphabetically, lowercases them and sends the open-API user agent' {
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        Set-Answer -Route ([regex]::Escape('GET https://rest.opensubtitles.org/search/imdbid-95705/query-the%20naked%20gun/sublanguageid-eng') + '\n')
         InModuleScope DlScripts { Search-OpenSubtitles -Segment @{ sublanguageid = 'eng'; query = 'The Naked Gun'; imdbid = '95705' } | Out-Null }
-        $script:Calls[0].Uri | Should -Be 'https://rest.opensubtitles.org/search/imdbid-95705/query-the%20naked%20gun/sublanguageid-eng'
-        $script:Calls[0].Headers['User-Agent'] | Should -Be 'TemporaryUserAgent'
-        $script:Calls[0].As | Should -Be 'Json'
+        $script:Http.GetRequests()[0].Headers['User-Agent'] | Should -Be 'TemporaryUserAgent'
     }
 
     It 'uses the base URL it is given' {
+        Set-Answer
         InModuleScope DlScripts { Search-OpenSubtitles -Segment @{ imdbid = '1' } -BaseUrl 'https://mirror.test/' | Out-Null }
-        $script:Calls[0].Uri | Should -Be 'https://mirror.test/search/imdbid-1'
+        $script:Http.GetRequests()[0].Uri | Should -Be 'https://mirror.test/search/imdbid-1'
     }
 
     It 'returns every row with all fields as strings' {
+        Set-Answer
         $rows = @(InModuleScope DlScripts { Search-OpenSubtitles -Segment @{ imdbid = '95705' } })
         $rows.Count | Should -Be 2
         $rows[0].IDSubtitleFile | Should -Be '1951001'
@@ -79,28 +78,33 @@ Describe 'Search-OpenSubtitles' {
     }
 
     It 'treats the one empty object of an empty answer as no rows' {
-        $script:Answer = Get-DlFixture -Area opensubtitles -Name 'search-empty.json' -Raw | ConvertFrom-Json
+        Set-Answer -Text (Get-DlFixture -Area opensubtitles -Name 'search-empty.json' -Raw)
         @(InModuleScope DlScripts { Search-OpenSubtitles -Segment @{ imdbid = '1' } }).Count | Should -Be 0
     }
 
     It 'fills a field the API leaves out with an empty string' {
-        $script:Answer = [pscustomobject]@{ IDSubtitleFile = '9' }
+        Set-Answer -Text '[{"IDSubtitleFile":"9"}]'
         $rows = @(InModuleScope DlScripts { Search-OpenSubtitles -Segment @{ imdbid = '1' } })
         $rows[0].SubFormat | Should -Be ''
     }
 }
 
 Describe 'Find-OpenSubtitlesImdbId' {
+    BeforeEach {
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        $script:Http = Use-DlFakeHttp
+    }
+    AfterEach { Reset-DlFakeHttp }
+
     It 'rejects a film of the right year with another title' {
-        Mock -ModuleName DlScripts Search-OpenSubtitles { New-Row @{ MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' } }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Json @(New-Row @{ MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' })))
         InModuleScope DlScripts { Find-OpenSubtitlesImdbId -Title '3 Little Pigs' -Year 1999 } | Should -BeNullOrEmpty
     }
 
     It 'returns the id of the exact title' {
-        Mock -ModuleName DlScripts Search-OpenSubtitles {
-            New-Row @{ MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' }
-            New-Row @{ MovieName = 'Three Kings'; MovieYear = '1999'; IDMovieImdb = '120188' }
-        }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Json @(
+                    (New-Row @{ MovieName = 'Stuart Little'; MovieYear = '1999'; IDMovieImdb = '164912' }),
+                    (New-Row @{ MovieName = 'Three Kings'; MovieYear = '1999'; IDMovieImdb = '120188' }))))
         InModuleScope DlScripts { Find-OpenSubtitlesImdbId -Title 'Three Kings' -Year 1999 } | Should -Be '120188'
     }
 }
@@ -143,38 +147,46 @@ Describe 'Find-OpenSubtitles' {
         New-Item -ItemType Directory -Path $folder | Out-Null
         $script:Video = Join-Path $folder 'Film.1988.mkv'
         [System.IO.File]::WriteAllBytes($script:Video, [byte[]](1..200))
-        $script:Segments = @()
-        Mock -ModuleName DlScripts Search-OpenSubtitles {
-            $script:Segments += , $Segment
-            if ($Segment.ContainsKey('moviehash')) { return }
-            New-Row @{ IDSubtitleFile = 'a'; MatchedBy = 'imdbid' }
-        }
-        Mock -ModuleName DlScripts Find-OpenSubtitlesImdbId { '95705' }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('moviehash-', (New-DlFakeResponse -Text '[]'))
+        $script:Http.AddRoute('query-film/', (New-DlFakeResponse -Json @(New-Row)))
+        $script:Http.AddRoute('imdbid-95705/', (New-DlFakeResponse -Json @(New-Row @{ IDSubtitleFile = 'a' })))
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'hashes the file, finds the IMDb id from the folder name, then searches by it' {
         $found = InModuleScope DlScripts -Parameters @{ Path = $script:Video } { Find-OpenSubtitles -Path $Path -Duration 5100 }
         $found.ImdbId | Should -Be '95705'
         $found.Year | Should -Be 1988
         @($found.Candidates).Count | Should -Be 1
-        $script:Segments[0].ContainsKey('moviehash') | Should -BeTrue
-        $script:Segments[1].imdbid | Should -Be '95705'
-        Should -Invoke -ModuleName DlScripts Find-OpenSubtitlesImdbId -Times 1 -Exactly -ParameterFilter { $Title -eq 'Film' -and $Year -eq 1988 }
+        $asked = @($script:Http.GetRequests()).Uri
+        $asked.Count | Should -Be 3
+        $asked[0] | Should -BeLike '*/moviebytesize-200/moviehash-*'
+        $asked[1] | Should -BeLike '*/query-film/*'
+        $asked[2] | Should -BeLike '*/imdbid-95705/*'
     }
 
     It 'takes the IMDb id it is given without a title search' {
         InModuleScope DlScripts -Parameters @{ Path = $script:Video } { Find-OpenSubtitles -Path $Path -ImdbId 'tt0095705' } | Out-Null
-        $script:Segments[1].imdbid | Should -Be '95705'
-        Should -Invoke -ModuleName DlScripts Find-OpenSubtitlesImdbId -Times 0 -Exactly
+        $asked = @($script:Http.GetRequests()).Uri
+        $asked.Count | Should -Be 2
+        $asked[1] | Should -BeLike '*/imdbid-95705/*'
     }
 }
 
 Describe 'Get-OpenSubtitlesBytes' {
     BeforeEach {
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        $script:Candidate = [pscustomobject]@{ Url = 'https://example.invalid/1.gz' }
+        $script:Http = Use-DlFakeHttp
+        function script:Get-Subtitle {
+            InModuleScope DlScripts { Get-OpenSubtitlesBytes -Candidate ([pscustomobject]@{ Url = 'https://example.invalid/1.gz' }) }
+        }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'unzips the gzipped subtitle' {
         $stream = New-Object System.IO.MemoryStream
@@ -182,27 +194,22 @@ Describe 'Get-OpenSubtitlesBytes' {
         $text = [System.Text.Encoding]::UTF8.GetBytes('Hello subtitle')
         $gzip.Write($text, 0, $text.Length)
         $gzip.Dispose()
-        $script:Packed = $stream.ToArray()
-        Mock -ModuleName DlScripts Invoke-DlHttp { , $script:Packed }
-        $bytes = InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-OpenSubtitlesBytes -Candidate $Candidate }
-        [System.Text.Encoding]::UTF8.GetString($bytes) | Should -Be 'Hello subtitle'
+        $script:Http.AddRoute('^GET https://example\.invalid/1\.gz\n', (New-DlFakeResponse -Bytes $stream.ToArray()))
+        [System.Text.Encoding]::UTF8.GetString((Get-Subtitle)) | Should -Be 'Hello subtitle'
     }
 
     It 'reports an HTTP error answer as a refusal, so the run can stop asking' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw (New-HttpError -Status 404) }
-        { InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-OpenSubtitlesBytes -Candidate $Candidate } } |
-            Should -Throw '*refused the download: HTTP 404*'
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Status 404 -Text 'x'))
+        { Get-Subtitle } | Should -Throw '*refused the download: HTTP 404*'
     }
 
     It 'reports a plain-text answer as a refusal' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { , [System.Text.Encoding]::UTF8.GetBytes('Daily download limit reached') }
-        { InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-OpenSubtitlesBytes -Candidate $Candidate } } |
-            Should -Throw '*refused the download: Daily download limit reached*'
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Text 'Daily download limit reached'))
+        { Get-Subtitle } | Should -Throw '*refused the download: Daily download limit reached*'
     }
 
     It 'passes a network failure through unchanged' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw (New-Object System.Net.Http.HttpRequestException 'timed out') }
-        { InModuleScope DlScripts -Parameters @{ Candidate = $script:Candidate } { Get-OpenSubtitlesBytes -Candidate $Candidate } } |
-            Should -Throw 'timed out'
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
+        { Get-Subtitle } | Should -Throw 'injected network failure'
     }
 }
