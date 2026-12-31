@@ -1,44 +1,92 @@
 # Tests for the rom command (Rom.ps1, RomSources.ps1), the Telegram hand-off (RomTelegram.ps1), the telegram command
-# (RomTelegramLogin.ps1) and the rom cleaner (RomClean.ps1). Every source, qBittorrent and the Telegram client are
-# mocked; the real session file is never touched (a temp data root, and the client is mocked besides).
+# (RomTelegramLogin.ps1) and the rom cleaner (RomClean.ps1). Everything inside the module runs: The Repo and
+# qBittorrent are fake HTTP, the bot and the account are a fake Telegram server, and no worker process starts.
+# Each test has its own root for the config, the credential, the session, the jobs and the ROM library.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Mock -ModuleName DlScripts Write-DlLog { }
-    $script:Root = New-DlTestRoot
-    $global:RomLib = Join-Path $script:Root 'roms'
-    New-Item -ItemType Directory -Path $global:RomLib -Force | Out-Null
 
-    function New-Opt {
-        param([string]$Source = 'rgt', [string]$Title = 'Game (USA)', [bool]$Picked = $false, $Raw = ([pscustomobject]@{ Platform = 'ps2-iso' }))
-        [pscustomobject]@{ index = 0; source = $Source; title = $Title; detail = 'd'; picked = $Picked; Raw = $Raw }
+    function Set-RomConfig {
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' }; destinations = @{ rom = $global:RomLib }
+            rom = @{ telegramMinSendGapSec = 0; telegramMaxPages = 2; ps2TorrentEnabled = $false } }
+        InModuleScope DlScripts { Get-RomRoot } | Should -BeLike "$($script:Root)*"
+    }
+
+    function Set-TgLogin {
+        InModuleScope DlScripts {
+            Set-DlCredential -Name telegram -UserName '123' -Secret (ConvertTo-SecureString 'hash' -AsPlainText -Force)
+        }
+    }
+
+    function Set-TgSessionValue {
+        param([hashtable]$Value)
+        InModuleScope DlScripts -Parameters @{ Value = $Value } {
+            param($Value)
+            $session = Get-TgSession
+            foreach ($key in $Value.Keys) { $session[$key] = $Value[$key] }
+            Save-TgSession
+        }
+    }
+
+    # The Repo's search answers with these result cards; every game page is the fixture, with one download link.
+    function Set-Repo {
+        param([string[]]$Title = @(), [int]$Status = 200)
+        $cards = foreach ($name in $Title) {
+            $url = "https://retrogametalk.com/repo/ps2-iso/$(($name -replace '\W+', '-').ToLowerInvariant())/"
+            "<div class=`"game-container`"><a class=`"cover-link`" href=`"$url`"></a><div class=`"game-title`">$name</div></div>"
+        }
+        $repo = New-DlFakeHandler
+        $repo.AddRoute('\?s=', (New-DlFakeResponse -Status $Status -Text "<div class=`"games-loop`">$($cards -join '')</div>"))
+        $repo.AddRoute('ajax\.php', (New-DlFakeResponse -Text '<a href="https://dl.test/game">Game (USA).zip</a>'))
+        $repo.AddRoute('.', (New-DlFakeResponse -Text (Get-DlFixture -Area rom -Name 'game-page.html' -Raw)))
+        $global:RomRepo = $repo
+    }
+
+    # The bot answers a query with these "Title [size]" entries.
+    function Set-Bot {
+        param([string[]]$Title)
+        $entries = for ($i = 0; $i -lt $Title.Count; $i++) { "$($Title[$i]) [1 GB]`n/download$($i + 1) /cover$($i + 1)" }
+        $global:RomReply = "Found torrents: $($Title.Count)`n`n$($entries -join "`n`n")"
     }
 
     function Start-It {
         InModuleScope DlScripts -Parameters @{ R = $script:Result; Q = $script:Request; P = $script:Plan } {
             param($R, $Q, $P)
             $Q | Add-Member -NotePropertyName Plan -NotePropertyValue $P -Force
-            & (Get-RomSource -Name telegram).Start ([pscustomobject]@{ Raw = $R }) $Q @{ Peer = 1; Family = 'f' }
+            $context = @{ Peer = @{ _ = 'inputPeerUser'; user_id = [long]5; access_hash = [long]6 }; Family = (Get-NswtlBotFamily) }
+            & (Get-RomSource -Name telegram).Start ([pscustomobject]@{ Raw = $R }) $Q $context
         }
     }
+
+    function Get-RomJobs { InModuleScope DlScripts { @(Get-DlJobList) } }
 }
 
 AfterAll {
-    Remove-Variable RomLib, RomStarted, RomCalls, RomCovered -Scope Global -ErrorAction SilentlyContinue
-    Remove-DlTestRoot $script:Root
+    Remove-Variable RomLib, RomRepo, RomReply, RomPressed, TorrentBytes -Scope Global -ErrorAction SilentlyContinue
 }
 
 Describe 'dl rom' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-RomRoot { $global:RomLib }
-        $global:RomCalls = @()
-        Mock -ModuleName DlScripts Start-RomOption {
-            $global:RomCalls += $Option.title
-            [pscustomobject]@{ id = 'job1'; title = $Option.title; destination = 'D'; state = [pscustomobject]@{ kind = $Option.source; platform = 'ps2' } }
-        }
+        $script:Root = New-DlTestRoot
+        $global:RomLib = Join-Path $script:Root 'roms'
+        New-Item -ItemType Directory -Path $global:RomLib -Force | Out-Null
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true; Set-TgDataDir; Reset-RgtSession }
+        Set-RomConfig
+        Set-TgLogin
+        Set-TgSessionValue @{ userId = 7 }
+        Set-Repo
+        Set-Bot
+        Mock -ModuleName DlScripts New-DlHttpClientHandler { $global:RomRepo }
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Invoke-TgRpc { Get-DlFakeTgAnswer -Query $Query -Reply $global:RomReply }
+    }
+    AfterEach {
+        InModuleScope DlScripts { Reset-RgtSession; Set-TgDataDir }
+        Remove-DlTestRoot $script:Root
     }
 
     It 'is registered with a worker' {
@@ -48,7 +96,7 @@ Describe 'dl rom' {
     }
 
     It 'tries the four sources in order for <Slug> on auto with a fallback' -TestCases @(
-        @{ Slug = 'ps2-iso'; Want = @('rgt', 'ps2torrent', 'telegram') }
+        @{ Slug = 'ps2-iso'; Want = @('rgt', 'telegram') }
         @{ Slug = 'wii-iso'; Want = @('rgt', 'wiiarchive', 'telegram') }
     ) {
         InModuleScope DlScripts -Parameters @{ Slug = $Slug; Want = $Want } {
@@ -59,68 +107,78 @@ Describe 'dl rom' {
     }
 
     It 'accepts the <Alias> platform alias' -TestCases @(@{ Alias = 'nsw' }, @{ Alias = 'ns' }, @{ Alias = 'x360' }) {
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'T')) } }
+        Set-Bot 'T'
         (InModuleScope DlScripts -Parameters @{ Alias = $Alias } { Invoke-DlRom -Query 'x' -Platform $Alias -List }).status | Should -Be 'listed'
     }
 
     It 'starts the default option and reports the job id' {
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'Other'), (New-Opt -Title 'Wanted (USA)' -Picked $true)) } }
+        Set-Repo -Title 'Other', 'Wanted (USA)'
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted' -Platform ps2 }
         $result.status | Should -Be 'started'
-        $result.jobId | Should -Be 'job1'
-        $global:RomCalls | Should -Be @('Wanted (USA)')
+        $job = @(Get-RomJobs)
+        $job.Count | Should -Be 1
+        $result.jobId | Should -Be $job[0].id
+        $job[0].title | Should -Be 'Wanted (USA)'
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
     }
 
     It 'lists numbered options and starts nothing with --list' {
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
+        Set-Repo -Title 'A', 'B'
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -List }
         $result.status | Should -Be 'listed'
         @($result.items).Count | Should -Be 2
         $result.items[1].index | Should -Be 2
         $result.items[1].label | Should -BeLike '[[]2] B | *'
-        $global:RomCalls.Count | Should -Be 0
+        @(Get-RomJobs).Count | Should -Be 0
         $result.message | Should -BeLike '*dl rom "x" --platform ps2 --pick <n>'
         (InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Region japan -Source rgt -List }).message |
             Should -BeLike '*dl rom "x" --platform ps2 --region japan --source rgt --pick <n>'
     }
 
     It 'takes the numbered option with --pick and rejects a number out of range' {
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'A'), (New-Opt -Title 'B')) } }
+        Set-Repo -Title 'A', 'B'
         (InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Pick 2 }).status | Should -Be 'started'
-        $global:RomCalls | Should -Be @('B')
+        @(Get-RomJobs | ForEach-Object { $_.title }) | Should -Be @('B')
         { InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Pick 3 } } | Should -Throw '*--pick must be between 1 and 2*'
     }
 
     It 'falls through to the next source when the first has nothing' {
-        Mock -ModuleName DlScripts Get-RomSourceOption { if ($Source.Name -eq 'rgt') { @{ Name = 'rgt'; Context = $null; Error = 'down'; Options = @() } } else { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'T' -Picked $true)) } } }
-        $result = InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform switch -Source auto }
+        Set-Repo -Status 403
+        Set-Bot 'Wanted Game'
+        $global:TorrentBytes = InModuleScope DlScripts { , (ConvertTo-DlBencode -Value @{ info = @{ name = 'w'; length = 1 } }) }
+        Mock -ModuleName DlScripts Invoke-TgRpc { Get-DlFakeTgAnswer -Query $Query -Reply $global:RomReply -File $global:TorrentBytes }
+        $script:Http = Use-DlFakeHttp
+        Add-DlFakeQBittorrent -Handler $script:Http
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = 'x' }
+        $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted game' -Platform ps2 }
         $result.status | Should -Be 'started'
+        @(Get-RomJobs)[0].state.kind | Should -Be 'telegram'
+        Reset-DlFakeHttp
     }
 
     It 'reports notFound with the last failure when no source has anything' {
-        Mock -ModuleName DlScripts Search-RetroGameTalk { throw 'The Repo asks for a login' }
+        Set-Repo -Status 403
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'zzz' -Platform ps2 -Source rgt }
         $result.status | Should -Be 'notFound'
-        $reason = InModuleScope DlScripts { (Get-RomFailureReason -Message 'The Repo asks for a login').Text }
-        $result.message | Should -BeExactly "Nothing found for zzz. Last error: $reason"
+        $result.message | Should -BeExactly 'Nothing found for zzz. Last error: RetroGameTalk refused the request (403) - the site may have started gating The Repo.'
     }
 
     It 'reports a Telegram list with no confident match as notFound, never guessing' {
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'telegram'; Context = @{}; Error = ''; Options = @((New-Opt -Source telegram -Title 'Unrelated')) } }
+        Set-Bot 'Unrelated'
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'zzz' -Platform switch -Source telegram }
         $result.status | Should -Be 'notFound'
         $result.message | Should -Match '--pick'
-        $global:RomCalls.Count | Should -Be 0
+        @(Get-RomJobs).Count | Should -Be 0
     }
 
     It 'reports upToDate when the game is already in the console folder' {
         $folder = Join-Path $global:RomLib 'ps2'
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $folder 'Wanted Game.iso') -Value 'x'
-        Mock -ModuleName DlScripts Get-RomSourceOption { @{ Name = 'rgt'; Context = $null; Error = ''; Options = @((New-Opt -Title 'Wanted Game (USA)' -Picked $true -Raw ([pscustomobject]@{ Platform = 'ps2-iso' }))) } }
+        Set-Repo -Title 'Wanted Game (USA)'
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'wanted game' -Platform ps2 }
         $result.status | Should -Be 'upToDate'
-        $global:RomCalls.Count | Should -Be 0
+        @(Get-RomJobs).Count | Should -Be 0
     }
 
     It 'refuses --source telegram without a platform as a usage error' {
@@ -131,7 +189,15 @@ Describe 'dl rom' {
 Describe 'dl rom --to ps5' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+        $script:Root = New-DlTestRoot
+        $global:RomLib = Join-Path $script:Root 'roms'
+        New-Item -ItemType Directory -Path $global:RomLib -Force | Out-Null
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+        Set-RomConfig
+    }
+    AfterEach {
+        InModuleScope DlScripts { Set-TgDataDir }
+        Remove-DlTestRoot $script:Root
     }
 
     It 'refuses <Name> as a usage error' -TestCases @(
@@ -145,16 +211,12 @@ Describe 'dl rom --to ps5' {
     }
 
     It 'asks the bot, without a ROM library, and lists with the flags to pick by' {
-        InModuleScope DlScripts {
-            Set-DlCredential -Name telegram -UserName '123' -Secret (ConvertTo-SecureString 'hash' -AsPlainText -Force)
-            (Get-TgSession).userId = 7
-            Save-TgSession
-        }
+        Set-TgLogin
+        Set-TgSessionValue @{ userId = 7 }
+        Set-Bot 'Game', 'Game [FPKG]'
         Mock -ModuleName DlScripts Get-TgConnection { @{} }
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        Mock -ModuleName DlScripts Invoke-TgRpc {
-            Get-DlFakeTgAnswer -Query $Query -Reply "Found torrents: 2`n`nGame [1 GB]`n/download1 /cover1`n`nGame [FPKG] [1 GB]`n/download2 /cover2"
-        }
+        Mock -ModuleName DlScripts Invoke-TgRpc { Get-DlFakeTgAnswer -Query $Query -Reply $global:RomReply }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'game' -Platform ps4 -To ps5 -List }
         $result.status | Should -Be 'listed'
         $result.destination | Should -Be 'PS5 home screen'
@@ -163,14 +225,11 @@ Describe 'dl rom --to ps5' {
         $result.items[0].source | Should -Be 'ps5'
         $result.items[1].picked | Should -BeTrue
         $result.items[0].picked | Should -BeFalse
-        Test-Path -LiteralPath $global:RomLib -PathType Container | Should -BeTrue
         @(Get-ChildItem -LiteralPath $global:RomLib -Filter 'ps4').Count | Should -Be 0
     }
 
     It 'makes no folder of a PS5 job but keeps its .torrent' {
         $targets = InModuleScope DlScripts {
-            Write-DlTextFile -Path (Get-DlConfigPath) -Content (@{ destinations = @{ rom = $global:RomLib } } | ConvertTo-Json)
-            Clear-DlConfigCache
             $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             $file = Join-Path $dir 'ps5.torrent'
@@ -178,8 +237,6 @@ Describe 'dl rom --to ps5' {
             $job = New-DlJob -Tool 'rom' -Title 'P' -Destination 'PS5 home screen' -Unit bytes -State @{ kind = 'ps5'; torrentFile = $file }
             $job.status = 'failed'; Save-DlJob -Job $job
             @(Get-RomCleanTarget | ForEach-Object { $_.Path })
-            Remove-Item -LiteralPath (Get-DlConfigPath)
-            Clear-DlConfigCache
         }
         ($targets | Where-Object { $_ -like '*ps5.torrent' }).Count | Should -Be 0
     }
@@ -188,41 +245,61 @@ Describe 'dl rom --to ps5' {
 Describe 'The Telegram hand-off' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://q' }
-        Mock -ModuleName DlScripts Test-QBittorrentRunning { $true }
-        Mock -ModuleName DlScripts Get-TgRomTorrent { @{ Path = (Join-Path $env:DL_DATA_HOME 'x.torrent') } }
-        Mock -ModuleName DlScripts Start-DlJob { }
-        Mock -ModuleName DlScripts Add-RomTorrent { @{ Hash = 'abc'; AlreadyPresent = $false } }
+        $script:Root = New-DlTestRoot
+        $global:RomLib = Join-Path $script:Root 'roms'
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+        Set-RomConfig
+        Set-TgLogin
+        $global:TorrentBytes = InModuleScope DlScripts { , (ConvertTo-DlBencode -Value @{ info = @{ name = 'mk8'; length = 100 } }) }
+        $script:Hash = InModuleScope DlScripts { Get-DlTorrentInfoHash -Bytes $global:TorrentBytes }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Mock -ModuleName DlScripts Invoke-TgRpc { Get-DlFakeTgAnswer -Query $Query -File $global:TorrentBytes }
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+        $script:Http = Use-DlFakeHttp
         $script:Request = [pscustomobject]@{ Query = 'mk8'; Region = ''; NoExtract = $false; NoSteam = $false; Root = $global:RomLib }
         $script:Plan = [pscustomobject]@{ Folder = 'switch'; Bot = 'bot'; TgKey = 'switch' }
         $script:Result = [pscustomobject]@{ Title = 'Mario Kart 8'; SizeText = '14 GB'; DownloadCmd = '/download1' }
+        # Not listed before the add, listed after it.
+        function Add-NewTorrent {
+            Add-DlFakeQBittorrent -Handler $script:Http
+            Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = $script:Hash }
+        }
+    }
+    AfterEach {
+        Reset-DlFakeHttp
+        InModuleScope DlScripts { Set-TgDataDir }
+        Remove-DlTestRoot $script:Root
     }
 
     It 'records the torrent hash, owned, and the staging folder beside the ROMs' {
+        Add-NewTorrent
         $job = Start-It
-        $job.state.hash | Should -Be 'abc'
+        $job.state.hash | Should -Be $script:Hash
         $job.state.owned | Should -BeTrue
         $job.state.savePath | Should -Be (Join-Path (Join-Path $global:RomLib '.dl-rom-torrent') 'switch')
         $job.destination | Should -Be (Join-Path $global:RomLib 'switch')
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1
+        @(Get-DlFakeQBittorrentChange -Handler $script:Http) -like 'add *' | Should -HaveCount 1
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
     }
 
     It 'records a torrent qBittorrent already had as not owned' {
-        Mock -ModuleName DlScripts Add-RomTorrent { @{ Hash = 'abc'; AlreadyPresent = $true } }
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = $script:Hash }
         (Start-It).state.owned | Should -BeFalse
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeNullOrEmpty
     }
 
     It 'fails clearly, before asking the bot, when qBittorrent is not running' {
-        Mock -ModuleName DlScripts Test-QBittorrentRunning { $false }
         { Start-It } | Should -Throw "*qBittorrent's Web UI is not reachable*"
-        Should -Invoke -ModuleName DlScripts Get-TgRomTorrent -Times 0
+        Should -Invoke -ModuleName DlScripts Invoke-TgRpc -Times 0
     }
 
     It 'marks the job failed when qBittorrent refuses the torrent' {
-        Mock -ModuleName DlScripts Add-RomTorrent { throw 'refused' }
-        { Start-It } | Should -Throw 'refused'
-        $job = InModuleScope DlScripts { @(Get-DlJobList | Where-Object { $_.title -eq 'Mario Kart 8' })[0] }
+        # Queued first on the same route, so the add gets this and not the helper's Ok.
+        $script:Http.AddRoute('^POST http://qbit/api/v2/torrents/add', (New-DlFakeResponse -Status 415))
+        Add-DlFakeQBittorrent -Handler $script:Http
+        { Start-It } | Should -Throw
+        $job = @(Get-RomJobs)[0]
         $job.effectiveStatus | Should -Be 'failed'
         $job.message | Should -Match 'Could not add the torrent'
     }
@@ -230,31 +307,65 @@ Describe 'The Telegram hand-off' {
 
 Describe 'The Telegram search' {
 
-    It 'tells the client when the results so far cover the query' {
-        Mock -ModuleName DlScripts Initialize-RomTelegram { }
-        Mock -ModuleName DlScripts Get-TgSession { [pscustomobject]@{ userId = 1 } }
-        Mock -ModuleName DlScripts Set-TgBotSendGap { }
-        Mock -ModuleName DlScripts Get-NswtlBotFamily { 'f' }
-        Mock -ModuleName DlScripts Connect-Telegram { }
-        Mock -ModuleName DlScripts Resolve-TgPeer { 1 }
-        Mock -ModuleName DlScripts Find-TgRomResults {
-            $global:RomCovered = @(
-                (& $EnoughResults @([pscustomobject]@{ Title = 'Mario Kart 8'; Truncated = $false })),
-                (& $EnoughResults @([pscustomobject]@{ Title = 'Zelda'; Truncated = $false })))
-            [pscustomobject]@{ Kind = 'results'; Text = ''; Results = @(); Total = 0; Pages = 1 }
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $global:RomLib = Join-Path $script:Root 'roms'
+        $global:RomPressed = 0
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+        Set-RomConfig
+        Set-TgLogin
+        Set-TgSessionValue @{ userId = 7 }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        # A two-page list: the bot turns the page by editing its message.
+        Mock -ModuleName DlScripts Invoke-TgRpc {
+            if ($Query._ -eq 'messages.getBotCallbackAnswer') { $global:RomPressed++; return @{} }
+            $title = if ($global:RomPressed) { 'Metroid' } else { 'Mario Kart 8' }
+            $answer = Get-DlFakeTgAnswer -Query $Query -Reply "Found torrents: 2`n`n$title [1 GB]`n/download$($global:RomPressed + 1) /cover1"
+            if ($Query._ -eq 'messages.getHistory' -and $Query.limit -ne 1) {
+                $answer.messages[0].reply_markup = @{ _ = 'replyInlineMarkup'; rows = @(@{ _ = 'keyboardInlineButtonRow'; buttons = @(
+                                @{ _ = 'keyboardInlineButton'; text = '2'; type = @{ _ = 'inlineButtonTypeCallback'; data = [byte[]](2) } }) }) }
+            }
+            $answer
         }
-        InModuleScope DlScripts { [void](Search-RomTelegram -Query 'mario kart' -Plan ([pscustomobject]@{ Bot = 'b'; Folder = 'switch' })) }
-        $global:RomCovered | Should -Be @($true, $false)
+    }
+    AfterEach {
+        InModuleScope DlScripts { Set-TgDataDir }
+        Remove-DlTestRoot $script:Root
+    }
+
+    It 'turns <Pages> page(s) for "<Query>": it stops once the results cover the query' -TestCases @(
+        @{ Query = 'mario kart'; Pages = 1 }
+        @{ Query = 'metroid'; Pages = 2 }
+    ) {
+        $search = InModuleScope DlScripts -Parameters @{ Query = $Query } { param($Query) Search-RomTelegram -Query $Query -Plan ([pscustomobject]@{ Bot = 'b'; Folder = 'switch' }) }
+        $search.Pages | Should -Be $Pages
+        $global:RomPressed | Should -Be ($Pages - 1)
     }
 }
 
 Describe 'dl telegram' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-DlCredential { [pscustomobject]@{ UserName = '1'; Secret = (ConvertTo-SecureString 'hash' -AsPlainText -Force) } }
-        Mock -ModuleName DlScripts Set-TgCredentials { }
-        Mock -ModuleName DlScripts Get-TgSession { [pscustomobject]@{ userId = 0 } }
+        $script:Root = New-DlTestRoot
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Invoke-TgRpc {
+            switch ($Query._) {
+                'auth.sendCode' { return @{ _ = 'auth.sentCode'; phone_code_hash = 'h'; type = @{ _ = 'auth.sentCodeTypeApp'; length = 5 } } }
+                'auth.signIn' {
+                    if ($Query.phone_code -eq '2fa') { $e = New-Object System.Exception 'password needed'; $e.Data['tgError'] = 'SESSION_PASSWORD_NEEDED'; throw $e }
+                    return @{ _ = 'auth.authorization'; user = @{ id = [long]5 } }
+                }
+                'users.getUsers' { return @{ _ = 'user'; id = [long]5; username = 'me'; first_name = 'A'; last_name = 'B'; phone = '27' } }
+                'auth.logOut' { return @{ _ = 'auth.loggedOut' } }
+            }
+            throw "The fake Telegram server does not know $($Query._)."
+        }
+    }
+    AfterEach {
+        InModuleScope DlScripts { Set-TgDataDir }
+        Remove-DlTestRoot $script:Root
     }
 
     It 'is registered' {
@@ -262,60 +373,67 @@ Describe 'dl telegram' {
     }
 
     It 'sends a code for --phone, and says how to finish' {
-        Mock -ModuleName DlScripts Send-TgLoginCode { [pscustomobject]@{ LoggedIn = $false; Phone = '27821234567'; DeliveryType = 'app'; CodeLength = 5 } }
+        Set-TgLogin
         $result = InModuleScope DlScripts { Invoke-DlTelegram -Action login -Phone '+27821234567' }
         $result.status | Should -Be 'saved'
         $result.message | Should -Match 'dl telegram login --code'
         $result.data.loggedIn | Should -BeFalse
+        (InModuleScope DlScripts { (Get-TgSession -Reload).phoneCodeHash }) | Should -Be 'h'
     }
 
     It 'asks for --password when two-step verification is needed' {
-        Mock -ModuleName DlScripts Complete-TgLogin { [pscustomobject]@{ LoggedIn = $false; PasswordNeeded = $true; User = $null } }
-        { InModuleScope DlScripts { Invoke-DlTelegram -Action login -Code '12345' } } | Should -Throw '*--password*'
+        Set-TgLogin
+        Set-TgSessionValue @{ phone = '27821234567'; phoneCodeHash = 'h' }
+        { InModuleScope DlScripts { Invoke-DlTelegram -Action login -Code '2fa' } } | Should -Throw '*--password*'
     }
 
     It 'finishes a login with the code' {
-        Mock -ModuleName DlScripts Complete-TgLogin { [pscustomobject]@{ LoggedIn = $true; PasswordNeeded = $false; User = [pscustomobject]@{ id = 5; username = 'me'; first_name = 'A'; last_name = 'B' } } }
+        Set-TgLogin
+        Set-TgSessionValue @{ phone = '27821234567'; phoneCodeHash = 'h' }
         $result = InModuleScope DlScripts { Invoke-DlTelegram -Action login -Code '12345' }
         $result.status | Should -Be 'saved'
         $result.message | Should -Match 'Logged in as A B \(@me\)'
+        (InModuleScope DlScripts { (Get-TgSession -Reload).userId }) | Should -Be '5'
     }
 
     It 'asks for a phone when login is given nothing and nobody is logged in' {
+        Set-TgLogin
         { InModuleScope DlScripts { Invoke-DlTelegram -Action login } } | Should -Throw '*--phone*'
     }
 
     It 'reports status as listed when logged in and notFound when not' {
-        Mock -ModuleName DlScripts Get-TgStatus { [pscustomobject]@{ loggedIn = $true; id = 5; username = 'me'; firstName = 'A'; lastName = 'B'; phone = '27' } }
-        (InModuleScope DlScripts { Invoke-DlTelegram -Action status }).status | Should -Be 'listed'
-        Mock -ModuleName DlScripts Get-TgStatus { [pscustomobject]@{ loggedIn = $false; reason = 'no session' } }
+        Set-TgLogin
         (InModuleScope DlScripts { Invoke-DlTelegram -Action status }).status | Should -Be 'notFound'
+        Set-TgSessionValue @{ userId = '5' }
+        (InModuleScope DlScripts { Invoke-DlTelegram -Action status }).status | Should -Be 'listed'
     }
 
     It 'does not need the credential to say it is not logged in, but login does' {
-        Mock -ModuleName DlScripts Get-DlCredential { throw 'No credential named telegram. Run: dl credential set telegram' }
-        Mock -ModuleName DlScripts Get-TgStatus { [pscustomobject]@{ loggedIn = $false; reason = 'no session' } }
         (InModuleScope DlScripts { Invoke-DlTelegram -Action status }).status | Should -Be 'notFound'
         { InModuleScope DlScripts { Invoke-DlTelegram -Action login -Phone '+1' } } | Should -Throw '*dl credential set telegram*'
     }
 
     It 'logs out' {
-        Mock -ModuleName DlScripts Invoke-TgLogout { [pscustomobject]@{ RemoteLogout = $true } }
+        Set-TgLogin
+        Set-TgSessionValue @{ userId = '5' }
         (InModuleScope DlScripts { Invoke-DlTelegram -Action logout }).message | Should -Be 'Logged out and session deleted.'
+        (InModuleScope DlScripts { Get-TgSessionPath }) | Should -Not -Exist
     }
 }
 
 Describe 'The rom cleaner' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-RomRoot { $global:RomLib }
+        $script:Root = New-DlTestRoot
+        $global:RomLib = Join-Path $script:Root 'roms'
+        New-Item -ItemType Directory -Path $global:RomLib -Force | Out-Null
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-RomConfig
     }
+    AfterEach { Remove-DlTestRoot $script:Root }
 
     It 'has nothing to offer when there are no jobs, no folders and no caches' {
-        $old = $env:DL_DATA_HOME
-        $env:DL_DATA_HOME = Join-Path $script:Root 'empty-data'
-        try { @(InModuleScope DlScripts { Get-RomCleanTarget }).Count | Should -Be 0 } finally { $env:DL_DATA_HOME = $old }
+        @(InModuleScope DlScripts { Get-RomCleanTarget }).Count | Should -Be 0
     }
 
     It 'offers dead working folders and caches, and keeps those of a job that is not completed' {
