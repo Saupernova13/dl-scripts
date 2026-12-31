@@ -10,7 +10,7 @@ function Install-RomFolder {
     if (@(Get-RomContentFile -Path $ContentPath -Exts $exts).Count -eq 0) {
         return (New-RomInstallFailure -Reason "No $($exts -join '/') files found in the download.")
     }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = if (Test-RomIsDir -Path $ContentPath) {
         Move-RomItem -Source $ContentPath -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     } else {
@@ -45,7 +45,7 @@ function Install-RomFiles {
         }
         return (New-RomInstallFailure -Reason "No $($exts -join '/') files found in the download.")
     }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = @($found | ForEach-Object { Move-RomFile -Source $_.FullName -Dir $RomDest -Mode $Mode })
     return (New-RomInstallResult -Installed $placed -SteamSync ([bool]$Rule.SteamSync) -ManualNote (Get-RomExtNote -Rule $Rule -Paths $placed))
 }
@@ -59,7 +59,7 @@ function Install-RomContainer {
         return (New-RomInstallFailure -Reason 'Nothing installable: no matching file and no content folder in the download.')
     }
     if (@(Get-DlArchiveSet -Path $ContentPath).Count -gt 0) { return (New-RomInstallFailure -Reason 'The download is still packed in an archive.') }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = Move-RomItem -Source $ContentPath -Dir (Join-Path $RomDest ([string]$Rule.Sub)) `
         -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
@@ -73,7 +73,7 @@ function Install-RomRpxDir {
     $rpx = @(Get-RomContentFile -Path $ContentPath -Exts @('.rpx') | Where-Object { $_.Directory.Name -ieq 'code' } |
             Sort-Object { ($_.FullName -split '[\\/]').Count }, FullName) | Select-Object -First 1
     if (-not $rpx) { return (New-RomInstallFailure -Reason 'Nothing installable: no game file and no code\*.rpx folder in the download.') }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = Move-RomItem -Source $rpx.Directory.Parent.FullName -Dir $RomDest `
         -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
@@ -87,7 +87,7 @@ function Install-RomXexDir {
     $xex = @(Get-RomContentFile -Path $ContentPath -Exts @('.xex') | Sort-Object { ($_.FullName -split '[\\/]').Count }, FullName)
     $pick = @(@($xex | Where-Object { $_.Name -ieq 'default.xex' }) + $xex) | Select-Object -First 1
     if (-not $pick) { return (Install-RomContainer -ContentPath $ContentPath -RomDest $RomDest -Title $Title -Rule $Rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep) }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     if (-not (Test-RomIsDir -Path $ContentPath)) {
         return (New-RomInstallResult -Installed @(Move-RomFile -Source $pick.FullName -Dir $RomDest -Mode $Mode) -SteamSync ([bool]$Rule.SteamSync))
     }
@@ -101,7 +101,7 @@ function Install-RomManual {
     param($ContentPath, $RomDest, $Title, $Rule, $Mode, $WorkDir, [scriptblock]$OnStep)
 
     if (@(Get-RomContentFile -Path $ContentPath).Count -eq 0) { return (New-RomInstallFailure -Reason 'The download holds no files.') }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = if (Test-RomIsDir -Path $ContentPath) {
         Move-RomItem -Source $ContentPath -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode
     } else {
@@ -117,7 +117,7 @@ function Install-RomGameDir {
 
     $game = Find-RomMarkerDir -Path $ContentPath -Marker ([string]$Rule.Marker)
     if ($game) {
-        Send-RomStep -OnStep $OnStep -Step 'filing'
+        Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
         $placed = Move-RomItem -Source $game -Dir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) `
             -Suffix ([string]$Rule.Suffix) -Mode $Mode
         return (New-RomInstallResult -Installed @($placed) -SteamSync ([bool]$Rule.SteamSync))
@@ -142,7 +142,7 @@ function Install-RomGeneric {
         $files = @(Get-Item -LiteralPath $ContentPath -Force)
     }
     if ($files.Count -eq 0) { return (New-RomInstallFailure -Reason 'No ROM file found in the download.') }
-    Send-RomStep -OnStep $OnStep -Step 'filing'
+    Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_FILING
     $placed = @(Move-RomGame -File $files -Root $root -DestDir $RomDest -Name (Get-RomTitleName -Title $Title -ContentPath $ContentPath) -Mode $Mode)
     return (New-RomInstallResult -Installed $placed -SteamSync ([bool]$Rule.SteamSync))
 }

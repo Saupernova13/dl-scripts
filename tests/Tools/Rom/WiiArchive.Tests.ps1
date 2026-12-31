@@ -1,4 +1,4 @@
-# Tests for Tools/Rom/WiiArchive.ps1 and the wiiarchive stage: the index built from archive.org file lists, matching
+# Tests for Tools/Rom/WiiArchive.ps1 and the wiiarchive source: the index built from archive.org file lists, matching
 # Redump names, the download URL, the source order and the job. No network: archive.org's file lists are mocked.
 
 BeforeAll {
@@ -72,21 +72,21 @@ Describe 'Wii archive matching' {
         @{ Query = 'Super Mario Galaxy'; Region = ''; Want = 'Super Mario Galaxy (USA) (En,Fr,Es).zip' }
     ) {
         $path = InModuleScope DlScripts -Parameters @{ Index = $script:Index; Query = $Query; Region = $Region } {
-            (Find-Ps2TorrentMatch -Index $Index -Query $Query -Region $Region -PathRx $script:WII_ARCHIVE_PATH_RX).Chosen.Path
+            (Find-RedumpMatch -Index $Index -Query $Query -Region $Region -PathRx $script:WII_ARCHIVE_PATH_RX).Chosen.Path
         }
         Split-Path -Leaf $path | Should -Be $Want
     }
 
     It 'never offers the beta or a file outside the Wii items' {
         $paths = InModuleScope DlScripts -Parameters @{ Index = $script:Index } {
-            @((Find-Ps2TorrentMatch -Index $Index -Query 'Okami' -PathRx $script:WII_ARCHIVE_PATH_RX).Candidates | ForEach-Object { $_.Path })
+            @((Find-RedumpMatch -Index $Index -Query 'Okami' -PathRx $script:WII_ARCHIVE_PATH_RX).Candidates | ForEach-Object { $_.Path })
         }
         $paths.Count | Should -Be 2
         $paths | Should -Not -Match 'Beta|PlayStation'
     }
 }
 
-Describe 'Wii archive stage' {
+Describe 'Wii archive source' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         Mock -ModuleName DlScripts Write-DlLog { }
@@ -97,9 +97,9 @@ Describe 'Wii archive stage' {
     It 'comes after The Repo and before the bot, for Wii only' {
         InModuleScope DlScripts {
             $plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true }
-            Get-RomStageName -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'wii-iso'; Plan = $plan }) | Should -Be @('rgt', 'wiiarchive', 'telegram')
-            Get-RomStageName -Request ([pscustomobject]@{ Source = 'rgt'; Slug = 'wii-iso'; Plan = $plan }) | Should -Not -Contain 'wiiarchive'
-            Get-RomStageName -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'gamecube'; Plan = $plan }) | Should -Not -Contain 'wiiarchive'
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'wii-iso'; Plan = $plan })).Name | Should -Be @('rgt', 'wiiarchive', 'telegram')
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'rgt'; Slug = 'wii-iso'; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'gamecube'; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
         }
     }
 

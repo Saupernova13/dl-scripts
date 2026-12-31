@@ -75,13 +75,13 @@ function Get-Ps2TitleScore {
     param([string]$Candidate, [string]$NormQuery, [string[]]$QueryTokens)
 
     if (-not $Candidate) { return 0 }
-    $normal = ConvertTo-Ps2Norm -Text $Candidate
+    $normal = ConvertTo-RomMatchText -Text $Candidate
     if ($normal -eq $NormQuery) { return 1000 }
     if ($normal.StartsWith("$NormQuery ")) { return 700 }
     if ($normal -like "* $NormQuery *") { return 500 }
     if ($normal.Contains($NormQuery)) { return 300 }
     if ($QueryTokens.Count -gt 0) {
-        $tokens = @(Get-Ps2Significant -Text $Candidate)
+        $tokens = @(Get-RomTitleWords -Text $Candidate)
         if (@($QueryTokens | Where-Object { $tokens -notcontains $_ }).Count -eq 0) { return 200 }
     }
     return 0
@@ -102,8 +102,8 @@ function Resolve-Ps2Serial {
     }
     $canonical = Resolve-RomRegion -Region $Region
     $regionCode = if ($canonical -and $script:PS2_REGION_CODES.ContainsKey($canonical)) { $script:PS2_REGION_CODES[$canonical] } else { '' }
-    $normQuery = ConvertTo-Ps2Norm -Text $Title
-    $tokens = @(Get-Ps2Significant -Text $Title)
+    $normQuery = ConvertTo-RomMatchText -Text $Title
+    $tokens = @(Get-RomTitleWords -Text $Title)
     $best = $null
     $bestScore = 0
     foreach ($entry in $database) {

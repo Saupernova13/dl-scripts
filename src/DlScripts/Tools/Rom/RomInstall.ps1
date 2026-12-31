@@ -226,7 +226,7 @@ function Invoke-RomInstall {
             $result = Invoke-RomStrategy -ContentPath $ContentPath -RomDest $RomDest -Title $title -Rule $rule -Mode $Mode -WorkDir $WorkDir -OnStep $OnStep
         }
         if ($archives.Count -gt 0 -and (-not $result -or $result.Reason)) {
-            Send-RomStep -OnStep $OnStep -Step 'extracting'
+            Send-RomStep -OnStep $OnStep -Step $script:ROM_STEP_EXTRACTING
             Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue
             try {
                 Expand-RomContent -Archive $archives -Folder $extracted

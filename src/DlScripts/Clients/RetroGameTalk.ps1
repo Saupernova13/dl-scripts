@@ -1,5 +1,5 @@
-# RetroGameTalk's ROM repository ("The Repo", https://retrogametalk.com/repo/): platform tables,
-# search, and per-game link discovery. Which result and which link to take is the rom tool's.
+# RetroGameTalk's ROM repository ("The Repo", https://retrogametalk.com/repo/): search and
+# per-game link discovery. Which result and which link to take is the rom tool's.
 #
 # The Repo is a WordPress catalogue under a XenForo forum. Two things follow:
 #
@@ -18,60 +18,6 @@ $script:RGT_TIMEOUT_SEC = 45
 
 # Extensions The Repo can serve - archives plus raw disc images. Drives the link regex.
 $script:RGT_LINK_EXTENSIONS_RX = ('7z', 'zip', 'rar', 'iso', 'bin', 'img', 'chd', 'pbp') -join '|'
-
-# Platform alias -> Repo category slug, used in the search URL and game page paths.
-# There is no 3DS entry: The Repo does not carry 3DS games.
-$script:RGT_PLATFORM_SLUGS = @{
-    "ps2"          = "ps2-iso"
-    "ps1"          = "psx-iso"
-    "psx"          = "psx-iso"
-    "psp"          = "psp"
-    "eboot"        = "psx2psp-eboots"
-    "vita"         = "vita"
-    "n64"          = "n64-roms"
-    "gamecube"     = "gamecube"
-    "gc"           = "gamecube"
-    "wii"          = "wii-iso"
-    "nds"          = "nds-roms"
-    "ds"           = "nds-roms"
-    "gba"          = "gba-roms"
-    "snes"         = "snes-rom"
-    "nes"          = "nes-roms"
-    "fds"          = "famicom_disk_system"
-    "gbc"          = "gameboy-color-roms"
-    "gb"           = "gameboy-roms"
-    "dreamcast"    = "dc-iso"
-    "dc"           = "dc-iso"
-    "saturn"       = "sega_saturn_isos"
-    "segacd"       = "sega_cd_isos"
-    "genesis"      = "sega_genesis_roms"
-    "megadrive"    = "sega_genesis_roms"
-    "32x"          = "sega_32x_roms"
-    "sms"          = "sms_roms"
-    "mastersystem" = "sms_roms"
-    "gamegear"     = "game-gear"
-    "gg"           = "game-gear"
-    "pico"         = "sega-pico"
-    "3do"          = "3do-iso"
-    "amiga"        = "amiga"
-    "arcade"       = "arcade"
-    "msx"          = "msx-roms"
-    "msdos"        = "msdos"
-    "dos"          = "msdos"
-    "windows"      = "windows"
-    "scummvm"      = "scummvm"
-    "neogeocd"     = "neo-geo-cd"
-    "ngp"          = "neo-geo-pocket"
-    "ngpc"         = "neo-geo-pocket"
-    "pc88"         = "pc-88"
-    "pc98"         = "pc-98"
-    "pcfx"         = "pc-fx"
-    "tg16"         = "turbografx-16"
-    "pcengine"     = "turbografx-16"
-    "tgcd"         = "turbografx-cd"
-    "wonderswan"   = "wonderswan"
-    "ws"           = "wonderswan"
-}
 
 # Category slug -> value the search form's `platform=` filter expects.
 #
@@ -115,22 +61,6 @@ function Reset-RgtSession {
     param()
 
     $script:RGT_SESSION = $null
-}
-
-function Get-RgtPlatformSlug {
-    <#
-    .SYNOPSIS
-    The Repo category slug for a platform alias (ps2, psx, gc ...), or '' when The Repo has no such platform.
-    #>
-    [CmdletBinding()]
-    [OutputType([string])]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Alias)
-
-    $key = $Alias.Trim().ToLowerInvariant()
-    if ($script:RGT_PLATFORM_SLUGS.ContainsKey($key)) {
-        return [string]$script:RGT_PLATFORM_SLUGS[$key]
-    }
-    return ''
 }
 
 function Invoke-RgtWeb {

@@ -73,13 +73,13 @@ function Select-RgtResult {
 
     if (-not $Results -or @($Results).Count -eq 0) { return $null }
     if (@($Results).Count -eq 1) { return @($Results)[0] }
-    $queryTokens = @(Get-Ps2Significant -Text $Query)
-    $normQuery = ConvertTo-Ps2Norm -Text $Query
+    $queryTokens = @(Get-RomTitleWords -Text $Query)
+    $normQuery = ConvertTo-RomMatchText -Text $Query
     $requested = Resolve-RomRegion -Region $Region
     $position = 0
     $scored = foreach ($result in $Results) {
-        $normTitle = ConvertTo-Ps2Norm -Text $result.Title
-        $titleTokens = @(Get-Ps2Significant -Text $result.Title)
+        $normTitle = ConvertTo-RomMatchText -Text $result.Title
+        $titleTokens = @(Get-RomTitleWords -Text $result.Title)
         $missing = @($queryTokens | Where-Object { $titleTokens -notcontains $_ })
         $edition = 0
         foreach ($keyword in $script:ROM_EDITION_KW) {
@@ -112,10 +112,10 @@ function Select-TgResult {
         $base = @($all | Where-Object { $_.Title -notmatch $extras })
         if ($base.Count -gt 0) { $pool = $base }
     }
-    $queryTokens = @(Get-Ps2Significant -Text $Query)
+    $queryTokens = @(Get-RomTitleWords -Text $Query)
     if ($queryTokens.Count -gt 0) {
         $pool = @($pool | Where-Object {
-                $titleTokens = @(Get-Ps2Significant -Text $_.Title)
+                $titleTokens = @(Get-RomTitleWords -Text $_.Title)
                 $hits = @($queryTokens | Where-Object { $titleTokens -contains $_ }).Count
                 ($hits -eq $queryTokens.Count) -or ($_.Truncated -and ($hits * 2) -ge $queryTokens.Count)
             })
@@ -132,10 +132,10 @@ function Test-TgResultsCoverQuery {
     [OutputType([bool])]
     param([object[]]$Results, [string]$Query)
 
-    $tokens = @(Get-Ps2Significant -Text $Query)
+    $tokens = @(Get-RomTitleWords -Text $Query)
     if ($tokens.Count -eq 0) { return $true }
     foreach ($result in @($Results)) {
-        $have = @(Get-Ps2Significant -Text $result.Title)
+        $have = @(Get-RomTitleWords -Text $result.Title)
         if (@($tokens | Where-Object { $have -notcontains $_ }).Count -eq 0) { return $true }
     }
     return $false

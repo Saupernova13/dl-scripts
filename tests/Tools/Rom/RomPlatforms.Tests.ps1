@@ -4,7 +4,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Publish-DlModuleFunction -Name 'Select-*', 'Get-Rom*', 'Resolve-Rom*', 'Read-NswtlReply', 'Get-Ps2*', 'ConvertTo-Ps2Norm', 'Test-RomPhrase', 'Get-RgtRegions', 'Get-RgtPlatformSlug'
+    Publish-DlModuleFunction -Name 'Select-*', 'Get-Rom*', 'Resolve-Rom*', 'Read-NswtlReply', 'Get-Ps2*', 'ConvertTo-RomMatchText', 'Test-RomPhrase', 'Get-RgtRegions'
     Mock -ModuleName DlScripts Write-DlLog { }
 
     function script:Get-FixtureReply {
@@ -62,14 +62,45 @@ Describe 'Picking from bot results' {
 
 Describe 'Platform and bot tables' {
 
-    It 'gives every platform alias a folder and a bot' {
+    It 'gives every record every field, and each alias and slug to one console' {
         InModuleScope DlScripts {
-            foreach ($alias in $script:ROM_TELEGRAM_ALIASES.Keys) {
-                $key = $script:ROM_TELEGRAM_ALIASES[$alias]
-                $script:ROM_TELEGRAM_FOLDERS.ContainsKey($key) | Should -BeTrue -Because "'$alias' -> '$key' needs a folder"
-                $script:ROM_TELEGRAM_BOTS.ContainsKey($key) | Should -BeTrue -Because "'$key' needs a default bot"
+            foreach ($console in $script:ROM_CONSOLES) {
+                @($console.PSObject.Properties.Name) | Should -Be @('Key', 'Aliases', 'Slug', 'Folder', 'Bot')
+                $console.Aliases | Should -Contain $console.Key
+                $console.Folder | Should -Not -BeNullOrEmpty
+            }
+            foreach ($values in @($script:ROM_CONSOLES.Aliases), @($script:ROM_CONSOLES.Slug | Where-Object { $_ })) {
+                @($values | Group-Object | Where-Object { $_.Count -gt 1 }) | Should -BeNullOrEmpty
             }
         }
+    }
+
+    It 'accepts on --platform exactly the aliases of the console records' {
+        InModuleScope DlScripts {
+            $set = (Get-Command -Name Invoke-DlRom).Parameters['Platform'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] }
+            @($set.ValidValues | Sort-Object) | Should -Be @($script:ROM_CONSOLES.Aliases | Sort-Object)
+        }
+    }
+
+    It 'resolves the console aliases to their real Repo category slugs' {
+        # Locked to the live values: a silent regression here sends ROMs to the wrong folder.
+        $expected = @{
+            ps2 = 'ps2-iso'; ps1 = 'psx-iso'; psx = 'psx-iso'; psp = 'psp'; vita = 'vita'; n64 = 'n64-roms'
+            gamecube = 'gamecube'; gc = 'gamecube'; wii = 'wii-iso'; nds = 'nds-roms'; gba = 'gba-roms'
+            snes = 'snes-rom'; nes = 'nes-roms'; gbc = 'gameboy-color-roms'; gb = 'gameboy-roms'
+            dreamcast = 'dc-iso'; saturn = 'sega_saturn_isos'; genesis = 'sega_genesis_roms'; sms = 'sms_roms'
+        }
+        foreach ($alias in $expected.Keys) {
+            Get-RomPlatformSlug -Platform $alias | Should -BeExactly $expected[$alias]
+        }
+    }
+
+    It 'knows the aliases whatever their case, and no slug for a console The Repo does not carry' {
+        Get-RomPlatformSlug -Platform ' PS2 ' | Should -BeExactly 'ps2-iso'
+        Get-RomPlatformSlug -Platform 'switch' | Should -BeExactly ''
+        # The Repo has no 3DS section; a slug would build a URL that 404s.
+        Get-RomPlatformSlug -Platform '3ds' | Should -BeExactly ''
+        Get-RomPlatformSlug -Platform '' | Should -BeExactly ''
     }
 
     It 'names the EmuDeck folders for the Telegram-only consoles' {
@@ -81,20 +112,20 @@ Describe 'Platform and bot tables' {
 
     It 'agrees with the Repo folder table on the shared consoles' {
         foreach ($alias in 'ps2', 'psx', 'ps1', 'psp', 'vita', 'nds', 'wii', 'gc', 'gamecube', 'dreamcast') {
-            $slug = Get-RgtPlatformSlug -Alias $alias
+            $slug = Get-RomPlatformSlug -Platform $alias
             Get-RomFolder -Slug $slug -Platform $alias | Should -Be (Get-RomFolder -Platform $alias) -Because $alias
         }
     }
 
     It 'resolves the documented aliases' {
-        Resolve-RomTelegramKey -Platform 'NSW' | Should -Be 'switch'
-        Resolve-RomTelegramKey -Platform 'ns' | Should -Be 'switch'
-        Resolve-RomTelegramKey -Platform 'n3ds' | Should -Be '3ds'
-        Resolve-RomTelegramKey -Platform 'x360' | Should -Be 'xbox360'
-        Resolve-RomTelegramKey -Platform 'ps1' | Should -Be 'psx'
-        Resolve-RomTelegramKey -Platform 'ps2-iso' | Should -Be 'ps2'
-        Resolve-RomTelegramKey -Platform 'n64' | Should -BeNullOrEmpty
-        Resolve-RomTelegramKey -Platform '' | Should -BeNullOrEmpty
+        $expected = @{ 'NSW' = 'switch'; 'ns' = 'switch'; 'n3ds' = '3ds'; 'x360' = 'xbox360'; 'ps1' = 'psx'; 'gc' = 'gamecube' }
+        foreach ($alias in $expected.Keys) {
+            (Get-RomConsole -Platform $alias).Key | Should -Be $expected[$alias] -Because $alias
+        }
+        Get-RomConsole -Platform 'foo' | Should -BeNullOrEmpty
+        Get-RomConsole -Platform '' | Should -BeNullOrEmpty
+        (Get-RomConsole -Slug 'psx2psp-eboots').Key | Should -Be 'eboot'
+        Get-RomConsole -Slug '' | Should -BeNullOrEmpty
     }
 
     It 'falls back to the platform as typed, then roms, for a console without a table row' {
@@ -183,9 +214,11 @@ Describe 'Source routing' {
         $plan.Bot | Should -Be 'Other_bot'
     }
 
-    It 'can resolve the console from a Repo slug when --platform was not given' {
-        $plan = Resolve-RomSourcePlan -Platform '' -ResolvedSlug 'ps2-iso'
-        $plan.TgKey | Should -Be 'ps2'
-        $plan.Fallback | Should -BeTrue
+    It 'sends every console with a bot and no Repo slug straight to Telegram' {
+        $only = InModuleScope DlScripts { @($script:ROM_CONSOLES | Where-Object { $_.Bot -and -not $_.Slug }) }
+        @($only.Key | Sort-Object) | Should -Be @('3ds', 'ps3', 'ps4', 'ps5', 'switch', 'wiiu', 'xbox', 'xbox360')
+        foreach ($console in $only) {
+            (Resolve-RomSourcePlan -Platform $console.Key).Primary | Should -Be 'telegram' -Because $console.Key
+        }
     }
 }

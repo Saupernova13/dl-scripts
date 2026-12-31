@@ -2,8 +2,6 @@
 # or an NSWTL Telegram bot, installed into the console's folder of the ROM library and added to Steam. Behaviour is
 # in docs/tools/rom.md.
 
-$script:ROM_LAST_FAILURE = ''
-
 Register-DlConfigDefaults -Section 'rom' -Values @{
     maxResults = 10
     vitaBuild = 'emu'
@@ -50,7 +48,7 @@ function New-RomRequest {
     # --vita without --platform means the Vita catalogue.
     if (-not $platformName -and $Vita) { $platformName = $script:VITA_SLUG }
     $slug = Get-RomPlatformSlug -Platform $platformName
-    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -ResolvedSlug $slug -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
+    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
     if ($plan.Error) { throw (New-DlUsageError -Message $plan.Error) }
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -and $plan.TgKey -eq 'vita' -and $vitaBuild -eq $script:VITA_BUILD_EMU -and $Vita) {
         Write-DlLog -Level WARN -Message '--vita emu: the Telegram bot only serves NoNpDrm (console) builds; taking that anyway.'
@@ -132,7 +130,7 @@ function Invoke-DlRom {
         [ValidateSet('ps2', 'ps1', 'psx', 'psp', 'eboot', 'vita', 'n64', 'gamecube', 'gc', 'wii', 'wiiu', 'nds', 'ds', 'gba', 'snes', 'nes', 'fds', 'gbc', 'gb',
             'dreamcast', 'dc', 'saturn', 'segacd', 'genesis', 'megadrive', '32x', 'sms', 'mastersystem', 'gamegear', 'gg', 'pico', '3do', 'amiga', 'arcade',
             'msx', 'msdos', 'dos', 'windows', 'scummvm', 'neogeocd', 'ngp', 'ngpc', 'pc88', 'pc98', 'pcfx', 'tg16', 'pcengine', 'tgcd', 'wonderswan', 'ws',
-            'switch', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'xbox')][string]$Platform,
+            'switch', 'nsw', 'ns', '3ds', 'n3ds', 'ps3', 'ps4', 'ps5', 'xbox360', 'x360', 'xbox')][string]$Platform,
         [ValidateSet('usa', 'europe', 'japan', 'world', 'korea')][string]$Region,
         [ValidateSet('emu', 'console', 'any')][string]$Vita,
         [ValidateSet('auto', 'rgt', 'telegram')][string]$Source = 'auto',
@@ -147,10 +145,12 @@ function Invoke-DlRom {
     $text = $Query.Trim()
     $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam
     $picked = $PSBoundParameters.ContainsKey('Pick')
-    $script:ROM_LAST_FAILURE = ''
-    foreach ($stage in @(Get-RomStageName -Request $request)) {
-        $found = Get-RomStageOption -Stage $stage -Request $request -All:($List -or $picked)
-        if (-not $found -or @($found.Options).Count -eq 0) { continue }
+    $lastError = ''
+    # Not $source: that is the --source parameter.
+    foreach ($romSource in @(Get-RomSourcesFor -Request $request)) {
+        $found = Get-RomSourceOption -Source $romSource -Request $request -All:($List -or $picked)
+        if ($found.Error) { $lastError = $found.Error; continue }
+        if (@($found.Options).Count -eq 0) { continue }
         if ($List) { return (Get-RomListResult -Request $request -Found $found) }
         $option = $null
         if ($picked) {
@@ -160,7 +160,7 @@ function Invoke-DlRom {
             $option = @($found.Options)[$Pick - 1]
         } else {
             $option = @($found.Options | Where-Object { $_.picked }) | Select-Object -First 1
-            if (-not $option -and $stage -eq 'telegram') {
+            if (-not $option -and -not $romSource.PickFirstWhenUnmatched) {
                 $message = "The bot listed $(@($found.Options).Count) result(s) but none has every word of '$text' in its title. See them with --list and take one with --pick."
                 return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message $message)
             }
@@ -174,7 +174,7 @@ function Invoke-DlRom {
         if ($job) { return (Get-RomStartedResult -Job $job -Request $request) }
         if ($picked) { return (New-DlResult -Tool 'rom' -Status notFound -Title $option.title -Message "No usable download links for $($option.title).") }
     }
-    $why = if ($script:ROM_LAST_FAILURE) { " Last error: $script:ROM_LAST_FAILURE" } else { '' }
+    $why = if ($lastError) { " Last error: $lastError" } else { '' }
     return (New-DlResult -Tool 'rom' -Status notFound -Title $text -Message "Nothing found for $text.$why")
 }
 
