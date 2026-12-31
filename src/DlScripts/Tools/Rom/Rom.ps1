@@ -91,7 +91,7 @@ function Get-RomListResult {
     $items = @(foreach ($option in $Found.Options) {
             $index++
             [pscustomobject]@{
-                index = $index; source = (Get-RomSource -Name $option.source).Shown; title = $option.title; detail = $option.detail; picked = $option.picked
+                index = $index; source = $option.source; title = $option.title; detail = $option.detail; picked = $option.picked
                 label = "[$index] $($option.title) | $($option.detail)" + $(if ($option.picked) { ' <- chosen without --pick' } else { '' })
             }
         })

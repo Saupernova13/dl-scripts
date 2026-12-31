@@ -10,7 +10,6 @@
 # Each source returns numbered options; the command lists them (--list) or starts one (--pick, else the default).
 # The scriptblocks of a record run in this module, so they may call its functions:
 #
-#   Shown                               the source name the command reports
 #   AppliesTo($Request)                 whether to ask this source
 #   GetOptions($Request, $All)          @{ Options; Context }
 #   Destination($Option, $Request)      where the option's job puts the game
@@ -21,7 +20,7 @@
 
 $script:ROM_SOURCES = @(
     [pscustomobject]@{
-        Name = 'rgt'; Shown = 'rgt'
+        Name = 'rgt'
         AppliesTo = { param($Request) $Request.Plan.Primary -ne $script:ROM_SOURCE_TELEGRAM }
         GetOptions = { param($Request) Get-RomRgtOption -Request $Request }
         Destination = {
@@ -41,7 +40,7 @@ $script:ROM_SOURCES = @(
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'ps2torrent'; Shown = 'ps2torrent'
+        Name = 'ps2torrent'
         AppliesTo = { param($Request) (Test-RomArchiveWanted -Request $Request -Slug 'ps2-iso') -and [bool](Get-DlConfig -Section 'rom').ps2TorrentEnabled }
         GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'ps2torrent' -Index (Import-Ps2Index) -PathRx $script:PS2_ARCHIVE_PATH_RX }
         Destination = { param($Option, $Request) Join-Path $Request.Root 'ps2' }
@@ -51,7 +50,7 @@ $script:ROM_SOURCES = @(
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'wiiarchive'; Shown = 'wiiarchive'
+        Name = 'wiiarchive'
         AppliesTo = { param($Request) Test-RomArchiveWanted -Request $Request -Slug 'wii-iso' }
         GetOptions = { param($Request) Get-RomArchiveOption -Request $Request -Source 'wiiarchive' -Index (Import-WiiIndex) -PathRx $script:WII_ARCHIVE_PATH_RX }
         Destination = { param($Option, $Request) Join-Path $Request.Root 'wii' }
@@ -61,7 +60,7 @@ $script:ROM_SOURCES = @(
         PickFirstWhenUnmatched = $true
     }
     [pscustomobject]@{
-        Name = 'telegram'; Shown = 'telegram'
+        Name = 'telegram'
         AppliesTo = { param($Request) -not $Request.To -and ($Request.Plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -or $Request.Plan.Fallback) }
         GetOptions = { param($Request, $All) Get-RomTelegramOption -Request $Request -All:$All }
         Destination = { param($Option, $Request) Join-Path $Request.Root ([string]$Request.Plan.Folder) }
@@ -79,7 +78,7 @@ $script:ROM_SOURCES = @(
         PickFirstWhenUnmatched = $false
     }
     [pscustomobject]@{
-        Name = 'ps5'; Shown = 'telegram'
+        Name = 'ps5'
         AppliesTo = { param($Request) [bool]$Request.To }
         # On the PS5 an installer file beats a game folder.
         GetOptions = { param($Request, $All) Get-RomTelegramOption -Request $Request -All:$All -Source 'ps5' -PreferTitle '\[(FPKG|PKG)\]' }
@@ -207,11 +206,11 @@ function Get-RomSourceOption {
 
     try {
         $found = & $Source.GetOptions $Request $All
-        return @{ Name = $Source.Shown; Options = $found.Options; Context = $found.Context; Error = '' }
+        return @{ Name = $Source.Name; Options = $found.Options; Context = $found.Context; Error = '' }
     } catch {
         $reason = $_.Exception.Message
-        Write-DlLog -Level WARN -Message "$($Source.Shown) failed: $reason"
-        return @{ Name = $Source.Shown; Options = @(); Context = $null; Error = $reason }
+        Write-DlLog -Level WARN -Message "$($Source.Name) failed: $reason"
+        return @{ Name = $Source.Name; Options = @(); Context = $null; Error = $reason }
     }
 }
 

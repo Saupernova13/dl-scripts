@@ -159,8 +159,8 @@ Describe 'dl rom --to ps5' {
         $result.status | Should -Be 'listed'
         $result.destination | Should -Be 'PS5 home screen'
         $result.message | Should -BeLike '*--platform ps4 --to ps5 --pick <n>*'
-        $result.source | Should -Be 'telegram'
-        $result.items[0].source | Should -Be 'telegram'
+        $result.source | Should -Be 'ps5'
+        $result.items[0].source | Should -Be 'ps5'
         $result.items[1].picked | Should -BeTrue
         $result.items[0].picked | Should -BeFalse
         Test-Path -LiteralPath $global:RomLib -PathType Container | Should -BeTrue
