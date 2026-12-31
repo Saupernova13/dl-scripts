@@ -1,8 +1,9 @@
 # Offline tests for the native Telegram MTProto client (Clients/Telegram/).
 #
-# Nothing here touches the network: the codec, crypto, key schedule, service-message state
-# machine, DC migration and flood-wait handling are driven with fixed vectors and mocks. The
-# live handshake lives in Telegram.Live.Tests.ps1.
+# Nothing here touches the network: the codec, crypto, key schedule and service-message state
+# machine are driven with fixed vectors, the RPC loop with scripted server packets, and the client
+# with a fake Telegram server at Get-TgConnection / Invoke-TgRpc. The live handshake lives in
+# Telegram.Live.Tests.ps1.
 #
 # Reference vectors (KDF, SRP, PBKDF2) came from an independent Python hashlib/pow calculation.
 
@@ -435,24 +436,47 @@ Describe 'Telegram transport' {
     }
 
     Context 'Invoke-TgRpc' {
-        It 'resends after a salt notice and then returns the value' {
-            Mock -ModuleName DlScripts Send-TgEncrypted { return [long]1 }
-            $script:Calls = 0
-            Mock -ModuleName DlScripts Wait-TgOutcome {
-                $script:Calls++
-                if ($script:Calls -eq 1) { return @{ Kind = 'resend'; Why = 'bad_server_salt' } }
-                return @{ Kind = 'result'; Value = @(1, 2, 3) }
+        BeforeAll {
+            # A socket stand-in: reads give the scripted server bytes, writes are kept apart.
+            if (-not ('DlTest.TgDuplex' -as [type])) {
+                Add-Type -TypeDefinition 'namespace DlTest { public class TgDuplex : System.IO.MemoryStream { public System.IO.MemoryStream Sent = new System.IO.MemoryStream(); public TgDuplex(byte[] data) : base(data) { } public override void Write(byte[] b, int o, int c) { Sent.Write(b, o, c); } } }'
             }
+            function Get-SentFrameCount {
+                $raw = $script:Conn.Stream.Sent.ToArray()
+                $count = 0
+                for ($at = 0; $at -lt $raw.Length; $at += 4 + [BitConverter]::ToInt32($raw, $at)) { $count++ }
+                $count
+            }
+            function New-RpcResult {
+                param([long]$RequestId, [byte[]]$Result)
+                $w = New-Object DlTg.TlWriter
+                $w.WriteInt([Convert]::ToInt32('f35c6d01', 16)); $w.WriteLong($RequestId); $w.WriteRaw($Result)
+                return ,$w.ToArray()
+            }
+        }
+        BeforeEach {
+            # Far ahead of the clock, so each message sent takes the next id: First, First + 4, ...
+            $script:Conn.LastMsgId = [long]0x7000000000000000
+            $script:First = $script:Conn.LastMsgId + 4
             Set-TgCredentials -ApiId '4' -ApiHash 'h'
-            $r = Invoke-TgRpc -Conn $script:Conn -Query ([ordered]@{ _ = 'help.getNearestDc' })
-            $script:Calls | Should -Be 2
-            @($r).Count | Should -Be 3
+        }
+        It 'resends after a salt notice and then returns the value' {
+            $salt = New-Object DlTg.TlWriter
+            $salt.WriteInt([Convert]::ToInt32('edab447b', 16)); $salt.WriteLong($script:First); $salt.WriteInt(1); $salt.WriteInt(48); $salt.WriteLong(987654321)
+            $value = New-Object DlTg.TlWriter
+            $value.WriteInt(0x1cb5c415); $value.WriteInt(3); $value.WriteLong(1); $value.WriteLong(2); $value.WriteLong(3)
+            $wire = Join-TgBytes (New-ServerPacket $script:Conn $salt.ToArray() 1001 0) (New-ServerPacket $script:Conn (New-RpcResult ($script:First + 4) $value.ToArray()) 1005 1)
+            $script:Conn.Stream = New-Object DlTest.TgDuplex (,[byte[]]$wire)
+            $r = Invoke-TgRpc -Conn $script:Conn -Query ([ordered]@{ _ = 'help.getConfig' }) -ResultType 'Vector<long>'
+            @($r) | Should -Be @(1, 2, 3)
+            $script:Conn.Salt | Should -Be 987654321
             $script:Conn.Inited | Should -BeTrue
+            Get-SentFrameCount | Should -Be 3          # the request, the resend and the ack
         }
         It 'throws rpc errors with code and name in Data' {
-            Mock -ModuleName DlScripts Send-TgEncrypted { return [long]1 }
-            Mock -ModuleName DlScripts Wait-TgOutcome { return @{ Kind = 'error'; Code = 400; Message = 'PHONE_CODE_INVALID' } }
-            Set-TgCredentials -ApiId '4' -ApiHash 'h'
+            $e = New-Object DlTg.TlWriter
+            $e.WriteInt([Convert]::ToInt32('2144ca19', 16)); $e.WriteInt(400); $e.WriteString('PHONE_CODE_INVALID')
+            $script:Conn.Stream = New-Object DlTest.TgDuplex (,[byte[]](New-ServerPacket $script:Conn (New-RpcResult $script:First $e.ToArray())))
             try { Invoke-TgRpc -Conn $script:Conn -Query ([ordered]@{ _ = 'help.getConfig' }) } catch { $err = $_ }
             $err.Exception.Data['tgCode']  | Should -Be 400
             $err.Exception.Data['tgError'] | Should -Be 'PHONE_CODE_INVALID'
@@ -515,8 +539,13 @@ Describe 'Telegram client' {
     }
 
     Context 'peers and messages' {
+        BeforeEach {
+            $script:Queries = @()
+            Mock -ModuleName DlScripts Get-TgConnection { return @{ Dc = 2 } }
+        }
         It 'resolves a username once and caches the access hash' {
-            Mock -ModuleName DlScripts Invoke-TgApi {
+            Mock -ModuleName DlScripts Invoke-TgRpc {
+                $script:Queries += $Query
                 return [ordered]@{ _ = 'contacts.resolvedPeer'; peer = @{ _ = 'peerUser'; user_id = [long]77 }
                     users = @([ordered]@{ _ = 'user'; id = [long]77; access_hash = [long]-9 }); chats = @() }
             }
@@ -526,22 +555,24 @@ Describe 'Telegram client' {
             $p.access_hash | Should -Be (-9)
             $p2 = Resolve-TgPeer -Username 'somebot'
             $p2.access_hash | Should -Be (-9)
-            Should -Invoke -ModuleName DlScripts Invoke-TgApi -Times 1 -Exactly
+            $script:Queries.Count | Should -Be 1
             Set-TgDataDir -Path $script:TgDir
             (Resolve-TgPeer -Username 'SomeBot').user_id | Should -Be 77
         }
         It 'sends a message with a random_id and extracts its id' {
-            Mock -ModuleName DlScripts Invoke-TgApi { return [ordered]@{ _ = 'updateShortSentMessage'; id = 4242 } }
+            Mock -ModuleName DlScripts Invoke-TgRpc { $script:Queries += $Query; return [ordered]@{ _ = 'updateShortSentMessage'; id = 4242 } }
             $r = Send-TgMessage -Peer @{ _ = 'inputPeerSelf' } -Text 'hi'
             $r.Id | Should -Be 4242
-            Should -Invoke -ModuleName DlScripts Invoke-TgApi -ParameterFilter { $Query._ -eq 'messages.sendMessage' -and $Query.message -eq 'hi' -and $Query.random_id -ne 0 }
+            $script:Queries[0]._ | Should -Be 'messages.sendMessage'
+            $script:Queries[0].message | Should -Be 'hi'
+            $script:Queries[0].random_id | Should -Not -Be 0
         }
         It 'finds the sent id in a full Updates envelope by random_id' {
             $u = [ordered]@{ _ = 'updates'; updates = @([ordered]@{ _ = 'updateMessageID'; id = 9; random_id = [long]5 }) }
             Get-TgSentMessageId $u ([long]5) | Should -Be 9
         }
         It 'simplifies history messages including document metadata' {
-            Mock -ModuleName DlScripts Invoke-TgApi {
+            Mock -ModuleName DlScripts Invoke-TgRpc {
                 return @{ _ = 'messages.messages'; chats = @(); users = @(); messages = @(
                     @{ _ = 'message'; id = 12; date = 1700000000; out = $false; message = 'file'; entities = @(); reply_markup = $null
                         media = @{ _ = 'messageMediaDocument'; document = @{ _ = 'document'; id = [long]1; access_hash = [long]2
@@ -562,10 +593,12 @@ Describe 'Telegram client' {
         }
         It 'waits for an incoming message that satisfies the predicate' {
             $script:Round = 0
-            Mock -ModuleName DlScripts Get-TgHistory {
+            Mock -ModuleName DlScripts Invoke-TgRpc {
                 $script:Round++
-                if ($script:Round -lt 3) { return @(@{ id = 6; out = $true; text = 'me' }) }
-                return @(@{ id = 6; out = $true; text = 'me' }, @{ id = 7; out = $false; text = 'noise' }, @{ id = 8; out = $false; text = 'RESULT list' })
+                $rows = @(@{ id = 6; out = $true; message = 'me' })
+                if ($script:Round -ge 3) { $rows += @{ id = 7; out = $false; message = 'noise' }, @{ id = 8; out = $false; message = 'RESULT list' } }
+                $messages = @($rows | ForEach-Object { @{ _ = 'message'; id = $_.id; date = 0; out = $_.out; message = $_.message; entities = @(); media = $null; reply_markup = $null } })
+                return @{ _ = 'messages.messages'; messages = $messages }
             }
             Mock -ModuleName DlScripts Start-Sleep { }
             $m = Wait-TgReply -Peer @{} -AfterId 5 -TimeoutSec 30 -Predicate { $args[0].text -like 'RESULT*' }
@@ -573,18 +606,21 @@ Describe 'Telegram client' {
             $script:Round | Should -Be 3
         }
         It 'returns $null when nothing arrives in time' {
-            Mock -ModuleName DlScripts Get-TgHistory { return @() }
+            Mock -ModuleName DlScripts Invoke-TgRpc { return @{ _ = 'messages.messages'; messages = @() } }
             $r = Wait-TgReply -Peer @{} -AfterId 5 -TimeoutSec 0 -PollSec 0.01
             $r | Should -BeNullOrEmpty
         }
     }
 
     Context 'Save-TgDocument' {
-        BeforeEach { Set-DlModuleVariable TG_CHUNK 8 }
+        BeforeEach {
+            Set-DlModuleVariable TG_CHUNK 8
+            Mock -ModuleName DlScripts Get-TgConnection { return @{ Dc = $Dc } }
+        }
         AfterEach { Set-DlModuleVariable TG_CHUNK (512 * 1024) }
         It 'downloads chunk by chunk from the document DC and renames on success' {
             $script:Data = [byte[]](1..20)
-            Mock -ModuleName DlScripts Invoke-TgApi {
+            Mock -ModuleName DlScripts Invoke-TgRpc {
                 $off = [int]$Query.offset
                 $n = [math]::Min(8, 20 - $off)
                 return [ordered]@{ _ = 'upload.file'; bytes = [byte[]]$script:Data[$off..($off + $n - 1)] }
@@ -595,10 +631,10 @@ Describe 'Telegram client' {
             ((Get-Item $path).Length) | Should -Be 20
             [System.IO.File]::ReadAllBytes($path)[19] | Should -Be 20
             (Test-Path "$path.part") | Should -BeFalse
-            Should -Invoke -ModuleName DlScripts Invoke-TgApi -Times 3 -Exactly -ParameterFilter { $Dc -eq 4 }
+            Should -Invoke -ModuleName DlScripts Invoke-TgRpc -Times 3 -Exactly -ParameterFilter { $Conn.Dc -eq 4 }
         }
         It 'removes the partial file when the transfer is short' {
-            Mock -ModuleName DlScripts Invoke-TgApi { return [ordered]@{ _ = 'upload.file'; bytes = [byte[]](1, 2, 3) } }
+            Mock -ModuleName DlScripts Invoke-TgRpc { return [ordered]@{ _ = 'upload.file'; bytes = [byte[]](1, 2, 3) } }
             $doc = @{ id = [long]1; access_hash = [long]2; file_reference = [byte[]](9); dc_id = 4; size = [long]20 }
             $path = Join-Path $script:TgDir 'short.bin'
             { Save-TgDocument -Document $doc -Path $path } | Should -Throw '*incomplete*'
