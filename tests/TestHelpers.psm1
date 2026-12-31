@@ -10,12 +10,32 @@ function Import-DlModuleForTest {
     Imports the real module from src, fresh, so tests exercise the code as it runs in production.
     Also discards what the module writes to stderr, so a test run shows only Pester's output; tests
     that assert on stderr capture it themselves with Console.SetError.
+    The network is fake: a request nothing answers throws, and no test reaches a server (this PC's
+    qBittorrent included) by forgetting Use-DlFakeHttp.
+    .PARAMETER RealNetwork
+    For *.Live.Tests.ps1 only.
     #>
     [CmdletBinding()]
-    param()
+    param([switch]$RealNetwork)
 
     [Console]::SetError([System.IO.TextWriter]::Null)
     Import-Module (Join-Path $script:REPO_ROOT 'src/DlScripts/DlScripts.psd1') -Force -Global
+    if ($RealNetwork) {
+        return
+    }
+    Initialize-DlFakeHttp
+    # Also the sessions the code makes for itself (New-DlHttpSession without -Handler).
+    & (Get-Module -Name DlScripts) {
+        function script:New-DlHttpClientHandler {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)][System.Net.CookieContainer]$CookieContainer,
+                [Parameter(Mandatory)][bool]$AllowRedirect
+            )
+            New-Object DlTest.FakeHandler
+        }
+    }
+    $null = Use-DlFakeHttp
 }
 
 function New-DlTestRoot {
@@ -122,15 +142,12 @@ function Use-DlFakeHttp {
 function Reset-DlFakeHttp {
     <#
     .SYNOPSIS
-    Drops the fake sessions, so the next request creates real ones again.
+    Puts a fresh, empty fake behind both shared sessions, so nothing a test set up answers the next one.
     #>
     [CmdletBinding()]
     param()
 
-    & (Get-Module -Name DlScripts) {
-        $script:DL_HTTP_CACHE['Default'] = $null
-        $script:DL_HTTP_CACHE['NoRedirect'] = $null
-    }
+    $null = Use-DlFakeHttp
 }
 
 function New-DlFakeResponse {

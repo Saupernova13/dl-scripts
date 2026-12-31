@@ -5,7 +5,7 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../TestHelpers.psm1') -Force
-    Import-DlModuleForTest
+    Import-DlModuleForTest -RealNetwork
     Publish-DlModuleFunction -Name '*-Tg*', '*-Tl*'
 }
 
