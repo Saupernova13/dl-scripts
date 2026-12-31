@@ -1,3 +1,6 @@
+# dl tv end to end: The Pirate Bay, KissKH and qBittorrent are the fake HTTP handler, fed the client tests'
+# captures; jobs are real and no worker process starts.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
@@ -8,37 +11,55 @@ BeforeAll {
         InModuleScope DlScripts -Parameters @{ Arguments = $Arguments } { Invoke-DlTv @Arguments }
     }
     function script:Set-TvConfig {
-        param([string]$Json)
-        InModuleScope DlScripts -Parameters @{ Json = $Json } { Write-DlTextFile -Path (Get-DlConfigPath) -Content $Json; Clear-DlConfigCache }
+        param([hashtable]$Tv = @{})
+        Set-DlTestConfig @{ tv = $Tv; qbittorrent = @{ url = 'http://qbit' }; destinations = @{ tv = $script:Library; anime_series = (Join-Path $script:Root 'Anime') } }
+        InModuleScope DlScripts { Resolve-DlDestination -Media tv } | Should -BeLike "$($script:Root)*"
     }
-    $script:StrongRows = @(InModuleScope DlScripts -Parameters @{ Json = (Get-DlFixture -Area piratebay -Name 'search-breaking-bad.json' -Raw) } { ConvertFrom-PirateBayJson -Json $Json })
-    $script:DramaRows = @(InModuleScope DlScripts -Parameters @{ Text = (Get-DlFixture -Area kisskh -Name 'search-bad-buddy.json' -Raw) } { ConvertFrom-KissKHJsonList -Text $Text })
-    $script:Drama = (Get-DlFixture -Area kisskh -Name 'drama-4540.json' -Raw) | ConvertFrom-Json
+    # A fresh site. -Show is the one title KissKH finds; -Unreleased and -NoSize are episode ids; a -*Status of 404 fails that search.
+    function script:Set-Site {
+        param([string]$Torrents = $script:Strong, [string]$Show = 'Bad Buddy', [long[]]$Unreleased = @(), [long[]]$NoSize = @(), [int]$PirateStatus = 200, [int]$KissStatus = 200)
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('^GET https://apibay\.org/q\.php', (New-DlFakeResponse -Text $Torrents -Status $PirateStatus))
+        $hits = if ($Show) { "[{`"id`":4540,`"title`":`"$Show`",`"episodesCount`":12}]" } else { '[]' }
+        $script:Http.AddRoute('^GET https://(kisskh\.co|mirror\.test)/api/DramaList/Search', (New-DlFakeResponse -Text $hits -Status $KissStatus))
+        $script:Http.AddRoute('^GET https://(kisskh\.co|mirror\.test)/api/DramaList/Drama/4540', (New-DlFakeResponse -Text $script:Drama))
+        foreach ($id in $script:EpisodeIds) {
+            $video = if ($Unreleased -contains $id) { '' } else { "https://cdn.test/$id.mp4" }
+            $script:Http.AddRoute("/api/DramaList/Episode/$id\.png", (New-DlFakeResponse -Json @{ Video = $video }))
+        }
+        foreach ($id in $NoSize) { $script:Http.AddRoute("https://cdn\.test/$id\.mp4", (New-DlFakeResponse -Status 404)) }
+        $script:Http.AddRoute('^HEAD https://cdn\.test/', (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 1000)))
+        Add-DlFakeQBittorrent -Handler $script:Http
+    }
+    function script:Get-Asked { param([string]$Match) @($script:Http.GetRequests() | Where-Object { ([string]$_.Uri) -match $Match }) }
+    # What qBittorrent was asked to add: one decoded request body per add.
+    function script:Get-Added { @(Get-DlFakeQBittorrentChange -Handler $script:Http | Where-Object { $_ -like 'add *' } | ForEach-Object { [System.Net.WebUtility]::UrlDecode($_) }) }
+    function script:Get-TvJobs { InModuleScope DlScripts { @(Get-DlJobList) } }
+    function script:Get-TvJob { param([string]$Id) InModuleScope DlScripts -Parameters @{ Id = $Id } { Get-DlJobRecord -Id $Id } }
+    function script:Get-Warned { @([System.IO.File]::ReadAllLines($script:Log) | Where-Object { $_ -like '*WARN*different show*' }) }
+    $script:Strong = Get-DlFixture -Area piratebay -Name 'search-breaking-bad.json' -Raw
+    $script:Weak = $script:Strong -replace '"seeders":"\d+"', '"seeders":"1"'
+    $script:Drama = Get-DlFixture -Area kisskh -Name 'drama-4540.json' -Raw
+    $script:EpisodeIds = @(($script:Drama | ConvertFrom-Json).episodes | Sort-Object -Property number | ForEach-Object { [long]$_.id })
 }
 
 Describe 'Invoke-DlTv' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Library = Join-Path $script:Root 'TV'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Rows = $script:StrongRows
-        $script:BadSize = 1000
-        Mock -ModuleName DlScripts Search-PirateBay { $script:Rows }
-        Mock -ModuleName DlScripts Search-KissKH { $script:DramaRows }
-        Mock -ModuleName DlScripts Get-KissKHDrama { $script:Drama }
-        Mock -ModuleName DlScripts Get-KissKHStreamUrl { if ($EpisodeId -eq 0) { $null } else { "https://cdn.test/$EpisodeId.mp4" } }
-        Mock -ModuleName DlScripts Get-DlStreamSize { 1000 }
-        $script:Started = @{ Job = $null; Torrent = $null }
-        Mock -ModuleName DlScripts Start-DlJob { $script:Started.Job = $Job; 4242 }
-        Mock -ModuleName DlScripts Add-DlTorrent {
-            $script:Started.Torrent = @{ Tool = $Tool; Title = $Title; Uri = $Uri; SavePath = $SavePath; Data = $Data }
-            [pscustomobject]@{ tool = $Tool; status = 'queued'; title = $Title; destination = $SavePath }
-        }
-        function script:Use-WeakTorrents { $script:Rows = @($script:StrongRows | ForEach-Object { $row = $_ | Select-Object *; $row.Seeders = 1; $row }) }
-        function script:Use-Show { param([string]$Title) $script:DramaRows = @([pscustomobject]@{ id = 4540; title = $Title; episodesCount = 12 }) }
+        $script:Log = Join-Path $script:Root 'tv.log'
+        InModuleScope DlScripts -Parameters @{ Log = $script:Log } { Set-DlLogOption -Quiet:$true -FilePath $Log }
+        Set-TvConfig
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+        # Stream sizes are asked on a session of their own.
+        Mock -ModuleName DlScripts New-DlHttpClientHandler { $script:Http }
+        Set-Site
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered with a worker, takes the query from position 0, documents every parameter and has its config defaults' {
         $command = InModuleScope DlScripts { Get-DlCommand -Name 'tv' }
@@ -64,36 +85,40 @@ Describe 'Invoke-DlTv' {
             $result = Invoke-Tv
             $result.status | Should -Be 'queued'
             $result.title | Should -BeLike 'Breaking Bad (2008) Season 1-5*'
-            $script:Started.Torrent.SavePath | Should -Be (Join-Path $script:Library 'Breaking Bad (2008)')
-            $script:Started.Torrent.Tool | Should -Be 'tv'
-            $script:Started.Torrent.Uri | Should -BeLike 'magnet:?xt=urn:btih:B43DF67A*'
-            $script:Started.Torrent.Data.seeders | Should -Be 482
-            $script:Started.Torrent.Data.kind | Should -Be 'multi-season'
-            $script:Started.Torrent.Data.titleMatch | Should -BeTrue
-            Should -Invoke -ModuleName DlScripts Search-KissKH -Times 0 -Exactly
+            $result.destination | Should -Be (Join-Path $script:Library 'Breaking Bad (2008)')
+            $result.seeders | Should -Be 482
+            $result.kind | Should -Be 'multi-season'
+            $result.titleMatch | Should -BeTrue
+            $added = @(Get-Added)
+            $added.Count | Should -Be 1
+            $added[0] | Should -BeLike '*magnet:?xt=urn:btih:B43DF67A*'
+            $added[0] | Should -BeLike "*savepath=$($result.destination)*"
+            @(Get-Asked 'kisskh').Count | Should -Be 0
         }
 
         It 'files a season pack under Season NN and a complete series in the show folder' {
             $listed = Invoke-Tv @{ List = $true }
-            Invoke-Tv @{ Pick = @($listed.items | Where-Object { $_.title -like 'Breaking Bad Season 1 Complete*' })[0].index } | Out-Null
-            $script:Started.Torrent.SavePath | Should -Be (Join-Path (Join-Path $script:Library 'Breaking Bad') 'Season 01')
+            $pick = @($listed.items | Where-Object { $_.title -like 'Breaking Bad Season 1 Complete*' })[0].index
+            (Invoke-Tv @{ Pick = $pick }).destination | Should -Be (Join-Path (Join-Path $script:Library 'Breaking Bad') 'Season 01')
         }
 
         It 'warns, flags titleMatch false and still downloads when the best torrent is another show' {
-            $script:Rows = @([pscustomobject]@{ Name = 'Cold Case Files 2017 Season 4 Complete 1080p'; Magnet = 'magnet:?xt=urn:btih:AAAA'; Seeders = 50; Leechers = 0; SizeBytes = 1GB })
+            Set-Site -Torrents '[{"id":"1","name":"Cold Case Files 2017 Season 4 Complete 1080p","info_hash":"AAAA","leechers":"0","seeders":"50","size":"1073741824"}]'
             $listed = Invoke-Tv @{ Query = 'Cold Case'; List = $true }
             $listed.items[0].titleMatch | Should -BeFalse
-            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*Cold Case Files 2017*different show*Cold Case Files (2017)*' }
-            $script:Started.Torrent | Should -BeNullOrEmpty
-            (Invoke-Tv @{ Query = 'Cold Case' }).status | Should -Be 'queued'
-            $script:Started.Torrent.Data.titleMatch | Should -BeFalse
-            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*different show*' }
+            @(Get-Warned).Count | Should -Be 1
+            @(Get-Warned)[0] | Should -BeLike '*Cold Case Files 2017*different show*Cold Case Files (2017)*'
+            Get-Added | Should -BeNullOrEmpty
+            $result = Invoke-Tv @{ Query = 'Cold Case' }
+            $result.status | Should -Be 'queued'
+            $result.titleMatch | Should -BeFalse
+            @(Get-Warned).Count | Should -Be 2
         }
 
         It 'does not warn when the show matches' {
             $listed = Invoke-Tv @{ List = $true }
             $listed.items[0].titleMatch | Should -BeTrue
-            Should -Invoke -ModuleName DlScripts Write-DlLog -Times 0 -Exactly -ParameterFilter { $Message -like '*different show*' }
+            Get-Warned | Should -BeNullOrEmpty
         }
 
         It 'ignores --episodes for a torrent' {
@@ -114,14 +139,13 @@ Describe 'Invoke-DlTv' {
             $pack.seeders | Should -Be 160
             $pack.kind | Should -Be 'torrent'
             $result.message | Should -BeLike '*--pick <n>*'
-            $script:Started.Torrent | Should -BeNullOrEmpty
-            $script:Started.Job | Should -BeNullOrEmpty
+            Get-Added | Should -BeNullOrEmpty
+            Get-TvJobs | Should -BeNullOrEmpty
         }
 
         It '--pick n queues candidate n from the same numbering' {
             $listed = Invoke-Tv @{ List = $true }
-            Invoke-Tv @{ Pick = 3 } | Out-Null
-            $script:Started.Torrent.Title | Should -Be $listed.items[2].title
+            (Invoke-Tv @{ Pick = 3 }).title | Should -Be $listed.items[2].title
         }
 
         It 'rejects a --pick outside the list' {
@@ -131,62 +155,58 @@ Describe 'Invoke-DlTv' {
 
         It 'rejects a bad --episodes before searching' {
             { Invoke-Tv @{ Episodes = '4-1' } } | Should -Throw '*end is before the start*'
-            Should -Invoke -ModuleName DlScripts Search-PirateBay -Times 0 -Exactly
+            @(Get-Asked 'apibay').Count | Should -Be 0
         }
     }
 
     Context 'the KissKH fallback' {
-        BeforeEach { Use-Show 'Bad Buddy' }
-
         It 'uses KissKH when the best torrent is weak and the title matches exactly' {
-            Use-WeakTorrents
+            Set-Site -Torrents $script:Weak
             $result = Invoke-Tv @{ Query = 'Bad Buddy' }
             $result.status | Should -Be 'started'
             $result.show | Should -Be 'Bad Buddy'
-            Should -Invoke -ModuleName DlScripts Add-DlTorrent -Times 0 -Exactly
+            Get-Added | Should -BeNullOrEmpty
         }
 
         It 'uses KissKH when there is no torrent at all' {
-            $script:Rows = @()
+            Set-Site -Torrents '[]'
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'started'
         }
 
         It 'stays with a healthy torrent' {
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'queued'
-            Should -Invoke -ModuleName DlScripts Search-KissKH -Times 0 -Exactly
+            @(Get-Asked 'kisskh').Count | Should -Be 0
         }
 
         It 'keeps the weak torrent when KissKH has no exact match' {
-            Use-WeakTorrents
-            Use-Show 'Bad Buddy 2'
+            Set-Site -Torrents $script:Weak -Show 'Bad Buddy 2'
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'queued'
         }
 
         It 'keeps the weak torrent when the fallback is switched off' {
-            Use-WeakTorrents
-            Set-TvConfig '{ "tv": { "kisskhFallback": false } }'
+            Set-Site -Torrents $script:Weak
+            Set-TvConfig @{ kisskhFallback = $false }
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'queued'
-            Should -Invoke -ModuleName DlScripts Search-KissKH -Times 0 -Exactly
+            @(Get-Asked 'kisskh').Count | Should -Be 0
         }
 
         It 'keeps the weak torrent when KissKH cannot be reached' {
-            Use-WeakTorrents
-            Mock -ModuleName DlScripts Search-KissKH { throw 'offline' }
+            Set-Site -Torrents $script:Weak -KissStatus 404
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'queued'
         }
 
         It 'treats a failed Pirate Bay search as no torrents' {
-            Mock -ModuleName DlScripts Search-PirateBay { throw 'apibay is down' }
+            Set-Site -PirateStatus 404
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'started'
         }
 
         It 'honours tv.minSeeders' {
-            Set-TvConfig '{ "tv": { "minSeeders": 1000 } }'
+            Set-TvConfig @{ minSeeders = 1000 }
             (Invoke-Tv @{ Query = 'Bad Buddy' }).status | Should -Be 'started'
         }
 
         It 'lists the torrents then the KissKH option, defaulting to KissKH when it would be used' {
-            Use-WeakTorrents
+            Set-Site -Torrents $script:Weak
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; List = $true }
             @($result.items).Count | Should -Be 11
             $result.items[0].picked | Should -BeFalse
@@ -197,7 +217,7 @@ Describe 'Invoke-DlTv' {
             $kisskh.episodes | Should -Be 12
             $kisskh.path | Should -Be (Join-Path $script:Library 'Bad Buddy')
             $kisskh.picked | Should -BeTrue
-            $script:Started.Job | Should -BeNullOrEmpty
+            Get-TvJobs | Should -BeNullOrEmpty
         }
 
         It 'does not offer KissKH in the list when the fallback would not consult it' {
@@ -206,30 +226,27 @@ Describe 'Invoke-DlTv' {
         }
 
         It '--pick on the last number of a list with KissKH takes KissKH' {
-            Use-WeakTorrents
+            Set-Site -Torrents $script:Weak
             (Invoke-Tv @{ Query = 'Bad Buddy'; Pick = 11 }).status | Should -Be 'started'
             (Invoke-Tv @{ Query = 'Bad Buddy'; Pick = 2 }).status | Should -Be 'queued'
         }
     }
 
     Context '--asian' {
-        BeforeEach { Use-Show 'Bad Buddy' }
-
         It 'goes straight to KissKH and never searches torrents' {
             (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).status | Should -Be 'started'
-            Should -Invoke -ModuleName DlScripts Search-PirateBay -Times 0 -Exactly
+            @(Get-Asked 'apibay').Count | Should -Be 0
         }
 
         It 'matches loosely: a title that starts with the query' {
-            Use-Show 'Bad Buddy The Series'
+            Set-Site -Show 'Bad Buddy The Series'
             (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).status | Should -Be 'started'
         }
 
         It 'is notFound when KissKH has no match, without trying torrents' {
-            Use-Show 'Something Else'
-            $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }
-            $result.status | Should -Be 'notFound'
-            Should -Invoke -ModuleName DlScripts Search-PirateBay -Times 0 -Exactly
+            Set-Site -Show 'Something Else'
+            (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).status | Should -Be 'notFound'
+            @(Get-Asked 'apibay').Count | Should -Be 0
         }
 
         It 'lists only the KissKH option' {
@@ -240,14 +257,12 @@ Describe 'Invoke-DlTv' {
         }
 
         It 'fails when KissKH cannot be reached' {
-            Mock -ModuleName DlScripts Search-KissKH { throw 'offline' }
-            { Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true } } | Should -Throw '*offline*'
+            Set-Site -KissStatus 404
+            { Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true } } | Should -Throw '*404*'
         }
     }
 
     Context 'the KissKH job' {
-        BeforeEach { Use-Show 'Bad Buddy' }
-
         It 'starts a bytes job with every episode, the sizes summed and the config carried in its state' {
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }
             $result.show | Should -Be 'Bad Buddy'
@@ -256,7 +271,7 @@ Describe 'Invoke-DlTv' {
             $result.destination | Should -Be (Join-Path $script:Library 'Bad Buddy')
             $result.jobId | Should -Match '^[0-9a-f]{12}$'
             $result.message | Should -Be "Check: dl status $($result.jobId)"
-            $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+            $job = Get-TvJob $result.jobId
             $job.tool | Should -Be 'tv'
             $job.status | Should -Be 'pending'
             $job.progress.unit | Should -Be 'bytes'
@@ -268,13 +283,13 @@ Describe 'Invoke-DlTv' {
             @($job.state.items).Count | Should -Be 12
             $job.state.items[0].label | Should -Be 'E01'
             $job.state.items[0].status | Should -Be 'pending'
-            $script:Started.Job.id | Should -Be $result.jobId
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly -ParameterFilter { $ArgumentList -contains $result.jobId }
         }
 
         It 'honours --episodes' {
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '3-4' }
             $result.episodes | Should -Be 2
-            $script:Started.Job.state.items[0].label | Should -Be 'E03'
+            (Get-TvJob $result.jobId).state.items[0].label | Should -Be 'E03'
         }
 
         It 'is notFound for a range with no episodes' {
@@ -282,25 +297,23 @@ Describe 'Invoke-DlTv' {
         }
 
         It 'counts items instead of bytes when a size is unknown' {
-            $firstId = ($script:Drama.episodes | Sort-Object -Property number | Select-Object -First 1).id
-            Mock -ModuleName DlScripts Get-DlStreamSize { $null } -ParameterFilter ([scriptblock]::Create("`$Uri -like '*/$firstId.mp4'"))
+            Set-Site -NoSize $script:EpisodeIds[0]
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-2' }
-            $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+            $job = Get-TvJob $result.jobId
             $job.progress.unit | Should -Be 'items'
             $job.progress.total | Should -Be 2
             $result.bytes | Should -BeNullOrEmpty
         }
 
         It 'leaves out unreleased episodes and says so' {
-            $firstId = ($script:Drama.episodes | Sort-Object -Property number | Select-Object -First 1).id
-            Mock -ModuleName DlScripts Get-KissKHStreamUrl { $null } -ParameterFilter ([scriptblock]::Create("`$EpisodeId -eq $firstId"))
+            Set-Site -Unreleased $script:EpisodeIds[0]
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-2' }
             $result.episodes | Should -Be 1
             @($result.notReleased) | Should -Be @('E01')
         }
 
         It 'is notFound when nothing is released yet' {
-            Mock -ModuleName DlScripts Get-KissKHStreamUrl { $null }
+            Set-Site -Unreleased $script:EpisodeIds
             (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1' }).status | Should -Be 'notFound'
         }
 
@@ -312,7 +325,7 @@ Describe 'Invoke-DlTv' {
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-2' }
             $result.status | Should -Be 'upToDate'
             $result.destination | Should -Be $folder
-            $script:Started.Job | Should -BeNullOrEmpty
+            Get-TvJobs | Should -BeNullOrEmpty
         }
 
         It 'skips the episodes on disk and fetches the rest' {
@@ -321,7 +334,7 @@ Describe 'Invoke-DlTv' {
             [System.IO.File]::WriteAllBytes((Join-Path $folder 'Bad Buddy S01E01.mp4'), [byte[]](1))
             $result = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-3' }
             $result.episodes | Should -Be 2
-            @($script:Started.Job.state.items | ForEach-Object { $_.label }) | Should -Be @('E02', 'E03')
+            @((Get-TvJob $result.jobId).state.items | ForEach-Object { $_.label }) | Should -Be @('E02', 'E03')
         }
 
         It 'returns the running job when the same show is asked for again' {
@@ -329,7 +342,7 @@ Describe 'Invoke-DlTv' {
             $again = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '2-3' }
             $again.status | Should -Be 'started'
             $again.jobId | Should -Be $first.jobId
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
         }
 
         It 'continues a paused job for the same episodes' {
@@ -337,14 +350,14 @@ Describe 'Invoke-DlTv' {
             InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { $job = Get-DlJobRecord -Id $Id; $job.status = 'paused'; Save-DlJob -Job $job }
             (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).jobId | Should -Be $first.jobId
             (InModuleScope DlScripts -Parameters @{ Id = $first.jobId } { (Get-DlJobRecord -Id $Id).status }) | Should -Be 'pending'
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 2 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 2 -Exactly
         }
 
         It 'starts a job for only the episodes no unfinished job has' {
             $first = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-2' }
             $second = Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true; Episodes = '1-4' }
             $second.jobId | Should -Not -Be $first.jobId
-            @($script:Started.Job.state.items | ForEach-Object { $_.label }) | Should -Be @('E03', 'E04')
+            @((Get-TvJob $second.jobId).state.items | ForEach-Object { $_.label }) | Should -Be @('E03', 'E04')
         }
 
         It 'starts a new job after a failed one' {
@@ -354,22 +367,22 @@ Describe 'Invoke-DlTv' {
         }
 
         It 'reads the sub languages and the size cap from the config' {
-            Set-TvConfig '{ "tv": { "kisskhSubLangs": ["en", "ar"], "kisskhMaxEpisodeGB": 2 } }'
-            Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true } | Out-Null
-            @($script:Started.Job.state.subLangs) | Should -Be @('en', 'ar')
-            $script:Started.Job.state.maxEpisodeGB | Should -Be 2
+            Set-TvConfig @{ kisskhSubLangs = @('en', 'ar'); kisskhMaxEpisodeGB = 2 }
+            $job = Get-TvJob (Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true }).jobId
+            @($job.state.subLangs) | Should -Be @('en', 'ar')
+            $job.state.maxEpisodeGB | Should -Be 2
         }
 
         It 'asks KissKH at the configured base URL' {
-            Set-TvConfig '{ "tv": { "kisskhBaseUrl": "https://mirror.test/" } }'
+            Set-TvConfig @{ kisskhBaseUrl = 'https://mirror.test/' }
             Invoke-Tv @{ Query = 'Bad Buddy'; Asian = $true } | Out-Null
-            Should -Invoke -ModuleName DlScripts Search-KissKH -ParameterFilter { $BaseUrl -eq 'https://mirror.test' }
+            @(Get-Asked '^https://mirror\.test/api/').Count | Should -BeGreaterThan 0
+            @(Get-Asked 'kisskh\.co').Count | Should -Be 0
         }
     }
 
     It 'is notFound when neither source has the show' {
-        $script:Rows = @()
-        Mock -ModuleName DlScripts Search-KissKH { @() }
+        Set-Site -Torrents '[]' -Show ''
         $result = Invoke-Tv @{ Query = 'Nothing Here' }
         $result.status | Should -Be 'notFound'
         $result.title | Should -Be 'Nothing Here'
