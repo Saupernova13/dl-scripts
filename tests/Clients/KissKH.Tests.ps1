@@ -128,50 +128,51 @@ Describe 'subtitle decryption' {
 
 Describe 'the API calls' {
     BeforeEach {
-        $script:Asked = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $script:Asked += [pscustomobject]@{ Uri = $Uri; Headers = $Headers }
-            if ($Uri -like '*DramaList/Search*') { return (Get-DlFixture -Area kisskh -Name 'search-bad-buddy.json' -Raw) }
-            if ($Uri -like '*DramaList/Drama/*') { return (Get-DlFixture -Area kisskh -Name 'drama-4540.json' -Raw) }
-            if ($Uri -like '*DramaList/Episode/*') { return '{"Video":"https://cdn.test/a.mp4?sig=1"}' }
-            return '[{"land":"en","src":"https://cdn.test/s.srt"},{"land":"ar","src":"https://cdn.test/s.txt1"}]'
+        $script:Http = Use-DlFakeHttp
+        function script:Add-Page {
+            param([string]$Route, [string]$Text)
+            $script:Http.AddRoute($Route, (New-DlFakeResponse -Text $Text))
         }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'searches with the query escaped, the Referer set and the 50 results parsed' {
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        Add-Page ([regex]::Escape('GET https://kk.test/api/DramaList/Search?q=bad%20buddy&type=0') + '\n') (Get-DlFixture -Area kisskh -Name 'search-bad-buddy.json' -Raw)
         $results = @(InModuleScope DlScripts { Search-KissKH -Query 'bad buddy' -BaseUrl 'https://kk.test/' })
-        $script:Asked[0].Uri | Should -Be 'https://kk.test/api/DramaList/Search?q=bad%20buddy&type=0'
-        $script:Asked[0].Headers['Referer'] | Should -Be 'https://kk.test/'
+        $script:Http.GetRequests()[0].Headers['Referer'] | Should -Be 'https://kk.test/'
         $results.Count | Should -Be 50
     }
 
     It 'returns an empty list for an empty search' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { Get-DlFixture -Area kisskh -Name 'search-empty.json' -Raw }
+        Add-Page '.' (Get-DlFixture -Area kisskh -Name 'search-empty.json' -Raw)
         @(InModuleScope DlScripts { Search-KissKH -Query 'zzz' }).Count | Should -Be 0
     }
 
     It 'reads a drama with its episodes' {
+        Add-Page '^GET https://kisskh\.co/api/DramaList/Drama/4540\?isq=false\n' (Get-DlFixture -Area kisskh -Name 'drama-4540.json' -Raw)
         $drama = InModuleScope DlScripts { Get-KissKHDrama -Id 4540 }
-        $script:Asked[0].Uri | Should -Be 'https://kisskh.co/api/DramaList/Drama/4540?isq=false'
         $drama.title | Should -Be 'Bad Buddy'
         @($drama.episodes).Count | Should -Be 12
     }
 
     It 'signs the stream request with the kkey and returns the video url' {
+        Add-Page '.' '{"Video":"https://cdn.test/a.mp4?sig=1"}'
         $url = InModuleScope DlScripts { Get-KissKHStreamUrl -EpisodeId 84998 }
         $url | Should -Be 'https://cdn.test/a.mp4?sig=1'
-        $script:Asked[0].Uri | Should -Match '^https://kisskh\.co/api/DramaList/Episode/84998\.png\?err=false&ts=null&time=null&kkey=[0-9A-F]{256}$'
+        $script:Http.GetRequests()[0].Uri | Should -Match '^https://kisskh\.co/api/DramaList/Episode/84998\.png\?err=false&ts=null&time=null&kkey=[0-9A-F]{256}$'
     }
 
     It 'lists the subtitle tracks with the subtitle kkey' {
+        Add-Page '.' '[{"land":"en","src":"https://cdn.test/s.srt"},{"land":"ar","src":"https://cdn.test/s.txt1"}]'
         $tracks = @(InModuleScope DlScripts { Get-KissKHSubtitleTrack -EpisodeId 84998 })
         $tracks.Count | Should -Be 2
         $tracks[0].land | Should -Be 'en'
-        $script:Asked[0].Uri | Should -Match '^https://kisskh\.co/api/Sub/84998\?kkey=[0-9A-F]{256}$'
+        $script:Http.GetRequests()[0].Uri | Should -Match '^https://kisskh\.co/api/Sub/84998\?kkey=[0-9A-F]{256}$'
     }
 
     It 'fetches a plain .srt track as is' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { "1`n00:00:01,000 --> 00:00:02,000`nplain`n" }
+        Add-Page '^GET https://cdn\.test/s\.srt\n' "1`n00:00:01,000 --> 00:00:02,000`nplain`n"
         $srt = InModuleScope DlScripts { Get-KissKHSubtitle -Track ([pscustomobject]@{ land = 'en'; src = 'https://cdn.test/s.srt' }) }
         $srt | Should -Match 'plain'
     }
