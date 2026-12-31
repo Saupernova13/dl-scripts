@@ -4,7 +4,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Get-SafeRomName', 'Get-RomGameFile', 'Move-RomGame', 'Repair-RomSheet', 'Get-RomLeftover', 'Remove-RomLeftover'
-    Mock -ModuleName DlScripts Write-DlLog { }
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
     $script:TestRoot = New-DlTestRoot
 
     function New-TFile {
