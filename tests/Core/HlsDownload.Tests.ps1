@@ -174,17 +174,25 @@ Describe 'ConvertTo-DlMp4' {
         $script:Ts = Join-Path $script:Root 'Show S01E01.ts'
         [System.IO.File]::WriteAllBytes($script:Ts, [byte[]](1, 2, 3))
         InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # ffmpeg is looked up in an empty PATH and then in this folder, never on this PC.
+        $script:Bin = Join-Path $script:Root 'bin'
+        New-Item -ItemType Directory -Path $script:Bin | Out-Null
+        $script:SavedPath = $env:PATH
+        $env:PATH = $script:Bin
+        Mock -ModuleName DlScripts Get-DlKnownToolDirectory { $script:Bin }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        $env:PATH = $script:SavedPath
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'keeps the .ts when ffmpeg is not found' {
-        Mock -ModuleName DlScripts Find-DlNativeTool { throw "'ffmpeg' was not found." }
         InModuleScope DlScripts -Parameters @{ Ts = $script:Ts } { ConvertTo-DlMp4 -Path $Ts } | Should -Be $script:Ts
         Test-Path -LiteralPath $script:Ts | Should -BeTrue
     }
 
     It 'remuxes to .mp4 and removes the .ts' {
-        Mock -ModuleName DlScripts Find-DlNativeTool { 'ffmpeg' }
+        New-Item -ItemType File -Path (Join-Path $script:Bin 'ffmpeg'), (Join-Path $script:Bin 'ffmpeg.exe') | Out-Null
         Mock -ModuleName DlScripts Invoke-DlNativeTool { [System.IO.File]::WriteAllBytes($ArgumentList[-1], [byte[]](9, 9)); [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' } }
         $mp4 = InModuleScope DlScripts -Parameters @{ Ts = $script:Ts } { ConvertTo-DlMp4 -Path $Ts }
         $mp4 | Should -Be (Join-Path $script:Root 'Show S01E01.mp4')
@@ -194,7 +202,7 @@ Describe 'ConvertTo-DlMp4' {
     }
 
     It 'keeps the .ts when ffmpeg fails' {
-        Mock -ModuleName DlScripts Find-DlNativeTool { 'ffmpeg' }
+        New-Item -ItemType File -Path (Join-Path $script:Bin 'ffmpeg'), (Join-Path $script:Bin 'ffmpeg.exe') | Out-Null
         Mock -ModuleName DlScripts Invoke-DlNativeTool { [pscustomobject]@{ ExitCode = 1; StdOut = ''; StdErr = 'boom' } }
         InModuleScope DlScripts -Parameters @{ Ts = $script:Ts } { ConvertTo-DlMp4 -Path $Ts } | Should -Be $script:Ts
         Test-Path -LiteralPath $script:Ts | Should -BeTrue
