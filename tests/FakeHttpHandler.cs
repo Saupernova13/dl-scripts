@@ -1,4 +1,4 @@
-// A fake HttpMessageHandler for the tests. It serves canned responses from a queue and/or a byte
+// A fake HttpMessageHandler for the tests. It serves canned responses by route, from a queue and/or a byte
 // payload that honours Range, can fail or stall once part-way through a body, and records every
 // request. It never calls back into PowerShell: handler threads have no runspace.
 // Written in C# 5 so Windows PowerShell 5.1 can compile it.
@@ -8,6 +8,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -119,8 +120,15 @@ namespace DlTest
         public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
     }
 
+    public sealed class FakeRoute
+    {
+        public string Pattern;
+        public readonly Queue<FakeResponse> Responses = new Queue<FakeResponse>();
+    }
+
     public sealed class FakeHandler : HttpMessageHandler
     {
+        private readonly List<FakeRoute> routes = new List<FakeRoute>();
         private readonly Queue<FakeResponse> queue = new Queue<FakeResponse>();
         private readonly List<RecordedRequest> requests = new List<RecordedRequest>();
         private readonly object gate = new object();
@@ -148,6 +156,22 @@ namespace DlTest
             lock (gate) { queue.Enqueue(response); }
         }
 
+        // The pattern is matched against "METHOD absolute-URI\nbody"; the route's last response is reused.
+        public void AddRoute(string pattern, FakeResponse response)
+        {
+            lock (gate)
+            {
+                FakeRoute route = routes.Find(r => r.Pattern == pattern);
+                if (route == null)
+                {
+                    route = new FakeRoute();
+                    route.Pattern = pattern;
+                    routes.Add(route);
+                }
+                route.Responses.Enqueue(response);
+            }
+        }
+
         public RecordedRequest[] GetRequests()
         {
             lock (gate) { return requests.ToArray(); }
@@ -157,7 +181,15 @@ namespace DlTest
         {
             lock (gate)
             {
-                requests.Add(Record(request));
+                RecordedRequest recorded = Record(request);
+                requests.Add(recorded);
+                string text = recorded.Method + " " + request.RequestUri.AbsoluteUri + "\n" + (recorded.Body ?? "");
+                FakeRoute route = routes.Find(r => Regex.IsMatch(text, r.Pattern));
+                if (route != null)
+                {
+                    FakeResponse next = route.Responses.Count > 1 ? route.Responses.Dequeue() : route.Responses.Peek();
+                    return Answer(request, next, cancellationToken);
+                }
                 if (queue.Count > 0) { return Answer(request, queue.Dequeue(), cancellationToken); }
                 if (Payload != null) { return Task.FromResult(FromPayload(request)); }
             }

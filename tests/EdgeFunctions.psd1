@@ -1,0 +1,16 @@
+# The only functions of this module a test may mock: each is one call to the outside world.
+@{
+    Functions = @(
+        # clock
+        'Get-DlUtcNow', 'Wait-DlDelay'
+        # platform facts
+        'Test-DlWindows', 'Get-DlHomeDir', 'Test-DlStderrInteractive', 'Get-DlKnownToolDirectory'
+        # OS processes
+        'Invoke-DlNativeTool', 'Start-DlDetachedProcess', 'Stop-DlProcessTree', 'Test-DlProcessAlive',
+        'Get-DlProcessCommandLine', 'Get-DlProcessStartTime'
+        # Telegram server
+        'Invoke-TgRpc', 'Get-TgConnection'
+        # PS5Tools module
+        'Import-DlPs5Tools'
+    )
+}
