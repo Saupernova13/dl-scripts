@@ -33,7 +33,7 @@ Describe 'the credential store' {
 
     It 'on Linux stores the secret as is and makes the file owner-only before writing it' {
         Mock -ModuleName DlScripts Test-DlWindows { $false }
-        Mock -ModuleName DlScripts Set-DlOwnerOnlyFile { $script:Locked = (Get-Item -LiteralPath $Path).Length }
+        Mock -ModuleName DlScripts Set-DlUnixMode600 { $script:Locked = (Get-Item -LiteralPath $Path).Length }
         $script:Locked = $null
         $secret = New-Secret 'plainvalue'
         $path = InModuleScope DlScripts -Parameters @{ Secret = $secret } { Set-DlCredential -Name 'x' -UserName 'u' -Secret $Secret }
