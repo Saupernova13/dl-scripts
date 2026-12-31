@@ -137,3 +137,10 @@ Describe 'Invoke-RomSteamDrain' {
         (InModuleScope DlScripts { Get-DlCommand -Name 'steam-sync' }).Function | Should -Be 'Invoke-DlSteamSync'
     }
 }
+
+Describe 'Import-RomDesktopSessionEnv' {
+    It 'needs no desktop session on Windows, so the built-in SRM run can go ahead' {
+        Mock -ModuleName DlScripts Test-DlWindows { $true }
+        InModuleScope DlScripts { Import-RomDesktopSessionEnv } | Should -BeTrue
+    }
+}
