@@ -7,7 +7,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Select-*', 'Get-RgtRegions', 'Get-RomFailureReason', 'Get-VitaLink*', 'Get-RgtResultsFromHtml', 'Get-LinksFromHtml', 'Get-Ps2*', 'ConvertTo-RomMatchText', 'Resolve-RomRegion', 'Test-RomPhrase', 'Get-RomRegionRank', 'Test-TgResultsCoverQuery'
-    Mock -ModuleName DlScripts Write-DlLog { }
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
 
     function script:Get-Fixture {
         param([string]$Name)
