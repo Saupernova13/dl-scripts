@@ -107,7 +107,7 @@ function Get-YifySubsCandidate {
     $ranked = foreach ($row in [regex]::Matches([string]$page, $script:YIFYSUBS_ROW_PATTERN)) {
         ConvertFrom-YifySubsRow -Html $row.Value -LanguageName $languageName -ImdbNumber $imdb -VideoToken $tokens -DownloadUrl $download
     }
-    return @($ranked | Sort-Object -Property Score -Descending)
+    return @($ranked | Select-DlBestFirst)
 }
 
 function Get-YifySubsBytes {

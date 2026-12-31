@@ -9,6 +9,8 @@ BeforeAll {
 }
 
 Describe 'Weeb Central search' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'parses the result link and title' {
         $rows = @(Invoke-Parse 'ConvertFrom-WeebCentralSearchHtml' @{ Html = (Get-Html 'search.html') })
         $rows.Count | Should -Be 1
@@ -18,17 +20,19 @@ Describe 'Weeb Central search' {
     }
 
     It 'posts the query as the text form field with the htmx header' {
-        $script:Asked = @{}
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked.Uri = $Uri; $script:Asked.Form = $Form; $script:Asked.Headers = $Headers; Get-DlFixture -Area weebcentral -Name 'search.html' -Raw }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^POST https://weebcentral\.com/search/simple\?location=main\n', (New-DlFakeResponse -Text (Get-Html 'search.html')))
         $rows = @(InModuleScope DlScripts { Search-WeebCentral -Query 'omniscient reader' })
         $rows[0].Id | Should -Be '01J76XYDMWWJX3T4BFWR84FQQK'
-        $script:Asked.Uri | Should -Be 'https://weebcentral.com/search/simple?location=main'
-        $script:Asked.Form.text | Should -Be 'omniscient reader'
-        $script:Asked.Headers['HX-Request'] | Should -Be 'true'
+        $sent = $http.GetRequests()[0]
+        $sent.Body | Should -Be 'text=omniscient%20reader'
+        $sent.Headers['HX-Request'] | Should -Be 'true'
     }
 }
 
 Describe 'Weeb Central series page' {
+    AfterEach { Reset-DlFakeHttp }
+
     BeforeAll {
         $script:Series = Invoke-Parse 'ConvertFrom-WeebCentralSeriesHtml' @{ Html = (Get-Html 'series.html'); Id = '01J76XYDMWWJX3T4BFWR84FQQK' }
     }
@@ -49,13 +53,15 @@ Describe 'Weeb Central series page' {
     }
 
     It 'fetches the series page by id' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:AskedUri = $Uri; Get-DlFixture -Area weebcentral -Name 'series.html' -Raw }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^GET https://weebcentral\.com/series/ABC\n', (New-DlFakeResponse -Text (Get-Html 'series.html')))
         (InModuleScope DlScripts { Get-WeebCentralSeries -Id 'ABC' }).Title | Should -Be 'Omniscient Reader'
-        $script:AskedUri | Should -Be 'https://weebcentral.com/series/ABC'
     }
 }
 
 Describe 'Weeb Central chapter list' {
+    AfterEach { Reset-DlFakeHttp }
+
     BeforeAll {
         $script:Chapters = @(Invoke-Parse 'ConvertFrom-WeebCentralChapterHtml' @{ Html = (Get-Html 'chapters.html') })
     }
@@ -79,13 +85,15 @@ Describe 'Weeb Central chapter list' {
     }
 
     It 'fetches the full chapter list of a series' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:AskedUri = $Uri; Get-DlFixture -Area weebcentral -Name 'chapters.html' -Raw }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^GET https://weebcentral\.com/series/ABC/full-chapter-list\n', (New-DlFakeResponse -Text (Get-Html 'chapters.html')))
         @(InModuleScope DlScripts { Get-WeebCentralChapterList -SeriesId 'ABC' }).Count | Should -Be 7
-        $script:AskedUri | Should -Be 'https://weebcentral.com/series/ABC/full-chapter-list'
     }
 }
 
 Describe 'Weeb Central page images' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'extracts the page urls in order' {
         $urls = @(Invoke-Parse 'ConvertFrom-WeebCentralImageHtml' @{ Html = (Get-Html 'images.html') })
         $urls.Count | Should -Be 20
@@ -99,17 +107,18 @@ Describe 'Weeb Central page images' {
     }
 
     It 'fetches a chapter''s images as a long strip' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:AskedUri = $Uri; Get-DlFixture -Area weebcentral -Name 'images.html' -Raw }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^GET https://weebcentral\.com/chapters/CH1/images\?is_prev=False&current_page=1&reading_style=long_strip\n', (New-DlFakeResponse -Text (Get-Html 'images.html')))
         @(InModuleScope DlScripts { Get-WeebCentralImageUrl -ChapterId 'CH1' }).Count | Should -Be 20
-        $script:AskedUri | Should -Be 'https://weebcentral.com/chapters/CH1/images?is_prev=False&current_page=1&reading_style=long_strip'
     }
 
     It 'downloads one image as bytes and refuses an empty one' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { , ([byte[]](1, 2, 3)) }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('a\.png', (New-DlFakeResponse -Bytes ([byte[]](1, 2, 3))))
+        $http.AddRoute('empty\.png', (New-DlFakeResponse))
         $bytes = InModuleScope DlScripts { , (Get-WeebCentralImageBytes -Uri 'https://x.test/a.png') }
         , $bytes | Should -BeOfType ([byte[]])
         $bytes | Should -Be @(1, 2, 3)
-        Mock -ModuleName DlScripts Invoke-DlHttp { , ([byte[]]@()) }
-        { InModuleScope DlScripts { Get-WeebCentralImageBytes -Uri 'https://x.test/a.png' } } | Should -Throw '*came back empty*'
+        { InModuleScope DlScripts { Get-WeebCentralImageBytes -Uri 'https://x.test/empty.png' } } | Should -Throw '*came back empty*'
     }
 }

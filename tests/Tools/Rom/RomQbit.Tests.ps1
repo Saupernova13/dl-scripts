@@ -1,13 +1,16 @@
-# Tests for Tools/Rom/RomQbit.ps1 - handing a torrent over and waiting for it. qBittorrent is mocked at the
-# client functions; time is real but tiny (a few hundred milliseconds), so the stall rules run for real.
+# Tests for Tools/Rom/RomQbit.ps1 - handing a torrent over and waiting for it. qBittorrent is a fake Web API;
+# the clock is fake and each wait advances it, so the stall rules run for real and at once.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Wait-RomTorrent', 'Add-RomTorrent', 'Get-RomTorrentProbe'
-    Mock -ModuleName DlScripts Write-DlLog { }
-    Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://q' }
-    Mock -ModuleName DlScripts Wait-DlDelay { Start-Sleep -Milliseconds 20 }
+    $script:Root = New-DlTestRoot
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+    Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' } }
+    $global:QClock = @{ Now = [datetime]::UtcNow }
+    Mock -ModuleName DlScripts Get-DlUtcNow { $global:QClock.Now }
+    Mock -ModuleName DlScripts Wait-DlDelay { $global:QClock.Now = $global:QClock.Now.AddSeconds($Seconds) }
 
     function global:New-QInfo {
         param([string]$State = 'downloading', [double]$Progress = 0.5, [double]$Downloaded = 500)
@@ -16,26 +19,27 @@ BeforeAll {
     }
 }
 
-AfterAll { Remove-Item function:global:New-QInfo -ErrorAction SilentlyContinue }
+AfterAll {
+    Remove-Item function:global:New-QInfo -ErrorAction SilentlyContinue
+    Remove-Variable QClock -Scope Global -ErrorAction SilentlyContinue
+    Reset-DlFakeHttp
+    Remove-DlTestRoot -Root $script:Root
+}
 
 Describe 'Wait-RomTorrent' {
 
-    BeforeEach {
-        $global:QSeq = New-Object System.Collections.Queue
-        $global:QLast = $null
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent {
-            if ($global:QSeq.Count -gt 0) { $global:QLast = $global:QSeq.Dequeue() }
-            if ($null -eq $global:QLast) { return @() }
-            return @($global:QLast)
+    BeforeAll {
+        # What qBittorrent lists from now on, one answer per request; the last one stays.
+        function script:Add-Info {
+            param([object[]]$Torrent = @(), [hashtable]$File = @{})
+            Add-DlFakeQBittorrent -Handler $script:Http -Torrent $Torrent -File $File
         }
-        Mock -ModuleName DlScripts Start-QBittorrentTorrent { }
-        Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
     }
-    AfterAll { Remove-Variable QSeq, QLast, QCalls -Scope Global -ErrorAction SilentlyContinue }
+    BeforeEach { $script:Http = Use-DlFakeHttp }
 
     It 'returns the torrent once progress is 1 and the state is a completed one' {
-        $global:QSeq.Enqueue((New-QInfo 'downloading' 0.5))
-        $global:QSeq.Enqueue((New-QInfo 'stalledUP' 1.0 1000))
+        Add-Info ((New-QInfo 'downloading' 0.5))
+        Add-Info ((New-QInfo 'stalledUP' 1.0 1000))
         $info = Wait-RomTorrent -Hash 'h' -PollSec 0.01
         $info.content_path | Should -Be 'C:/stage/Game'
         $info.save_path | Should -Be 'C:/stage'
@@ -43,92 +47,83 @@ Describe 'Wait-RomTorrent' {
 
     It 'accepts every completed state' {
         foreach ($state in 'uploading', 'stalledUP', 'queuedUP', 'forcedUP', 'pausedUP', 'stoppedUP', 'checkingUP') {
-            $global:QSeq.Clear(); $global:QLast = $null
-            $global:QSeq.Enqueue((New-QInfo $state 1.0 1000))
+            $script:Http = Use-DlFakeHttp
+            Add-Info ((New-QInfo $state 1.0 1000))
             (Wait-RomTorrent -Hash 'h' -PollSec 0.01).state | Should -Be $state
         }
     }
 
     It 'keeps waiting while progress is 1 but the state is still a download state' {
-        $global:QSeq.Enqueue((New-QInfo 'checkingDL' 1.0 1000))
-        $global:QSeq.Enqueue((New-QInfo 'uploading' 1.0 1000))
+        Add-Info ((New-QInfo 'checkingDL' 1.0 1000))
+        Add-Info ((New-QInfo 'uploading' 1.0 1000))
         (Wait-RomTorrent -Hash 'h' -PollSec 0.01).state | Should -Be 'uploading'
     }
 
     It 'throws, naming the state, on error and missingFiles' {
-        $global:QSeq.Enqueue((New-QInfo 'error' 0.2))
+        Add-Info ((New-QInfo 'error' 0.2))
         { Wait-RomTorrent -Hash 'h' -PollSec 0.01 } | Should -Throw "*state 'error'*"
-        $global:QSeq.Clear(); $global:QLast = $null
-        $global:QSeq.Enqueue((New-QInfo 'missingFiles' 0.2))
+        $script:Http = Use-DlFakeHttp
+        Add-Info ((New-QInfo 'missingFiles' 0.2))
         { Wait-RomTorrent -Hash 'h' -PollSec 0.01 } | Should -Throw "*state 'missingFiles'*"
     }
 
     It 'throws a clear error when the torrent disappears from qBittorrent' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @() }
+        Add-Info
         { Wait-RomTorrent -Hash 'h' -PollSec 0.01 } | Should -Throw '*no longer in qBittorrent*'
     }
 
     It 'fails as stalled when the byte count stops growing, and leaves the torrent alone' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @(New-QInfo 'downloading' 0.3 300) }
+        Add-Info (New-QInfo 'downloading' 0.3 300)
         { Wait-RomTorrent -Hash 'h' -PollSec 0.05 -StallSec 0.3 } | Should -Throw 'stalled: no progress for*'
-        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeNullOrEmpty
     }
 
     It 'does not count time spent queued or checking towards the stall timeout' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent {
-            $global:QCalls++
-            if ($global:QCalls -ge 12) { return @(New-QInfo 'uploading' 1.0 1000) }
-            return @(New-QInfo 'queuedDL' 0.3 300)
-        }
+        1..11 | ForEach-Object { Add-Info (New-QInfo 'queuedDL' 0.3 300) }
+        Add-Info (New-QInfo 'uploading' 1.0 1000)
         (Wait-RomTorrent -Hash 'h' -PollSec 0.05 -StallSec 0.3).state | Should -Be 'uploading'
     }
 
     It 'says a paused torrent it does not own is paused when it stalls' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @(New-QInfo 'pausedDL' 0.3 300) }
+        Add-Info (New-QInfo 'pausedDL' 0.3 300)
         { Wait-RomTorrent -Hash 'h' -PollSec 0.05 -StallSec 0.3 } | Should -Throw 'stalled: the torrent is paused in qBittorrent*'
-        Should -Invoke -ModuleName DlScripts Start-QBittorrentTorrent -Times 0
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeNullOrEmpty
     }
 
     It 'does not call a slowly growing download stalled' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent {
-            $global:QCalls++
-            if ($global:QCalls -ge 10) { return @(New-QInfo 'uploading' 1.0 1000) }
-            return @(New-QInfo 'downloading' 0.3 (300 + $global:QCalls))
-        }
-        (Wait-RomTorrent -Hash 'h' -PollSec 0.05 -StallSec 0.3).state | Should -Be 'uploading'
+        1..9 | ForEach-Object { Add-Info (New-QInfo 'downloading' 0.3 (300 + $_)) }
+        Add-Info (New-QInfo 'uploading' 1.0 1000)
+        (Wait-RomTorrent -Hash 'h' -PollSec 0.2 -StallSec 0.3).state | Should -Be 'uploading'
     }
 
     It 'gives up at the overall timeout even while bytes keep coming' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $global:QCalls++; @(New-QInfo 'downloading' 0.3 (300 + $global:QCalls)) }
+        1..100 | ForEach-Object { Add-Info (New-QInfo 'downloading' 0.3 (300 + $_)) }
         { Wait-RomTorrent -Hash 'h' -PollSec 0.05 -TimeoutSec 1 } | Should -Throw 'Timed out after 1s*'
     }
 
     It 'says so when qBittorrent cannot be reached' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { throw 'connection refused' }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
         { Wait-RomTorrent -Hash 'h' -PollSec 0.05 -StallSec 0.3 } | Should -Throw '*qBittorrent is not reachable*'
     }
 
     It 'starts a stopped torrent once when the job owns it' {
-        $global:QSeq.Enqueue((New-QInfo 'stoppedDL' 0.2 200))
-        $global:QSeq.Enqueue((New-QInfo 'stoppedDL' 0.2 200))
-        $global:QSeq.Enqueue((New-QInfo 'uploading' 1.0 1000))
+        Add-Info ((New-QInfo 'stoppedDL' 0.2 200))
+        Add-Info ((New-QInfo 'stoppedDL' 0.2 200))
+        Add-Info ((New-QInfo 'uploading' 1.0 1000))
         $null = Wait-RomTorrent -Hash 'h' -PollSec 0.01 -OwnsTorrent
-        Should -Invoke -ModuleName DlScripts Start-QBittorrentTorrent -Times 1 -ParameterFilter { $Hash -eq 'h' }
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -Be 'start hashes=h'
     }
 
     It 'does not start a paused torrent it does not own' {
-        $global:QSeq.Enqueue((New-QInfo 'pausedDL' 0.2 200))
-        $global:QSeq.Enqueue((New-QInfo 'uploading' 1.0 1000))
+        Add-Info ((New-QInfo 'pausedDL' 0.2 200))
+        Add-Info ((New-QInfo 'uploading' 1.0 1000))
         $null = Wait-RomTorrent -Hash 'h' -PollSec 0.01
-        Should -Invoke -ModuleName DlScripts Start-QBittorrentTorrent -Times 0
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -BeNullOrEmpty
     }
 
     It 'reports bytes, total and name to the progress callback' {
-        $global:QSeq.Enqueue((New-QInfo 'downloading' 0.5 500))
-        $global:QSeq.Enqueue((New-QInfo 'uploading' 1.0 1000))
+        Add-Info ((New-QInfo 'downloading' 0.5 500))
+        Add-Info ((New-QInfo 'uploading' 1.0 1000))
         $global:QSeen = @()
         $null = Wait-RomTorrent -Hash 'h' -PollSec 0.01 -OnProgress { param($done, $total, $name) $global:QSeen += "$done/$total/$name" }
         $global:QSeen[0] | Should -Be '500/1000/Game'
@@ -136,22 +131,19 @@ Describe 'Wait-RomTorrent' {
     }
 
     It 'waits for one file of a torrent by that file''s own progress' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @(New-QInfo 'downloading' 0.01 10) }
-        Mock -ModuleName DlScripts Get-QBittorrentFile {
-            $global:QCalls++
-            @([pscustomobject]@{ name = 'a'; size = 100; progress = 0.0 }, [pscustomobject]@{ name = 'b'; size = 100; progress = $(if ($global:QCalls -ge 3) { 1.0 } else { 0.4 }) })
+        foreach ($done in 0.4, 0.4, 1.0) {
+            Add-Info (New-QInfo 'downloading' 0.01 10) @{ h = @(@{ name = 'a'; size = 100; progress = 0.0 }, @{ name = 'b'; size = 100; progress = $done }) }
         }
         $info = Wait-RomTorrent -Hash 'h' -FileIndex 1 -PollSec 0.01
         $info.hash | Should -Be 'h'
-        $global:QCalls | Should -BeGreaterOrEqual 3
+        @($script:Http.GetRequests() | Where-Object { $_.Uri -like '*/torrents/files*' }).Count | Should -Be 3
     }
 }
 
 Describe 'Add-RomTorrent' {
 
     BeforeAll {
-        $script:TorrentFile = Join-Path (New-DlTestRoot) 'a.torrent'
+        $script:TorrentFile = Join-Path $script:Root 'a.torrent'
         $info = [ordered]@{ name = 'x'; length = 5; 'piece length' = 1; pieces = [byte[]](1..20) }
         InModuleScope DlScripts -Parameters @{ Path = $script:TorrentFile; Info = $info } {
             param($Path, $Info)
@@ -159,38 +151,46 @@ Describe 'Add-RomTorrent' {
         }
     }
 
+    BeforeEach {
+        $script:Http = Use-DlFakeHttp
+        $script:Add = {
+            param($JobId, [switch]$Stopped)
+            Add-RomTorrent -TorrentPath $script:TorrentFile -SavePath (Join-Path $script:Root 'save') -JobId $JobId -Stopped:$Stopped
+        }
+        function script:Get-Added { @($script:Http.GetRequests() | Where-Object { $_.Uri -like '*/torrents/add' }) }
+    }
+
     It 'never re-adds a torrent qBittorrent already has' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @([pscustomobject]@{ hash = 'x' }) }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { }
-        $added = Add-RomTorrent -TorrentPath $script:TorrentFile -SavePath (Join-Path (Split-Path $script:TorrentFile) 'save') -JobId 'j1'
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = 'x' }
+        $added = & $script:Add 'j1'
         $added.AlreadyPresent | Should -BeTrue
         $added.Hash | Should -Match '^[0-9a-f]{40}$'
-        Should -Invoke -ModuleName DlScripts Add-QBittorrentTorrent -Times 0
+        @(Get-Added).Count | Should -Be 0
     }
 
     It 'adds it tagged dl-rom and dl-rom-<job> with its own folder, then waits until qBittorrent lists it' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $global:QCalls++; if ($global:QCalls -ge 3) { @([pscustomobject]@{ hash = 'x' }) } else { @() } }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { }
-        $added = Add-RomTorrent -TorrentPath $script:TorrentFile -SavePath (Join-Path (Split-Path $script:TorrentFile) 'save') -JobId 'j1'
+        Add-DlFakeQBittorrent -Handler $script:Http
+        Add-DlFakeQBittorrent -Handler $script:Http
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = 'x' }
+        $added = & $script:Add 'j1'
         $added.AlreadyPresent | Should -BeFalse
-        Should -Invoke -ModuleName DlScripts Add-QBittorrentTorrent -Times 1 -ParameterFilter {
-            $Tags -eq 'dl-rom,dl-rom-j1' -and $ContentLayout -eq 'Subfolder' -and -not $Stopped -and $BaseUrl -eq 'http://q'
-        }
+        @(Get-Added).Count | Should -Be 1
+        $body = @(Get-Added)[0].Body
+        $body | Should -Match 'name="tags"\r\n\r\ndl-rom,dl-rom-j1\r\n'
+        $body | Should -Match 'name="contentLayout"\r\n\r\nSubfolder\r\n'
+        $body | Should -Not -Match 'name="stopped"'
+        @($script:Http.GetRequests() | Where-Object { $_.Uri -like '*/torrents/info*' }).Count | Should -Be 3
     }
 
     It 'adds it stopped when asked' {
-        $global:QCalls = 0
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $global:QCalls++; if ($global:QCalls -ge 2) { @([pscustomobject]@{ hash = 'x' }) } else { @() } }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { }
-        $null = Add-RomTorrent -TorrentPath $script:TorrentFile -SavePath (Join-Path (Split-Path $script:TorrentFile) 'save') -JobId 'j2' -Stopped
-        Should -Invoke -ModuleName DlScripts Add-QBittorrentTorrent -Times 1 -ParameterFilter { $Stopped }
+        Add-DlFakeQBittorrent -Handler $script:Http
+        Add-DlFakeQBittorrent -Handler $script:Http -Torrent @{ hash = 'x' }
+        $null = & $script:Add 'j2' -Stopped
+        @(Get-Added)[0].Body | Should -Match 'name="stopped"\r\n\r\ntrue'
     }
 
     It 'fails clearly when qBittorrent never registers the torrent' {
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { @() }
-        Mock -ModuleName DlScripts Add-QBittorrentTorrent { }
-        Mock -ModuleName DlScripts Get-DlUtcNow { [datetime]::UtcNow.AddMinutes(10) }
-        { Add-RomTorrent -TorrentPath $script:TorrentFile -SavePath (Join-Path (Split-Path $script:TorrentFile) 'save') -JobId 'j3' } | Should -Throw '*did not register*'
+        Add-DlFakeQBittorrent -Handler $script:Http
+        { & $script:Add 'j3' } | Should -Throw '*did not register*'
     }
 }

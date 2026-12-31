@@ -60,35 +60,41 @@ Describe 'Initialize-SubsEngine' {
 
 Describe 'Measure-SubsSyncAuto' {
     BeforeEach {
-        Mock -ModuleName DlScripts Measure-SubsSync {
-            if ($Window.Tag -eq 'short') { [pscustomobject]@{ Ok = $script:ShortOk; Z = $script:ShortZ } }
-            else { [pscustomobject]@{ Ok = $true; Z = 9; From = 'long' } }
+        $script:Cue = New-Cues 1
+        # The short windows past NoisyAfter hold no speech; the 10-minute ones always do.
+        $script:NoisyAfter = [double]::MaxValue
+        Mock -ModuleName DlScripts Read-SubsAudioLevel {
+            $spoken = if ($Length -lt 500 -and $Start -gt $script:NoisyAfter) { @() } else { $script:Cue }
+            , (New-DlTestSpeechLevel -Cue $spoken -Start $Start -Length $Length -Offset 2)
         }
-        Mock -ModuleName DlScripts Get-SubsSpeechWindow { [pscustomobject]@{ Tag = 'long' } }
-        $script:ShortOk = $false
-        $script:Cue = @([pscustomobject]@{ Start = 1; End = 2; Text = 'x' })
-        $script:Audio = [pscustomobject]@{ Info = 'i'; Ffmpeg = 'f'; Short = [pscustomobject]@{ Tag = 'short' }; Long = $null }
+        function script:Measure-Twice {
+            param([object[]]$Cues)
+            InModuleScope DlScripts -Parameters @{ Cue = $Cues } {
+                $info = [pscustomobject]@{ Audio = @([pscustomobject]@{ channels = 2 }); Duration = 6000; Path = 'v.mkv' }
+                $audio = [pscustomobject]@{ Info = $info; Ffmpeg = 'ffmpeg'; Short = (Get-SubsSpeechWindow -Info $info -Ffmpeg 'ffmpeg'); Long = $null }
+                Measure-SubsSyncAuto -Cue $Cue -Audio $audio
+                Measure-SubsSyncAuto -Cue $Cue -Audio $audio
+            }
+        }
     }
 
-    It 'decodes the 600 s windows once when a strong match (z <z>) lacks support' -ForEach @(@{ z = 9 }, @{ z = 6 }) {
-        $script:ShortZ = $z
-        $first = InModuleScope DlScripts -Parameters @{ Cue = $script:Cue; Audio = $script:Audio } { Measure-SubsSyncAuto -Cue $Cue -Audio $Audio }
-        $first.From | Should -Be 'long'
-        InModuleScope DlScripts -Parameters @{ Cue = $script:Cue; Audio = $script:Audio } { Measure-SubsSyncAuto -Cue $Cue -Audio $Audio } | Out-Null
-        Should -Invoke -ModuleName DlScripts Get-SubsSpeechWindow -Times 1 -Exactly -ParameterFilter { $Length -eq 600 }
+    It 'decodes the 600 s windows once when a strong match lacks support, and takes their verdict' {
+        $script:NoisyAfter = 3500
+        $results = @(Measure-Twice $script:Cue)
+        $results.Ok | Should -Be @($true, $true)
+        [math]::Abs($results[0].Offset - 2) | Should -BeLessThan 0.15
+        Should -Invoke -ModuleName DlScripts Read-SubsAudioLevel -Times 8 -Exactly -ParameterFilter { $Length -eq 600 }
     }
 
     It 'never decodes more for a weak match' {
-        $script:ShortZ = 4
-        (InModuleScope DlScripts -Parameters @{ Cue = $script:Cue; Audio = $script:Audio } { Measure-SubsSyncAuto -Cue $Cue -Audio $Audio }).Ok | Should -BeFalse
-        Should -Invoke -ModuleName DlScripts Get-SubsSpeechWindow -Times 0 -Exactly
+        $results = @(Measure-Twice (New-Cues 7))
+        $results[0].Ok | Should -BeFalse
+        Should -Invoke -ModuleName DlScripts Read-SubsAudioLevel -Times 0 -Exactly -ParameterFilter { $Length -eq 600 }
     }
 
     It 'never decodes more when the short check passes' {
-        $script:ShortZ = 9
-        $script:ShortOk = $true
-        (InModuleScope DlScripts -Parameters @{ Cue = $script:Cue; Audio = $script:Audio } { Measure-SubsSyncAuto -Cue $Cue -Audio $Audio }).Ok | Should -BeTrue
-        Should -Invoke -ModuleName DlScripts Get-SubsSpeechWindow -Times 0 -Exactly
+        (@(Measure-Twice $script:Cue))[0].Ok | Should -BeTrue
+        Should -Invoke -ModuleName DlScripts Read-SubsAudioLevel -Times 0 -Exactly -ParameterFilter { $Length -eq 600 }
     }
 }
 

@@ -56,30 +56,43 @@ Describe 'ConvertFrom-LibGenAdsHtml' {
 }
 
 Describe 'Search-LibGen' {
-    BeforeEach { Mock -ModuleName DlScripts Write-DlLog { } }
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Log = Join-Path $script:Root 'dl.log'
+        InModuleScope DlScripts -Parameters @{ Path = $script:Log } { Set-DlLogOption -FilePath $Path }
+        $script:Http = Use-DlFakeHttp
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+    }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'asks the mirror for the exact search url, and for a later page' {
-        $seen = @{ Uris = @() }
-        Mock -ModuleName DlScripts Invoke-DlHttp { $seen.Uris += $Uri; $script:Empty }
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $first = 'GET https://libgen.la/index.php?req=gods%20%26%20generals&topics%5B%5D=l&topics%5B%5D=f&res=100&filesuns=all'
+        $third = 'GET https://libgen.la/index.php?req=x&topics%5B%5D=l&topics%5B%5D=f&res=100&filesuns=all&page=3'
+        foreach ($sent in $first, $third) { $script:Http.AddRoute([regex]::Escape($sent) + '\n', (New-DlFakeResponse -Text $script:Empty)) }
         InModuleScope DlScripts { Search-LibGen -Mirrors @('https://libgen.la/') -Query 'gods & generals' | Out-Null }
         InModuleScope DlScripts { Search-LibGen -Mirrors @('https://libgen.la') -Query 'x' -Page 3 | Out-Null }
-        $seen.Uris[0] | Should -Be 'https://libgen.la/index.php?req=gods%20%26%20generals&topics%5B%5D=l&topics%5B%5D=f&res=100&filesuns=all'
-        $seen.Uris[1] | Should -Be 'https://libgen.la/index.php?req=x&topics%5B%5D=l&topics%5B%5D=f&res=100&filesuns=all&page=3'
+        @($script:Http.GetRequests()).Count | Should -Be 2
     }
 
     It 'returns the first mirror that answers and warns about each one that does not' {
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            if ($Uri -like 'https://dead*') { throw 'connection refused' }
-            $script:Gods
-        }
+        $script:Http.AddRoute('https://dead', (New-DlFakeResponse -Fault))
+        $script:Http.AddRoute('https://libgen\.li', (New-DlFakeResponse -Text $script:Gods))
         $result = InModuleScope DlScripts { Search-LibGen -Mirrors @('https://dead.one', 'https://dead.two', 'https://libgen.li') -Query 'gods and generals' }
         $result.Mirror | Should -Be 'https://libgen.li'
         @($result.Books).Count | Should -BeGreaterThan 10
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 2 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like 'Mirror https://dead*did not answer: connection refused' }
+        $warnings = @(Get-Content -LiteralPath $script:Log | Where-Object { $_ -like '*`[WARN`]*' })
+        $warnings.Count | Should -Be 2
+        $warnings[0] | Should -BeLike '*Mirror https://dead.one did not answer: injected network failure'
+        $warnings[1] | Should -BeLike '*Mirror https://dead.two did not answer: injected network failure'
     }
 
     It 'throws naming every mirror when none answers' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw 'down' }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
         { InModuleScope DlScripts { Search-LibGen -Mirrors @('https://a.test', 'https://b.test') -Query 'x' } } |
             Should -Throw 'No Library Genesis mirror answered (tried: https://a.test, https://b.test)'
     }
@@ -88,47 +101,45 @@ Describe 'Search-LibGen' {
 Describe 'Save-LibGenFile' {
     BeforeEach {
         $script:Root = New-DlTestRoot
+        $script:Log = Join-Path $script:Root 'dl.log'
+        InModuleScope DlScripts -Parameters @{ Path = $script:Log } { Set-DlLogOption -FilePath $Path }
         $script:Path = Join-Path $script:Root 'out/book.epub'
         $script:Good = [System.Text.Encoding]::ASCII.GetBytes('the real book')
         $script:Md5 = (Get-FileHash -InputStream ([System.IO.MemoryStream]::new($script:Good)) -Algorithm MD5).Hash.ToLowerInvariant()
-        Mock -ModuleName DlScripts Write-DlLog { }
-        Mock -ModuleName DlScripts Invoke-DlHttp { "<a href=`"get.php?md5=$($script:Md5)&amp;key=K`">" }
+        $script:Page = New-DlFakeResponse -Text "<a href=`"get.php?md5=$($script:Md5)&amp;key=K`">"
+        $script:Http = Use-DlFakeHttp
+        Mock -ModuleName DlScripts Wait-DlDelay { }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'downloads from the ads link and returns the downloaded file' {
-        $got = @{}
-        Mock -ModuleName DlScripts Save-DlHttpFile {
-            $got.Uri = $Uri
-            [System.IO.Directory]::CreateDirectory((Split-Path $Path)) | Out-Null
-            [System.IO.File]::WriteAllBytes($Path, $script:Good)
-            [pscustomobject]@{ Path = $Path; Bytes = $script:Good.Length; Resumed = $false }
-        }
+        $script:Http.AddRoute("^GET https://libgen\.la/ads\.php\?md5=$($script:Md5)\n", $script:Page)
+        $script:Http.AddRoute("^GET https://libgen\.la/get\.php\?md5=$($script:Md5)&key=K\n", (New-DlFakeResponse -Bytes $script:Good))
         $file = InModuleScope DlScripts -Parameters @{ Md5 = $script:Md5; Path = $script:Path } { Save-LibGenFile -Md5 $Md5 -Mirrors @('https://libgen.la') -Path $Path }
-        $got.Uri | Should -Be "https://libgen.la/get.php?md5=$($script:Md5)&key=K"
         $file.Bytes | Should -Be $script:Good.Length
         [System.IO.File]::ReadAllBytes($script:Path) | Should -Be $script:Good
     }
 
     It 'deletes a file with the wrong hash and falls through to the next mirror' {
-        $calls = @{ Count = 0 }
-        Mock -ModuleName DlScripts Save-DlHttpFile {
-            $calls.Count++
-            [System.IO.Directory]::CreateDirectory((Split-Path $Path)) | Out-Null
-            $bytes = if ($calls.Count -eq 1) { [System.Text.Encoding]::ASCII.GetBytes('corrupt') } else { $script:Good }
-            [System.IO.File]::WriteAllBytes($Path, $bytes)
-            [pscustomobject]@{ Path = $Path; Bytes = $bytes.Length; Resumed = $false }
-        }
+        $script:Http.AddRoute('/ads\.php', $script:Page)
+        $script:Http.AddRoute('https://a\.test/get\.php', (New-DlFakeResponse -Text 'corrupt'))
+        $script:Http.AddRoute('https://b\.test/get\.php', (New-DlFakeResponse -Bytes $script:Good))
         InModuleScope DlScripts -Parameters @{ Md5 = $script:Md5; Path = $script:Path } { Save-LibGenFile -Md5 $Md5 -Mirrors @('https://a.test', 'https://b.test') -Path $Path | Out-Null }
-        $calls.Count | Should -Be 2
         [System.IO.File]::ReadAllBytes($script:Path) | Should -Be $script:Good
-        Should -Invoke -ModuleName DlScripts Write-DlLog -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like 'Download via https://a.test failed: MD5 mismatch*' }
+        $warnings = @(Get-Content -LiteralPath $script:Log | Where-Object { $_ -like '*`[WARN`]*' })
+        $warnings.Count | Should -Be 1
+        $warnings[0] | Should -BeLike '*Download via https://a.test failed: MD5 mismatch*'
     }
 
     It 'throws naming each failure when every mirror fails' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { if ($Uri -like 'https://a.test*') { '<html></html>' } else { throw 'HTTP 503' } }
+        $script:Http.AddRoute('https://a\.test', (New-DlFakeResponse -Text '<html></html>'))
+        $script:Http.AddRoute('https://b\.test', (New-DlFakeResponse -Status 503 -Text 'x'))
         $failure = try { InModuleScope DlScripts -Parameters @{ Md5 = $script:Md5; Path = $script:Path } { Save-LibGenFile -Md5 $Md5 -Mirrors @('https://a.test', 'https://b.test') -Path $Path }; $null } catch { $_.Exception.Message }
-        $failure | Should -BeLike "Could not download $($script:Md5) from any mirror: https://a.test (no download link on the ads page); https://b.test (HTTP 503)"
+        $failure | Should -BeLike "Could not download $($script:Md5) from any mirror: https://a.test (no download link on the ads page); https://b.test (*returned 503*)"
         Test-Path -LiteralPath $script:Path | Should -BeFalse
     }
 }

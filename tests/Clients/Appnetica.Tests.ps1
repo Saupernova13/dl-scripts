@@ -44,15 +44,19 @@ Describe 'Connect-Appnetica' {
     BeforeEach {
         Mock -ModuleName DlScripts Wait-DlDelay { }
         $script:Handler = New-DlFakeHandler
-        $script:Session = InModuleScope DlScripts -Parameters @{ Handler = $script:Handler } { New-DlHttpSession -Handler $Handler }
-        Mock -ModuleName DlScripts New-DlHttpSession { $script:Session }
+        $script:GrantCookie = $false
+        # The fake handler reads no Set-Cookie header, so a successful login puts the cookie in the jar here.
+        Mock -ModuleName DlScripts New-DlHttpClientHandler {
+            if ($script:GrantCookie) { $CookieContainer.Add([System.Net.Cookie]::new('pb_auth', 'token', '/', 'appnetica.com')) }
+            $script:Handler
+        }
     }
 
     It 'posts the email and password as a form and returns the session once pb_auth is set' {
         $script:Handler.Enqueue((New-DlFakeResponse -Text '{"type":"success"}'))
-        $script:Session.Cookies.Add([System.Net.Cookie]::new('pb_auth', 'token', '/', 'appnetica.com'))
+        $script:GrantCookie = $true
         $session = InModuleScope DlScripts { Connect-Appnetica -Email 'me@example.test' -Password 'p&ss word' }
-        $session | Should -Be $script:Session
+        $session.Cookies.GetCookies([uri]'https://appnetica.com')['pb_auth'].Value | Should -Be 'token'
         $request = $script:Handler.GetRequests()[0]
         $request.Method | Should -Be 'POST'
         $request.Uri | Should -Be 'https://appnetica.com/auth?/login'
@@ -82,10 +86,11 @@ Describe 'Search-Appnetica, Get-AppneticaDownloadUrl and Get-AppneticaTorrent' {
     }
 
     It 'asks the search data endpoint with the term encoded' {
-        $script:Asked = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked += $Uri; Get-DlFixture -Area appnetica -Name 'search-elden-ring.json' -Raw }
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $sent = [regex]::Escape('GET https://appnetica.com/search/__data.json?term=elden+ring+%26+co&x-sveltekit-invalidated=011') + '\n'
+        $script:Handler.AddRoute($sent, (New-DlFakeResponse -Text (Get-DlFixture -Area appnetica -Name 'search-elden-ring.json' -Raw)))
         $games = @(InModuleScope DlScripts -Parameters @{ S = $script:Session } { Search-Appnetica -Session $S -Query 'elden ring & co' })
-        $script:Asked[0] | Should -Be 'https://appnetica.com/search/__data.json?term=elden+ring+%26+co&x-sveltekit-invalidated=011'
+        @($script:Handler.GetRequests()).Count | Should -Be 1
         $games.Count | Should -Be 2
     }
 

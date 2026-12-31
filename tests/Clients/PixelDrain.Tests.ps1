@@ -15,16 +15,12 @@ Describe 'Get-PixelDrainId' {
 }
 
 Describe 'Get-PixelDrainFile' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'reads the name and size from the info API and builds the download uri' {
-        $asked = @{}
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $asked.Uri = $Uri
-            $asked.As = $As
-            (Get-DlFixture -Area pixeldrain -Name 'info.json' -Raw) | ConvertFrom-Json
-        }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^GET https://pixeldrain\.com/api/file/GHyEmhQX/info\n', (New-DlFakeResponse -Text (Get-DlFixture -Area pixeldrain -Name 'info.json' -Raw)))
         $file = InModuleScope DlScripts { Get-PixelDrainFile -Id 'GHyEmhQX' }
-        $asked.Uri | Should -Be 'https://pixeldrain.com/api/file/GHyEmhQX/info'
-        $asked.As | Should -Be 'Json'
         $file.Uri | Should -Be 'https://pixeldrain.com/api/file/GHyEmhQX?download'
         $file.Name | Should -Be 'Saga of the Swamp Thing v01 (2009) (digital) (Marika-Empire).cbz'
         $file.Size | Should -Be 619201729

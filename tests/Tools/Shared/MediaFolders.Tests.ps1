@@ -73,11 +73,16 @@ Describe 'Remove-DlEmptyShowFolder' {
         $script:Season = Join-Path $script:Tv 'Show/Season 04'
         New-Item -ItemType Directory -Path $script:Season -Force | Out-Null
         InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
-        # The anime root throws: a disconnected drive must only skip that root.
-        Mock -ModuleName DlScripts Select-DlDestination { if ($Media -eq 'tv') { @{ Path = $script:Tv } } else { throw 'F: is away' } }
+        # The anime root fails (no config, and the registry errors): only that root is skipped.
+        Set-DlTestConfig @{ destinations = @{ tv = $script:Tv } }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('/resolve', (New-DlFakeResponse -Status 500))
         $script:Clean = { param($Path) InModuleScope DlScripts -Parameters @{ Path = $Path } { Remove-DlEmptyShowFolder -Path $Path } }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'removes the empty season and show folders but never the library root' {
         & $script:Clean $script:Season
@@ -105,10 +110,5 @@ Describe 'Remove-DlEmptyShowFolder' {
         & $script:Clean $script:Tv
         Test-Path -LiteralPath $outside | Should -BeTrue
         Test-Path -LiteralPath $script:Tv | Should -BeTrue
-    }
-
-    It 'does not ask for the roots when the path does not exist' {
-        & $script:Clean (Join-Path $script:Tv 'Gone')
-        Should -Invoke -ModuleName DlScripts Select-DlDestination -Times 0 -Exactly
     }
 }

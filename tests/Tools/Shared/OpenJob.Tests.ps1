@@ -24,8 +24,7 @@ Describe 'Split-DlJobItem' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        Mock -ModuleName DlScripts Start-DlJob { }
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
     }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
 
@@ -62,9 +61,9 @@ Describe 'Split-DlJobItem' {
     It 'continues a paused job but does not start a live one again' {
         $paused = New-Job -Items @(, @(1, 'pending')) -Status paused
         (Split-It 1).Job.id | Should -Be $paused
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly -ParameterFilter { $Name -eq $paused }
         (Split-It 1) | Out-Null
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly -ParameterFilter { $Name -eq $paused }
     }
 
     It 'skips a job whose state has no items without an error' {
@@ -79,6 +78,6 @@ Describe 'Split-DlJobItem' {
         $split = Split-It 1, 2, 3
         @($split.Free.id) | Should -Be @(3)
         $split.Job.id | Should -BeIn @($a, $b)
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 2 -Exactly
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 2 -Exactly
     }
 }

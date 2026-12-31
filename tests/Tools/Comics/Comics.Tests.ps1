@@ -1,43 +1,46 @@
+# dl comics end to end: the search, the post parsing, the ranking, the folder and the job store are real; GetComics
+# is the fake HTTP handler and no worker process starts.
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     function script:Invoke-Comics {
         param([hashtable]$Arguments = @{})
         if (-not $Arguments.ContainsKey('Query')) { $Arguments.Query = 'saga' }
-        $Arguments.Dest = $script:Library
+        if (-not $Arguments.ContainsKey('Dest')) { $Arguments.Dest = $script:Library }
         InModuleScope DlScripts -Parameters @{ Arguments = $Arguments } { Invoke-DlComics @Arguments }
     }
-    function script:New-Post {
-        param([string]$Title, [string]$Url, [int]$Files = 1, [string]$Size = '300 MB')
-        $items = @()
-        for ($i = 1; $i -le $Files; $i++) { $items += [pscustomobject]@{ Label = "$Title part $i"; DlsUrl = "https://getcomics.org/dls/$($Url)$i"; SizeBytes = 100MB } }
-        [pscustomobject]@{ Url = $Url; Title = $Title; Size = $Size; Items = $items }
+    # The site: the search answers with the three Saga posts, and each post page is at its own address.
+    function script:Set-Site {
+        param([hashtable]$Post = @{}, [string[]]$Row = @('Saga Vol. 2 (2013)|https://getcomics.org/b/', 'Saga (Collection) (2012-2020)|https://getcomics.org/c/', 'Saga Vol. 1 (2012)|https://getcomics.org/a/'))
+        $pages = @{
+            a = New-DlGetComicsPost -Title 'Saga Vol. 1 (2012)' -Key 'a' -Files 2
+            b = New-DlGetComicsPost -Title 'Saga Vol. 2 (2013)' -Key 'b' -Files 1
+            c = New-DlGetComicsPost -Title 'Saga (Collection) (2012-2020)' -Key 'c' -Files 3
+        }
+        foreach ($key in $Post.Keys) { $pages[$key] = $Post[$key] }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('^GET https://getcomics\.org/\?s=', (New-DlFakeResponse -Text (New-DlGetComicsSearch -Row $Row)))
+        foreach ($key in $pages.Keys) { $script:Http.AddRoute("^GET https://getcomics\.org/$key/", (New-DlFakeResponse -Text $pages[$key])) }
     }
+    function script:Get-ComicJobs { InModuleScope DlScripts { @(Get-DlJobList) } }
+    function script:Get-ComicJob { param([string]$Id) InModuleScope DlScripts -Parameters @{ Id = $Id } { Get-DlJobRecord -Id $Id } }
 }
 
 Describe 'Invoke-DlComics' {
     BeforeEach {
         $script:Root = New-DlTestRoot
         $script:Library = Join-Path $script:Root 'Comics'
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
-        $script:Posts = @{
-            'https://getcomics.org/a/' = (New-Post 'Saga Vol. 1 (2012)' 'https://getcomics.org/a/' 2)
-            'https://getcomics.org/b/' = (New-Post 'Saga Vol. 2 (2013)' 'https://getcomics.org/b/' 1)
-            'https://getcomics.org/c/' = (New-Post 'Saga (Collection) (2012-2020)' 'https://getcomics.org/c/' 3)
-            'https://getcomics.org/x/' = (New-Post 'Saga Fan-Made (2020)' 'https://getcomics.org/x/' 0)
-        }
-        Mock -ModuleName DlScripts Search-GetComics {
-            [pscustomobject]@{ Results = @(
-                    [pscustomobject]@{ Title = 'Saga Vol. 2 (2013)'; Url = 'https://getcomics.org/b/' }
-                    [pscustomobject]@{ Title = 'Saga (Collection) (2012-2020)'; Url = 'https://getcomics.org/c/' }
-                    [pscustomobject]@{ Title = 'Saga Vol. 1 (2012)'; Url = 'https://getcomics.org/a/' }); HasNext = $false }
-        }
-        Mock -ModuleName DlScripts Get-GetComicsPost { $script:Posts[$Url] }
-        $script:Started = @{ Job = $null }
-        Mock -ModuleName DlScripts Start-DlJob { $script:Started.Job = $Job; 4242 }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ destinations = @{ comic = $script:Library } }
+        InModuleScope DlScripts { Resolve-DlDestination -Media comic } | Should -BeLike "$($script:Root)*"
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+        Set-Site
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered with a worker, and takes the query from position 0 as the remaining arguments' {
         $command = InModuleScope DlScripts { Get-DlCommand -Name 'comics' }
@@ -66,27 +69,28 @@ Describe 'Invoke-DlComics' {
 
     It 'saves the job with every file listed up front' {
         $result = Invoke-Comics
-        $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+        $job = Get-ComicJob $result.jobId
         $job.tool | Should -Be 'comics'
         $job.status | Should -Be 'pending'
         $job.progress.unit | Should -Be 'bytes'
         $job.progress.total | Should -Be 300MB
         $job.destination | Should -Be (Join-Path $script:Library 'Saga')
         @($job.state.items).Count | Should -Be 3
-        $job.state.items[0].label | Should -Be 'Saga (Collection) (2012-2020) part 1'
-        $job.state.items[0].dlsUrl | Should -Be 'https://getcomics.org/dls/https://getcomics.org/c/1'
+        $job.state.items[0].label | Should -Be 'Saga (Collection) (2012-2020) part 1 (100 MB)'
+        $job.state.items[0].dlsUrl | Should -Be 'https://getcomics.org/dls/c1'
         $job.state.items[0].sizeBytes | Should -Be 100MB
         $job.state.items[0].status | Should -Be 'pending'
-        $script:Started.Job.id | Should -Be $result.jobId
+        @(Get-ComicJobs).id | Should -Be $result.jobId
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
     }
 
     It '--all fetches every post of the series, oldest first, in one job' {
         $result = Invoke-Comics @{ All = $true }
         $result.files | Should -Be 6
         $result.post | Should -Be 'Saga (3 posts)'
-        $job = InModuleScope DlScripts -Parameters @{ Id = $result.jobId } { Get-DlJobRecord -Id $Id }
+        $job = Get-ComicJob $result.jobId
         @($job.state.posts) | Should -Be @('Saga Vol. 1 (2012)', 'Saga (Collection) (2012-2020)', 'Saga Vol. 2 (2013)')
-        $job.state.items[0].label | Should -BeLike 'Saga Vol. 1 (2012) part 1'
+        $job.state.items[0].label | Should -Be 'Saga Vol. 1 (2012) part 1 (100 MB)'
     }
 
     It 'returns the unfinished job when the same post is asked for again' {
@@ -95,7 +99,8 @@ Describe 'Invoke-DlComics' {
         $again.status | Should -Be 'started'
         $again.jobId | Should -Be $first.jobId
         $again.files | Should -Be 3
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
+        @(Get-ComicJobs).Count | Should -Be 1
     }
 
     It 'starts a job for only the files no unfinished job has' {
@@ -103,7 +108,7 @@ Describe 'Invoke-DlComics' {
         $second = Invoke-Comics @{ All = $true }
         $second.jobId | Should -Not -Be $first.jobId
         $second.files | Should -Be 5
-        @($script:Started.Job.state.items.dlsUrl) | Should -Not -Contain 'https://getcomics.org/dls/https://getcomics.org/b/1'
+        @((Get-ComicJob $second.jobId).state.items.dlsUrl) | Should -Not -Contain 'https://getcomics.org/dls/b1'
     }
 
     It '--pick downloads candidate n of the ranking' {
@@ -115,7 +120,7 @@ Describe 'Invoke-DlComics' {
     It 'rejects --pick outside the ranking with a usage error' {
         $failure = try { Invoke-Comics @{ Pick = 9 }; $null } catch { $_.Exception }
         $failure.Message | Should -BeLike '--pick must be between 1 and 3*'
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+        @(Get-ComicJobs).Count | Should -Be 0
     }
 
     It '--list shows numbered candidates with size and folder, marks the default and starts nothing' {
@@ -133,7 +138,7 @@ Describe 'Invoke-DlComics' {
         $first.label | Should -Be '[1] Saga (Collection) (2012-2020) (300 MB) <- chosen without --pick'
         $result.items[1].picked | Should -BeFalse
         $result.message | Should -Be '3 candidate(s). Download one with: dl comics "saga" --pick <n>'
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+        @(Get-ComicJobs).Count | Should -Be 0
     }
 
     It '--list --all shows the posts that would be fetched' {
@@ -141,7 +146,7 @@ Describe 'Invoke-DlComics' {
         @($result.items.title) | Should -Be @('Saga Vol. 1 (2012)', 'Saga (Collection) (2012-2020)', 'Saga Vol. 2 (2013)')
         $result.items[0].index | Should -Be 1
         $result.message | Should -BeLike '3 post(s) of the series would be downloaded into *'
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+        @(Get-ComicJobs).Count | Should -Be 0
     }
 
     It 'files into an existing series folder spelled differently' {
@@ -150,36 +155,38 @@ Describe 'Invoke-DlComics' {
     }
 
     It 'accepts a getcomics.org post url as the query' {
-        Mock -ModuleName DlScripts Search-GetComics { throw 'must not search' }
         $result = Invoke-Comics @{ Query = 'https://getcomics.org/a/' }
         $result.post | Should -Be 'Saga Vol. 1 (2012)'
         $result.files | Should -Be 2
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://getcomics.org/a/')
     }
 
     It 'returns notFound when nothing matches' {
-        Mock -ModuleName DlScripts Search-GetComics { [pscustomobject]@{ Results = @(); HasNext = $false } }
+        Set-Site -Row @()
         $result = Invoke-Comics @{ Query = 'zzqx' }
         $result.status | Should -Be 'notFound'
         $result.message | Should -Be 'Nothing found for zzqx on GetComics.'
     }
 
     It 'returns notFound when no candidate offers a direct download' {
-        Mock -ModuleName DlScripts Get-GetComicsPost { New-Post 'External only' $Url 0 }
+        $none = New-DlGetComicsPost -Title 'External only' -Files 0
+        Set-Site -Post @{ a = $none; b = $none; c = $none }
         $result = Invoke-Comics
         $result.status | Should -Be 'notFound'
         $result.message | Should -BeLike 'No direct download on https://getcomics.org/c/ (external hosts only).'
-        Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+        @(Get-ComicJobs).Count | Should -Be 0
     }
 
     It 'names the picked candidate when it has no direct download' {
         $second = (Invoke-Comics @{ List = $true }).items[1].url
-        Mock -ModuleName DlScripts Get-GetComicsPost { New-Post 'External only' $Url 0 }
+        $none = New-DlGetComicsPost -Title 'External only' -Files 0
+        Set-Site -Post @{ a = $none; b = $none; c = $none }
         (Invoke-Comics @{ Pick = 2 }).message | Should -Be "No direct download on $second (external hosts only)."
     }
 
     It 'refuses a dead drive before searching' {
-        Mock -ModuleName DlScripts Resolve-DlDestination { throw "Destination drive 'Q:\' is not connected" }
-        { Invoke-Comics } | Should -Throw '*not connected*'
-        Should -Invoke -ModuleName DlScripts Search-GetComics -Times 0 -Exactly
+        $letter = [char[]]'QRSTUVWXYZ' | Where-Object { -not (Test-Path -LiteralPath "${_}:\") } | Select-Object -First 1
+        { Invoke-Comics @{ Dest = "${letter}:\Comics" } } | Should -Throw '*not connected*'
+        @($script:Http.GetRequests()).Count | Should -Be 0
     }
 }

@@ -39,12 +39,14 @@ Describe 'Test-GetComicsNextPage' {
 }
 
 Describe 'Search-GetComics' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'asks for the page url, with plus signs for spaces, and reports whether there is a next page' {
-        $asked = @{ Uris = @() }
-        Mock -ModuleName DlScripts Invoke-DlHttp { $asked.Uris += $Uri; Read-Page 'search-batman-hush-p1.html' }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('.', (New-DlFakeResponse -Text (Read-Page 'search-batman-hush-p1.html')))
         $first = InModuleScope DlScripts { Search-GetComics -Query 'batman hush' }
         $second = InModuleScope DlScripts { Search-GetComics -Query 'batman hush' -Page 2 }
-        $asked.Uris | Should -Be @('https://getcomics.org/?s=batman+hush', 'https://getcomics.org/page/2/?s=batman+hush')
+        @($http.GetRequests()).Uri | Should -Be @('https://getcomics.org/?s=batman+hush', 'https://getcomics.org/page/2/?s=batman+hush')
         @($first.Results).Count | Should -Be 12
         $first.HasNext | Should -BeTrue
         $second.HasNext | Should -BeFalse
@@ -96,8 +98,11 @@ Describe 'ConvertFrom-GetComicsPostHtml' {
 }
 
 Describe 'Get-GetComicsPost' {
+    AfterEach { Reset-DlFakeHttp }
+
     It 'reads a post by url' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { Read-Page 'post-main-server-elektra-saga.html' }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('^GET https://getcomics\.org/x/\n', (New-DlFakeResponse -Text (Read-Page 'post-main-server-elektra-saga.html')))
         $post = InModuleScope DlScripts { Get-GetComicsPost -Url 'https://getcomics.org/x/' }
         $post.Url | Should -Be 'https://getcomics.org/x/'
         $post.Title | Should -Be 'The Elektra Saga #1 - 4 (1984)'
@@ -105,14 +110,17 @@ Describe 'Get-GetComicsPost' {
 }
 
 Describe 'Resolve-GetComicsLink' {
+    BeforeEach { $script:Http = Use-DlFakeHttp }
+    AfterEach { Reset-DlFakeHttp }
+
     It 'returns the redirect target' {
-        Mock -ModuleName DlScripts Resolve-DlRedirect { 'https://pixeldrain.com/u/GHyEmhQX' }
+        $script:Http.AddRoute('^GET https://getcomics\.org/dls/x\n', (New-DlFakeResponse -Status 302 -Location 'https://pixeldrain.com/u/GHyEmhQX'))
         InModuleScope DlScripts { Resolve-GetComicsLink -DlsUrl 'https://getcomics.org/dls/x' } | Should -Be 'https://pixeldrain.com/u/GHyEmhQX'
-        Should -Invoke -ModuleName DlScripts Resolve-DlRedirect -ParameterFilter { $Uri -eq 'https://getcomics.org/dls/x' } -Times 1 -Exactly
+        @($script:Http.GetRequests()).Count | Should -Be 1
     }
 
     It 'fails when the link does not redirect' {
-        Mock -ModuleName DlScripts Resolve-DlRedirect { $null }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Text 'a page'))
         { InModuleScope DlScripts { Resolve-GetComicsLink -DlsUrl 'https://getcomics.org/dls/x' } } | Should -Throw '*did not redirect*'
     }
 }

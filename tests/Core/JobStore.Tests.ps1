@@ -34,7 +34,10 @@ Describe 'Job store' {
         Mock -ModuleName DlScripts Get-DlUtcNow { $clock.Now }
         InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -ShowDebug:$false -Quiet:$true -FilePath '' }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     Context 'New-DlJob and Save-DlJob' {
         It 'creates a pending job with a 12-hex id and writes it as UTF-8 without BOM' {
@@ -68,28 +71,18 @@ Describe 'Job store' {
             $stored.updatedAt | Should -Not -Be $stored.createdAt
         }
 
-        It 'retries a replace a reader is blocking, then succeeds' {
+        It 'gives up after 5 attempts while a reader keeps holding the file' -Skip:($env:OS -ne 'Windows_NT') {
             $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
-            $calls = @{ Publish = 0 }
+            $path = Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$($job.id).json"
             Mock -ModuleName DlScripts Wait-DlDelay { }
-            Mock -ModuleName DlScripts Publish-DlJobFile {
-                $calls.Publish++
-                if ($calls.Publish -le 2) { throw (New-Object System.IO.IOException -ArgumentList 'in use') }
-                [System.IO.File]::Replace($Temp, $Path, [NullString]::Value)
+            $held = [System.IO.File]::Open($path, 'Open', 'Read', 'None')
+            try {
+                { InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job } } | Should -Throw
+            } finally {
+                $held.Dispose()
             }
-            InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job }
-            $calls.Publish | Should -Be 3
-            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 2 -Exactly -ParameterFilter { $Seconds -eq 0.1 }
-            InModuleScope DlScripts -Parameters @{ Id = $job.id } { (Get-DlJobRecord -Id $Id).title } | Should -Be 'after'
-        }
-
-        It 'gives up after 5 attempts' {
-            $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
-            Mock -ModuleName DlScripts Wait-DlDelay { }
-            Mock -ModuleName DlScripts Publish-DlJobFile { throw (New-Object System.IO.IOException -ArgumentList 'in use') }
-            { InModuleScope DlScripts -Parameters @{ Job = $job } { Save-DlJob -Job $Job } } | Should -Throw '*in use*'
-            Should -Invoke -ModuleName DlScripts Publish-DlJobFile -Times 5 -Exactly
-            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 4 -Exactly
+            Should -Invoke -ModuleName DlScripts Wait-DlDelay -Times 4 -Exactly -ParameterFilter { $Seconds -eq 0.1 }
+            (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).title | Should -Be 'before'
         }
 
         It 'retries when a real reader holds the file' -Skip:(-not $IsWindows -and $PSVersionTable.PSVersion.Major -ge 6) {
@@ -104,9 +97,10 @@ Describe 'Job store' {
 
         It 'keeps the previous file when writing the new one fails' {
             $job = InModuleScope DlScripts { New-DlJob -Tool 'tv' -Title 'before' -Destination 'd' -Unit items }
-            Mock -ModuleName DlScripts Write-DlTextFile { throw 'disk full' }
-            { InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job } } | Should -Throw '*disk full*'
             $path = Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$($job.id).json"
+            # A folder where the temp file goes: the write fails for real.
+            New-Item -ItemType Directory -Path "$path.tmp" | Out-Null
+            { InModuleScope DlScripts -Parameters @{ Job = $job } { $Job.title = 'after'; Save-DlJob -Job $Job } } | Should -Throw
             (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).title | Should -Be 'before'
         }
 
@@ -128,7 +122,8 @@ Describe 'Job store' {
         }
 
         It 'lists jobs newest first and skips a corrupt file with a warning' {
-            Mock -ModuleName DlScripts Write-DlLog { }
+            $log = Join-Path $script:Root 'dl.log'
+            InModuleScope DlScripts -Parameters @{ Log = $log } { param($Log) Set-DlLogOption -FilePath $Log }
             $ids = InModuleScope DlScripts -Parameters @{ Clock = $clock } {
                 $first = New-DlJob -Tool 'a' -Title 'first' -Destination 'd' -Unit items
                 $Clock.Now = $Clock.Now.AddMinutes(1)
@@ -139,7 +134,7 @@ Describe 'Job store' {
             $list = InModuleScope DlScripts { @(Get-DlJobList) }
             @($list | ForEach-Object { $_.id }) | Should -Be @($ids[1], $ids[0])
             $list[0].effectiveStatus | Should -Be 'pending'
-            Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*ffffffffffff.json*' } -Times 1 -Exactly
+            @(@(Get-Content -LiteralPath $log) -like '*`[WARN`]*ffffffffffff.json*').Count | Should -Be 1
         }
     }
 

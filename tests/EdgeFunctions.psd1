@@ -8,6 +8,12 @@
         # OS processes
         'Invoke-DlNativeTool', 'Start-DlDetachedProcess', 'Stop-DlProcessTree', 'Test-DlProcessAlive',
         'Get-DlProcessCommandLine', 'Get-DlProcessStartTime'
+        # ffmpeg, run from SubSync.cs
+        'Read-SubsAudioLevel'
+        # file permissions
+        'Set-DlUnixMode600'
+        # network
+        'New-DlHttpClientHandler'
         # Telegram server
         'Invoke-TgRpc', 'Get-TgConnection'
         # PS5Tools module

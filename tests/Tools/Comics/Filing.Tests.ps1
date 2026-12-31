@@ -8,7 +8,7 @@ BeforeAll {
 }
 
 Describe 'Get-ComicSeriesFolder' {
-    BeforeEach { $script:Root = New-DlTestRoot; Mock -ModuleName DlScripts Write-DlLog { } }
+    BeforeEach { $script:Root = New-DlTestRoot; InModuleScope DlScripts { Set-DlLogOption -Quiet:$true } }
     AfterEach { Remove-DlTestRoot -Root $script:Root }
 
     It 'makes a Windows-safe folder name under the root' {

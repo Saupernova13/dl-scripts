@@ -14,6 +14,24 @@ $script:HTTP_TRANSIENT_TYPES = @(
 )
 $script:DL_HTTP_CACHE = @{ Default = $null; NoRedirect = $null }
 
+function New-DlHttpClientHandler {
+    <#
+    .SYNOPSIS
+    Creates the handler that talks to the network. Tests mock this.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Net.CookieContainer]$CookieContainer,
+        [Parameter(Mandatory)][bool]$AllowRedirect
+    )
+
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.CookieContainer = $CookieContainer
+    $handler.AllowAutoRedirect = $AllowRedirect
+    $handler.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+    return $handler
+}
+
 function New-DlHttpSession {
     <#
     .SYNOPSIS
@@ -31,10 +49,7 @@ function New-DlHttpSession {
 
     $cookies = New-Object System.Net.CookieContainer
     if (-not $Handler) {
-        $Handler = New-Object System.Net.Http.HttpClientHandler
-        $Handler.CookieContainer = $cookies
-        $Handler.AllowAutoRedirect = (-not $NoRedirect)
-        $Handler.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+        $Handler = New-DlHttpClientHandler -CookieContainer $cookies -AllowRedirect (-not $NoRedirect)
     }
     $client = New-Object System.Net.Http.HttpClient -ArgumentList $Handler
     $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan

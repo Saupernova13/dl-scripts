@@ -95,7 +95,7 @@ function Get-GetComicsMainItem {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Html,
-        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Title,
         [Parameter(Mandatory)][AllowEmptyString()][string]$SizeText
     )
 

@@ -1,5 +1,5 @@
 # Tests for Tools/Rom/WiiArchive.ps1 and the wiiarchive source: the index built from archive.org file lists, matching
-# Redump names, the download URL, the source order and the job. No network: archive.org's file lists are mocked.
+# Redump names, the download URL, the source order and the job. archive.org is a fake and no worker starts.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
@@ -9,9 +9,13 @@ BeforeAll {
 Describe 'Wii archive index' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        Mock -ModuleName DlScripts Write-DlLog { }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
     }
-    AfterEach { Remove-DlTestRoot $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot $script:Root
+    }
 
     It 'keeps the zips of every item, item-prefixed and numbered in order' {
         InModuleScope DlScripts {
@@ -25,20 +29,23 @@ Describe 'Wii archive index' {
     }
 
     It 'reads archive.org once, keeps a stale cache when it is offline, and fails with no cache at all' {
-        Mock -ModuleName DlScripts Get-IaItemFile { @(@{ name = "$Identifier.zip"; size = 1 }) }
+        $http = Use-DlFakeHttp
+        $http.AddRoute('/metadata/Wii-Redump-2024-Individual-Games-Part\d/files', (New-DlFakeResponse -Json @{ result = @(@{ name = 'Game.zip'; size = '1'; source = 'original' }) }))
         InModuleScope DlScripts {
             @((Import-WiiIndex).files).Count | Should -Be 6
             @((Import-WiiIndex).files).Count | Should -Be 6
         }
-        Should -Invoke -ModuleName DlScripts Get-IaItemFile -Times 6 -Exactly
+        @($http.GetRequests()).Count | Should -Be 6
 
-        Mock -ModuleName DlScripts Get-IaItemFile { throw 'offline' }
+        $offline = Use-DlFakeHttp
+        $offline.AddRoute('.', (New-DlFakeResponse -Fault))
         InModuleScope DlScripts {
             (Get-Item -LiteralPath (Get-WiiIndexPath)).LastWriteTime = (Get-Date).AddDays(-40)
             @((Import-WiiIndex).files).Count | Should -Be 6
             Remove-Item -LiteralPath (Get-WiiIndexPath)
-            { Import-WiiIndex } | Should -Throw '*offline*'
+            { Import-WiiIndex } | Should -Throw
         }
+        @($offline.GetRequests()).Count | Should -BeGreaterThan 0
     }
 
     It 'escapes each part of the download URL' {
@@ -89,17 +96,18 @@ Describe 'Wii archive matching' {
 Describe 'Wii archive source' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        Mock -ModuleName DlScripts Write-DlLog { }
-        Mock -ModuleName DlScripts Start-DlJob { }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Set-DlTestConfig @{ destinations = @{ rom = (Join-Path $script:Root 'roms') } }
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
     }
     AfterEach { Remove-DlTestRoot $script:Root }
 
     It 'comes after The Repo and before the bot, for Wii only' {
         InModuleScope DlScripts {
             $plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true }
-            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'wii-iso'; Plan = $plan })).Name | Should -Be @('rgt', 'wiiarchive', 'telegram')
-            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'rgt'; Slug = 'wii-iso'; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
-            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'gamecube'; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'wii-iso'; To = ''; Plan = $plan })).Name | Should -Be @('rgt', 'wiiarchive', 'telegram')
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'rgt'; Slug = 'wii-iso'; To = ''; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
+            @(Get-RomSourcesFor -Request ([pscustomobject]@{ Source = 'auto'; Slug = 'gamecube'; To = ''; Plan = $plan })).Name | Should -Not -Contain 'wiiarchive'
         }
     }
 
@@ -115,5 +123,6 @@ Describe 'Wii archive source' {
             (Start-RomOption -Option $option -Request $request).id | Should -Be $job.id
             @(Get-DlJobList).Count | Should -Be 1
         }
+        Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly
     }
 }

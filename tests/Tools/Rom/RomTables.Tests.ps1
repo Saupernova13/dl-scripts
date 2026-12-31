@@ -4,7 +4,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Resolve-RomRegion', 'Get-RomRegionRank', 'Resolve-VitaBuild', 'Get-VitaLink*', 'Test-RomPhrase', 'Get-RgtRegions'
-    Mock -ModuleName DlScripts Write-DlLog { }
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
 }
 
 Describe 'Tables: one table per concept' {

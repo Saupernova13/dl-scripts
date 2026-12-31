@@ -9,14 +9,18 @@ BeforeAll {
 Describe 'Config' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        InModuleScope DlScripts {
+        $script:Log = Join-Path $script:Root 'dl.log'
+        InModuleScope DlScripts -Parameters @{ Log = $script:Log } {
+            param($Log)
             Clear-DlConfigCache
-            Set-DlLogOption -Quiet:$false
+            Set-DlLogOption -Quiet:$true -FilePath $Log
         }
-        Mock -ModuleName DlScripts Write-DlLog { }
         $script:ConfigFile = Join-Path (Join-Path $script:Root 'config') 'config.json'
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'returns the registered defaults when there is no file, and writes nothing' {
         $values = InModuleScope DlScripts { Get-DlConfig -Section 'cfgtest' }
@@ -40,8 +44,9 @@ Describe 'Config' {
         $values = InModuleScope DlScripts { Get-DlConfig -Section 'cfgtest' }
         $values.keepDays | Should -Be 3
         $values.Contains('typo') | Should -BeFalse
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like "*unknown section 'nosuch'*" } -Times 1 -Exactly
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'WARN' -and $Message -like "*unknown key 'cfgtest.typo'*" } -Times 1 -Exactly
+        $log = @(Get-Content -LiteralPath $script:Log)
+        @($log -like "*``[WARN``]*unknown section 'nosuch'*").Count | Should -Be 1
+        @($log -like "*``[WARN``]*unknown key 'cfgtest.typo'*").Count | Should -Be 1
     }
 
     It 'throws naming the file when it does not parse' {

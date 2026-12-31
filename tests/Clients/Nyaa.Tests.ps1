@@ -41,24 +41,30 @@ Describe 'ConvertFrom-NyaaSearchHtml' {
 
 Describe 'Search-Nyaa' {
     BeforeEach {
-        $script:Asked = @{ Uri = @() }
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked.Uri += $Uri; Get-DlFixture -Area nyaa -Name 'search-overlord.html' -Raw }
+        $script:Http = Use-DlFakeHttp
+        $script:Page = New-DlFakeResponse -Text (Get-DlFixture -Area nyaa -Name 'search-overlord.html' -Raw)
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'asks for the category sorted by seeders, descending, with the query escaped' {
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $sent = [regex]::Escape('GET https://nyaa.si/?f=0&c=3_1&q=berserk%20%26%20co&s=seeders&o=desc') + '\n'
+        $script:Http.AddRoute($sent, $script:Page)
         $rows = InModuleScope DlScripts { Search-Nyaa -Query 'berserk & co' -Category '3_1' }
-        $script:Asked.Uri | Should -Be @('https://nyaa.si/?f=0&c=3_1&q=berserk%20%26%20co&s=seeders&o=desc')
+        @($script:Http.GetRequests()).Count | Should -Be 1
         @($rows).Count | Should -Be 7
     }
 
     It 'passes the sort and the page' {
+        $script:Http.AddRoute('.', $script:Page)
         InModuleScope DlScripts { Search-Nyaa -Query 'x' -Category '1_2' -Sort size -Page 3 } | Out-Null
-        $script:Asked.Uri | Should -Be @('https://nyaa.si/?f=0&c=1_2&q=x&s=size&o=desc&p=3')
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://nyaa.si/?f=0&c=1_2&q=x&s=size&o=desc&p=3')
     }
 
     It 'passes the trust filter' {
+        $script:Http.AddRoute('.', $script:Page)
         InModuleScope DlScripts { Search-Nyaa -Query 'x' -Category '0_0' -Filter 2 } | Out-Null
-        $script:Asked.Uri | Should -Be @('https://nyaa.si/?f=2&c=0_0&q=x&s=seeders&o=desc')
+        @($script:Http.GetRequests()).Uri | Should -Be @('https://nyaa.si/?f=2&c=0_0&q=x&s=seeders&o=desc')
     }
 
     It 'rejects a malformed category' {
@@ -67,17 +73,19 @@ Describe 'Search-Nyaa' {
 }
 
 Describe 'Get-NyaaFileList' {
+    BeforeEach { $script:Http = Use-DlFakeHttp }
+    AfterEach { Reset-DlFakeHttp }
+
     It 'lists the files of a cbz pack with their sizes' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { $script:Asked = $Uri; Get-DlFixture -Area nyaa -Name 'view-manga.html' -Raw }
+        $script:Http.AddRoute('^GET https://nyaa\.si/view/2055077\n', (New-DlFakeResponse -Text (Get-DlFixture -Area nyaa -Name 'view-manga.html' -Raw)))
         $files = @(InModuleScope DlScripts { Get-NyaaFileList -Id '2055077' })
-        $script:Asked | Should -Be 'https://nyaa.si/view/2055077'
         $files.Count | Should -Be 19
         $files[0].Name | Should -Be 'Overlord v01 (2016) (Digital) (danke-Empire).cbz'
         $files[0].Size | Should -Be '88.4 MiB'
     }
 
     It 'lists the files of an epub pack' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { Get-DlFixture -Area nyaa -Name 'view-novel.html' -Raw }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Text (Get-DlFixture -Area nyaa -Name 'view-novel.html' -Raw)))
         @(InModuleScope DlScripts { Get-NyaaFileList -Id '1694456' }).Count | Should -Be 36
     }
 

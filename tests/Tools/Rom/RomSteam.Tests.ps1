@@ -1,37 +1,68 @@
 # Tests for Tools/Rom/RomSteam.ps1 - the Game Mode gate and the deferred Steam sync queue.
 # The property that matters is that the queue is never lost: it survives a refused drain, a failed sync and a
-# second ROM landing in the same folder. Only a temp data root is touched; Steam ROM Manager never runs.
+# second ROM landing in the same folder. Only a temp root is touched: the wrapper is a script in it that records
+# its arguments, and Steam ROM Manager never runs.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
-    Mock -ModuleName DlScripts Write-DlLog { }
-    $script:Root = New-DlTestRoot
 
     function New-RomDir {
         param([string]$Name)
-        $dir = Join-Path $script:Root $Name
+        $dir = Join-Path (Join-Path $script:Root 'roms') $Name
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         return $dir
     }
     function Get-Queue { InModuleScope DlScripts { @(Get-RomQueueEntry) } }
+    # The --rom-dir of every sync the fake srm-wrapper was asked for.
+    function Get-Synced {
+        if (Test-Path -LiteralPath $script:SrmLog) { @(Get-Content -LiteralPath $script:SrmLog) | ForEach-Object { ($_ -split '\|')[1] } }
+    }
+    # srm-wrapper and Steam ROM Manager are both files in the test root, never this PC's.
+    function Set-SteamConfig {
+        param([hashtable]$Rom = @{}, [int]$WrapperExit = 0)
+        $wrapper = Join-Path $script:Root 'srm-wrapper.ps1'
+        Set-Content -LiteralPath $wrapper -Value "Add-Content -LiteralPath '$($script:SrmLog)' -Value (`$args -join '|'); exit $WrapperExit"
+        $srm = Join-Path $script:Root 'srm.exe'
+        Set-Content -LiteralPath $srm -Value ''
+        $values = @{ srmWrapperCmd = $wrapper; srmExe = $srm }
+        foreach ($key in $Rom.Keys) { $values[$key] = $Rom[$key] }
+        Set-DlTestConfig @{ rom = $values; destinations = @{ rom = (Join-Path $script:Root 'roms') } }
+    }
+    # Game Mode as SteamOS reports it: not Windows, and systemd says the gamescope session is active.
+    function Enter-GameMode {
+        Mock -ModuleName DlScripts Test-DlWindows { $false }
+        function global:systemctl { 'active' }
+    }
 }
-
-AfterAll { Remove-DlTestRoot $script:Root }
 
 Describe 'The Game Mode gate' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Get-ChildItem -LiteralPath (Get-RomQueueDir) -Filter '*.json' -ErrorAction SilentlyContinue | Remove-Item -Force }
-        Mock -ModuleName DlScripts Invoke-RomSrmAdd { }
-        Mock -ModuleName DlScripts Find-RomSrmWrapper { $null }
+        $script:Root = New-DlTestRoot
+        $script:SrmLog = Join-Path $script:Root 'srm.log'
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Start-Process { throw 'no process may start' }
+        Mock -ModuleName DlScripts Get-Process { } -ParameterFilter { $Name -eq 'steam' }
+        Set-SteamConfig
+    }
+    AfterEach {
+        Remove-Item -Path Function:\systemctl -ErrorAction SilentlyContinue
+        Remove-DlTestRoot -Root $script:Root
+    }
+
+    It 'runs srm add itself when srm-wrapper fails' {
+        Set-SteamConfig -WrapperExit 1
+        Mock -ModuleName DlScripts Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        InModuleScope DlScripts -Parameters @{ Dest = (New-RomDir 'ps2') } { param($Dest) Sync-RomToSteam -RomDest $Dest }
+        Should -Invoke -ModuleName DlScripts Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq (Join-Path $script:Root 'srm.exe') -and $ArgumentList -eq 'add' }
     }
 
     It 'queues instead of running Steam ROM Manager in Game Mode' {
-        Mock -ModuleName DlScripts Test-RomGameMode { $true }
+        Enter-GameMode
         $dest = New-RomDir 'ps2'
         InModuleScope DlScripts -Parameters @{ Dest = $dest; Base = $script:Root } { param($Dest, $Base) Sync-RomToSteam -RomDest $Dest -RomsBase $Base -InstalledCount 1 }
-        Should -Invoke -ModuleName DlScripts Invoke-RomSrmAdd -Times 0
+        Get-Synced | Should -BeNullOrEmpty
         @(Get-Queue).Count | Should -Be 1
     }
 
@@ -51,19 +82,18 @@ Describe 'The Game Mode gate' {
     }
 
     It 'honours srmDeferInGameMode = false by syncing straight away' {
-        Mock -ModuleName DlScripts Test-RomGameMode { $true }
-        New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $env:DL_CONFIG_HOME 'config.json') -Value '{ "rom": { "srmDeferInGameMode": false } }'
-        InModuleScope DlScripts -Parameters @{ Dest = (New-RomDir 'ps2'); Base = $script:Root } { param($Dest, $Base) Clear-DlConfigCache; Sync-RomToSteam -RomDest $Dest -RomsBase $Base }
-        Remove-Item -LiteralPath (Join-Path $env:DL_CONFIG_HOME 'config.json') -Force
-        Should -Invoke -ModuleName DlScripts Invoke-RomSrmAdd -Times 1
+        Enter-GameMode
+        Set-SteamConfig -Rom @{ srmDeferInGameMode = $false }
+        $dest = New-RomDir 'ps2'
+        InModuleScope DlScripts -Parameters @{ Dest = $dest; Base = $script:Root } { param($Dest, $Base) Sync-RomToSteam -RomDest $Dest -RomsBase $Base }
+        Get-Synced | Should -Be $dest
         @(Get-Queue).Count | Should -Be 0
     }
 
     It 'syncs without queueing in Desktop Mode' {
-        Mock -ModuleName DlScripts Test-RomGameMode { $false }
-        InModuleScope DlScripts -Parameters @{ Dest = (New-RomDir 'ps2'); Base = $script:Root } { param($Dest, $Base) Sync-RomToSteam -RomDest $Dest -RomsBase $Base -InstalledCount 1 }
-        Should -Invoke -ModuleName DlScripts Invoke-RomSrmAdd -Times 1
+        $dest = New-RomDir 'ps2'
+        InModuleScope DlScripts -Parameters @{ Dest = $dest; Base = $script:Root } { param($Dest, $Base) Sync-RomToSteam -RomDest $Dest -RomsBase $Base -InstalledCount 1 }
+        Get-Synced | Should -Be $dest
         @(Get-Queue).Count | Should -Be 0
     }
 }
@@ -71,28 +101,33 @@ Describe 'The Game Mode gate' {
 Describe 'Invoke-RomSteamDrain' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Get-ChildItem -LiteralPath (Get-RomQueueDir) -Filter '*.json' -ErrorAction SilentlyContinue | Remove-Item -Force }
-        Mock -ModuleName DlScripts Test-RomGameMode { $false }
-        Mock -ModuleName DlScripts Complete-RomSyncSession { }
-        Mock -ModuleName DlScripts Get-RomRoot { $script:Root }
-        $global:RomSynced = @()
-        $global:RomFlag = $null
-        Mock -ModuleName DlScripts Sync-RomToSteam { $global:RomSynced += $RomDest; $global:RomFlag = [bool]$AlreadyDeferred }
+        $script:Root = New-DlTestRoot
+        $script:SrmLog = Join-Path $script:Root 'srm.log'
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Start-Process { throw 'no process may start' }
+        Mock -ModuleName DlScripts Get-Process { } -ParameterFilter { $Name -eq 'steam' }
+        Set-SteamConfig
+        InModuleScope DlScripts { Get-RomRoot } | Should -BeLike "$($script:Root)*"
     }
-    AfterAll { Remove-Variable RomSynced, RomFlag -Scope Global -ErrorAction SilentlyContinue }
+    AfterEach {
+        Remove-Item -Path Function:\systemctl -ErrorAction SilentlyContinue
+        Remove-DlTestRoot -Root $script:Root
+    }
 
-    It 'syncs each entry and clears it, passing -AlreadyDeferred so it cannot re-queue' {
-        InModuleScope DlScripts -Parameters @{ A = (New-RomDir 'ps2'); B = (New-RomDir 'psp') } { param($A, $B) Add-RomQueueEntry -RomDest $A | Out-Null; Add-RomQueueEntry -RomDest $B | Out-Null }
+    It 'syncs each entry and clears it' {
+        $a = New-RomDir 'ps2'
+        $b = New-RomDir 'psp'
+        InModuleScope DlScripts -Parameters @{ A = $a; B = $b } { param($A, $B) Add-RomQueueEntry -RomDest $A | Out-Null; Add-RomQueueEntry -RomDest $B | Out-Null }
         $outcome = InModuleScope DlScripts { Invoke-RomSteamDrain }
         $outcome.Drained | Should -Be 2
         @(Get-Queue).Count | Should -Be 0
-        $global:RomSynced.Count | Should -Be 2
-        $global:RomFlag | Should -BeTrue
+        @(Get-Synced | Sort-Object) | Should -Be @($a, $b)
     }
 
     It 'keeps a failed entry, recording the attempt and the error' {
+        Set-SteamConfig -WrapperExit 1
+        Mock -ModuleName DlScripts Start-Process { throw 'simulated SRM failure' }
         InModuleScope DlScripts -Parameters @{ A = (New-RomDir 'ps2') } { param($A) Add-RomQueueEntry -RomDest $A | Out-Null }
-        Mock -ModuleName DlScripts Sync-RomToSteam { throw 'simulated SRM failure' }
         (InModuleScope DlScripts { Invoke-RomSteamDrain }).Drained | Should -Be 0
         $left = @(Get-Queue)
         $left.Count | Should -Be 1
@@ -106,7 +141,7 @@ Describe 'Invoke-RomSteamDrain' {
         Remove-Item -LiteralPath $dir -Recurse -Force
         (InModuleScope DlScripts { Invoke-RomSteamDrain }).Drained | Should -Be 0
         @(Get-Queue).Count | Should -Be 0
-        $global:RomSynced.Count | Should -Be 0
+        Get-Synced | Should -BeNullOrEmpty
     }
 
     It 'survives an unreadable queue file instead of blocking the queue' {
@@ -114,25 +149,27 @@ Describe 'Invoke-RomSteamDrain' {
         (InModuleScope DlScripts { Invoke-RomSteamDrain }).Drained | Should -Be 1
     }
 
-    It 'runs one full pass when nothing is queued' {
+    It 'runs one full pass over the ROM root when nothing is queued' {
         $outcome = InModuleScope DlScripts { Invoke-RomSteamDrain }
         $outcome.Mode | Should -Be 'full'
-        $global:RomSynced.Count | Should -Be 1
+        Get-Synced | Should -Be (Join-Path $script:Root 'roms')
     }
 
     It 'refuses to drain in Game Mode without losing the queue' {
-        Mock -ModuleName DlScripts Test-RomGameMode { $true }
+        Enter-GameMode
         InModuleScope DlScripts -Parameters @{ A = (New-RomDir 'ps2') } { param($A) Add-RomQueueEntry -RomDest $A | Out-Null }
         $outcome = InModuleScope DlScripts { Invoke-RomSteamDrain }
         $outcome.Mode | Should -Be 'gamemode'
         $outcome.Drained | Should -Be 0
         @(Get-Queue).Count | Should -Be 1
+        Get-Synced | Should -BeNullOrEmpty
     }
 
     It 'the steam-sync command reports a Game Mode refusal as failed and a drain as saved' {
-        Mock -ModuleName DlScripts Invoke-RomSteamDrain { @{ Drained = 0; Pending = 2; Mode = 'gamemode' } }
+        InModuleScope DlScripts -Parameters @{ A = (New-RomDir 'ps2') } { param($A) Add-RomQueueEntry -RomDest $A | Out-Null }
+        Enter-GameMode
         (InModuleScope DlScripts { Invoke-DlSteamSync }).status | Should -Be 'failed'
-        Mock -ModuleName DlScripts Invoke-RomSteamDrain { @{ Drained = 2; Pending = 0; Mode = 'queue' } }
+        Mock -ModuleName DlScripts Test-DlWindows { $true }
         (InModuleScope DlScripts { Invoke-DlSteamSync }).status | Should -Be 'saved'
         (InModuleScope DlScripts { Get-DlCommand -Name 'steam-sync' }).Function | Should -Be 'Invoke-DlSteamSync'
     }

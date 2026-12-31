@@ -99,6 +99,21 @@ function Get-SubsCentreFilter {
     return "$pan,highpass=f=200,lowpass=f=3500"
 }
 
+function Read-SubsAudioLevel {
+    # The level of each 10 ms frame of one stretch of the first audio stream; SubSync.cs runs ffmpeg for it.
+    [CmdletBinding()]
+    [OutputType([float[]])]
+    param(
+        [Parameter(Mandatory)][string]$Ffmpeg,
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Filter,
+        [Parameter(Mandatory)][double]$Start,
+        [Parameter(Mandatory)][double]$Length
+    )
+
+    return , [DlSubs.AudioReader]::ReadLevels($Ffmpeg, $Path, 0, $Filter, $Start, $Length, 8000, 0.01)
+}
+
 function Get-SubsSpeechWindow {
     <#
     .SYNOPSIS
@@ -126,7 +141,7 @@ function Get-SubsSpeechWindow {
     $scores = New-Object 'double[][]' $Count
     for ($index = 0; $index -lt $Count; $index++) {
         $starts[$index] = $first + ($span - $Length) * $index / ($Count - 1)
-        $levels = [DlSubs.AudioReader]::ReadLevels($Ffmpeg, $Info.Path, 0, $filter, $starts[$index], $Length, 8000, 0.01)
+        $levels = Read-SubsAudioLevel -Ffmpeg $Ffmpeg -Path $Info.Path -Filter $filter -Start $starts[$index] -Length $Length
         $scores[$index] = [DlSubs.Aligner]::SpeechScore($levels)
     }
     return [pscustomobject]@{ Starts = $starts; Scores = $scores; Step = 0.01 }

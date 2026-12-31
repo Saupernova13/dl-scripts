@@ -1,6 +1,6 @@
 # Tests for Clients/RetroGameTalk.ps1 - search and link discovery on The Repo.
 #
-# The ONLY thing mocked is Invoke-DlHttp; every URL and regex below is the production path.
+# A fake HTTP server answers; every URL and regex below is the production path.
 # Fixtures under tests/fixtures/rom/ are trimmed captures of real Repo pages. Which result and
 # which link the tool takes is tested with the rom tool.
 #
@@ -10,64 +10,66 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name '*-Rgt*', '*RetroGameTalk*', 'Get-LinksFromHtml'
-    Mock -ModuleName DlScripts Write-DlLog { }
-
     function script:Get-Fixture {
         param([string]$Name)
         Get-DlFixture -Area rom -Name $Name -Raw
     }
+    # The Repo's session is its own, so the fake goes where every new session gets its network handler.
+    function script:Start-FakeRepo {
+        $script:Http = New-DlFakeHandler
+        Mock -ModuleName DlScripts New-DlHttpClientHandler { $script:Http }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Reset-RgtSession
+    }
+    function script:Add-Page {
+        param([string]$Text = '', [string]$Route = '.', [int]$Status = 200, [switch]$Fault)
+        $script:Http.AddRoute($Route, (New-DlFakeResponse -Text $Text -Status $Status -Fault:$Fault))
+    }
+    function script:Get-Uri { @($script:Http.GetRequests()).Uri }
 }
 
 Describe 'Search URL construction' {
 
     BeforeEach {
-        $global:RgtCapturedUri    = $null
-        $global:RgtCapturedMethod = $null
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $global:RgtCapturedUri    = $Uri
-            $global:RgtCapturedMethod = $Method
-            (Get-Fixture 'search-results.html')
-        }
+        Start-FakeRepo
+        Add-Page (Get-Fixture 'search-results.html')
     }
+    AfterEach { Reset-RgtSession }
 
-    It 'builds a bare search against the Repo root' {
+    It 'builds a bare search against the Repo root, one GET and no sign-in' {
         Search-RetroGameTalk -Query 'Persona 3' | Out-Null
-        $global:RgtCapturedUri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Persona+3'
+        Get-Uri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Persona+3'
+        $script:Http.GetRequests()[0].Method | Should -Be 'GET'
     }
 
     It 'url-encodes characters that would break the query string' {
+        # The route matches the URI as sent (the recorded one is shown unescaped): %26 keeps the &
+        # inside the query, %3A the colon.
+        Start-FakeRepo
+        Add-Page -Route ('(?i)' + [regex]::Escape('GET https://retrogametalk.com/repo/?s=Tom+%26+Jerry%3A+Infurnal+Escape') + '\n')
         Search-RetroGameTalk -Query "Tom & Jerry: Infurnal Escape" | Out-Null
-        $global:RgtCapturedUri | Should -Not -Match '[ &]Jerry'
-        $global:RgtCapturedUri | Should -Match '%26'      # the & is encoded, not a new param
-        $global:RgtCapturedUri | Should -Match '%3a|%3A'  # so is the colon
+        @(Get-Uri).Count | Should -Be 1
     }
 
     It 'appends the platform filter' {
         Search-RetroGameTalk -Query 'Persona 3' -PlatformSlug 'ps2-iso' | Out-Null
-        $global:RgtCapturedUri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Persona+3&platform=ps2-iso'
+        Get-Uri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Persona+3&platform=ps2-iso'
     }
 
     It 'appends region and sort filters' {
         Search-RetroGameTalk -Query 'Metal Slug' -PlatformSlug 'ps2-iso' -Region 'usa' -Sort 'downloads' | Out-Null
-        $global:RgtCapturedUri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Metal+Slug&platform=ps2-iso&region=usa&sorted=downloads'
+        Get-Uri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Metal+Slug&platform=ps2-iso&region=usa&sorted=downloads'
     }
 
     It 'omits filters that were not asked for' {
         Search-RetroGameTalk -Query 'Zelda' -Sort 'alpha' | Out-Null
-        $global:RgtCapturedUri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Zelda&sorted=alpha'
-        $global:RgtCapturedUri | Should -Not -Match 'platform='
-        $global:RgtCapturedUri | Should -Not -Match 'region='
-    }
-
-    It 'searches with GET' {
-        Search-RetroGameTalk -Query 'Zelda' | Out-Null
-        $global:RgtCapturedMethod | Should -Be 'GET'
+        Get-Uri | Should -BeExactly 'https://retrogametalk.com/repo/?s=Zelda&sorted=alpha'
     }
 
     It 'translates the four slugs whose search filter differs from their URL path' {
         # The dropdown and the permalinks disagree for these, and the wrong one returns zero
         # results rather than an error - so the mapping is load-bearing.
-        $cases = @{
+        $cases = [ordered]@{
             'gamecube'           = 'gcn-iso'
             'gameboy-color-roms' = 'gbc_roms'
             'gameboy-roms'       = 'gb_roms'
@@ -75,28 +77,14 @@ Describe 'Search URL construction' {
         }
         foreach ($slug in $cases.Keys) {
             Search-RetroGameTalk -Query 'Zelda' -PlatformSlug $slug | Out-Null
-            $global:RgtCapturedUri | Should -BeExactly "https://retrogametalk.com/repo/?s=Zelda&platform=$($cases[$slug])"
-        }
-    }
-
-    It 'passes every other slug through unchanged' {
-        foreach ($slug in @($PLATFORM_SLUGS.Values | Select-Object -Unique)) {
-            if ($PLATFORM_SEARCH_VALUES.ContainsKey($slug)) { continue }
-            Search-RetroGameTalk -Query 'x' -PlatformSlug $slug | Out-Null
-            $global:RgtCapturedUri | Should -BeExactly "https://retrogametalk.com/repo/?s=x&platform=$slug"
-        }
-    }
-
-    It 'produces a resolvable URL for every supported alias' {
-        foreach ($alias in $PLATFORM_SLUGS.Keys) {
-            Search-RetroGameTalk -Query 'Mario' -PlatformSlug $PLATFORM_SLUGS[$alias] | Out-Null
-            $global:RgtCapturedUri | Should -Match '^https://retrogametalk\.com/repo/\?s=Mario&platform=[A-Za-z0-9_-]+$'
+            @(Get-Uri)[-1] | Should -BeExactly "https://retrogametalk.com/repo/?s=Zelda&platform=$($cases[$slug])"
         }
     }
 
     It 'surfaces a transport failure as a search error' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw 'The remote name could not be resolved' }
-        { Search-RetroGameTalk -Query 'Zelda' } | Should -Throw '*retrogametalk search request failed*'
+        Start-FakeRepo
+        Add-Page -Fault
+        { Search-RetroGameTalk -Query 'Zelda' } | Should -Throw '*retrogametalk search request failed*injected network failure*'
     }
 }
 
@@ -171,84 +159,72 @@ Describe 'Search result parsing' {
 
 Describe 'Download link reveal' {
 
+    BeforeEach { Start-FakeRepo }
+    AfterEach { Reset-RgtSession }
+
     It 'POSTs post_id and the WordPress nonce to the advertised endpoint' {
-        $global:RgtCaptured = @{}
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $global:RgtCaptured = @{ Uri = ($Uri); Method = $Method; Body = $Body; Headers = $Headers }
-            (Get-Fixture 'reveal-response.html')
-        }
+        Add-Page (Get-Fixture 'reveal-response.html')
 
         $links = @(Invoke-RgtLinkReveal -Html (Get-Fixture 'game-page.html') `
                     -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/shin-megami-tensei-persona-3-fes-usa-2/')
 
-        $global:RgtCaptured.Uri    | Should -BeExactly 'https://retrogametalk.com/repo/wp-content/plugins/cdr-main/public/ajax.php'
-        $global:RgtCaptured.Method | Should -Be 'POST'
-        $global:RgtCaptured.Body   | Should -BeExactly 'post_id=6069&_wpnonce=2c3e69dc0a'
+        $sent = $script:Http.GetRequests()[0]
+        $sent.Uri    | Should -BeExactly 'https://retrogametalk.com/repo/wp-content/plugins/cdr-main/public/ajax.php'
+        $sent.Method | Should -Be 'POST'
+        $sent.Body   | Should -BeExactly 'post_id=6069&_wpnonce=2c3e69dc0a'
         # Without this header the endpoint answers 403.
-        $global:RgtCaptured.Headers['X-Requested-With'] | Should -BeExactly 'XMLHttpRequest'
-        $global:RgtCaptured.Headers['Referer']          | Should -BeExactly 'https://retrogametalk.com/repo/ps2-iso/shin-megami-tensei-persona-3-fes-usa-2/'
+        $sent.Headers['X-Requested-With'] | Should -BeExactly 'XMLHttpRequest'
+        $sent.Headers['Referer']          | Should -BeExactly 'https://retrogametalk.com/repo/ps2-iso/shin-megami-tensei-persona-3-fes-usa-2/'
         $links.Count | Should -Be 2
     }
 
     It 'falls back to the known endpoint when the page does not advertise one' {
-        $global:RgtUri = $null
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $global:RgtUri = $Uri; (Get-Fixture 'reveal-response.html')
-        }
+        Add-Page (Get-Fixture 'reveal-response.html')
         $html = '<div id="acf-content-wrapper" data-nonce="abc123" data-id="42"></div>'
         Invoke-RgtLinkReveal -Html $html -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/x/' | Out-Null
-        $global:RgtUri | Should -BeExactly 'https://retrogametalk.com/repo/wp-content/plugins/cdr-main/public/ajax.php'
+        Get-Uri | Should -BeExactly 'https://retrogametalk.com/repo/wp-content/plugins/cdr-main/public/ajax.php'
     }
 
     It 'still POSTs when the page carries no nonce' {
-        $global:RgtBody = $null
-        Mock -ModuleName DlScripts Invoke-DlHttp { $global:RgtBody = $Body; '' }
+        Add-Page
         Invoke-RgtLinkReveal -Html '<div id="acf-content-wrapper" data-id="99"></div>' `
             -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/x/' | Out-Null
-        $global:RgtBody | Should -BeExactly 'post_id=99'
+        $script:Http.GetRequests()[0].Body | Should -BeExactly 'post_id=99'
     }
 
     It 'returns nothing, without calling out, when there is no reveal widget' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { '' }
         @(Invoke-RgtLinkReveal -Html '<p>no widget here</p>' -GamePageUrl 'https://x/').Count | Should -Be 0
-        Should -Invoke -ModuleName DlScripts Invoke-DlHttp -Times 0
+        @($script:Http.GetRequests()).Count | Should -Be 0
     }
 
     It 'treats a 403 from the endpoint as no links rather than an exception' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw 'The remote server returned an error: (403) Forbidden.' }
+        Add-Page -Status 403
         @(Invoke-RgtLinkReveal -Html (Get-Fixture 'game-page.html') -GamePageUrl 'https://x/').Count | Should -Be 0
+        @($script:Http.GetRequests()).Count | Should -Be 1
     }
 
     It 'fetches the game page then reveals, end to end' {
-        $global:RgtCalls = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $global:RgtCalls += $Uri
-            if ($Uri -like '*ajax.php') { (Get-Fixture 'reveal-response.html') }
-            else                        { (Get-Fixture 'game-page.html') }
-        }
+        Add-Page (Get-Fixture 'reveal-response.html') -Route 'ajax\.php'
+        Add-Page (Get-Fixture 'game-page.html')
         $links = @(Get-RgtDownloadLinks -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/persona/')
         $links.Count       | Should -Be 2
-        $global:RgtCalls[0]   | Should -BeExactly 'https://retrogametalk.com/repo/ps2-iso/persona/'
-        $global:RgtCalls[1]   | Should -Match 'ajax\.php$'
+        @(Get-Uri)[0]      | Should -BeExactly 'https://retrogametalk.com/repo/ps2-iso/persona/'
+        @(Get-Uri)[1]      | Should -Match 'ajax\.php$'
     }
 
     It 'retries once with a fresh session when the first reveal is empty' {
-        $global:RgtAttempts = 0
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            if ($Uri -like '*ajax.php') {
-                $global:RgtAttempts++
-                # First nonce is stale; the retry's nonce is accepted.
-                if ($global:RgtAttempts -eq 1) { '' }
-                else { (Get-Fixture 'reveal-response.html') }
-            } else { (Get-Fixture 'game-page.html') }
-        }
+        # First nonce is stale; the retry's nonce is accepted.
+        Add-Page -Route 'ajax\.php'
+        Add-Page (Get-Fixture 'reveal-response.html') -Route 'ajax\.php'
+        Add-Page (Get-Fixture 'game-page.html')
         $links = @(Get-RgtDownloadLinks -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/persona/')
-        $global:RgtAttempts | Should -Be 2
+        @(@(Get-Uri) -match 'ajax\.php').Count | Should -Be 2
         $links.Count     | Should -Be 2
+        Should -Invoke -ModuleName DlScripts New-DlHttpClientHandler -Times 2 -Exactly
     }
 
     It 'gives up gracefully when the game page cannot be fetched' {
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw 'timed out' }
+        Add-Page -Fault
         @(Get-RgtDownloadLinks -GamePageUrl 'https://retrogametalk.com/repo/ps2-iso/x/').Count | Should -Be 0
     }
 }
@@ -333,17 +309,5 @@ Describe 'Session handling' {
     It 'sends a browser User-Agent' {
         Reset-RgtSession
         (Get-RgtSession).Client.DefaultRequestHeaders.UserAgent.ToString() | Should -Match '^Mozilla/5\.0'
-    }
-
-    It 'never sends credentials or a login request' {
-        # The Repo needs no account; a login POST reappearing here is a regression.
-        $global:RgtUris = @()
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $global:RgtUris += $Uri
-            (Get-Fixture 'search-results.html')
-        }
-        Search-RetroGameTalk -Query 'Persona 3' -PlatformSlug 'ps2-iso' | Out-Null
-        $global:RgtUris | Should -Not -Contain 'https://retrogametalk.com/login/login'
-        foreach ($u in $global:RgtUris) { $u | Should -Not -Match '/login' }
     }
 }

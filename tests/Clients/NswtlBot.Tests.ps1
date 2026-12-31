@@ -3,15 +3,14 @@
 #
 # Nothing touches the network. The reply parser runs against REAL bot messages captured live
 # (tests/fixtures/telegram/; synthetic-truncated.txt is the one hand-made fixture, because no
-# truncated title has been caught yet). The conversation functions run against mocked
-# Clients/Telegram calls, so the sequencing - what is sent, what counts as a reply, when pages
-# are read - is the production code. The live check is NswtlBot.Live.Tests.ps1.
+# truncated title has been caught yet). The conversation runs through the real Telegram client
+# against a fake server at Get-TgConnection / Invoke-TgRpc: a chat the test fills and a bot that
+# reacts to what is sent. The live check is NswtlBot.Live.Tests.ps1.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name '*Nswtl*', '*-TgRom*', 'ConvertTo-SafeTorrentName', 'Set-TgBotSendGap'
-    Mock -ModuleName DlScripts Write-DlLog { }
     Mock -ModuleName DlScripts Wait-DlDelay { }
     $script:Scratch = New-DlTestRoot
 
@@ -31,9 +30,65 @@ BeforeAll {
         })
         return @{ _ = 'replyInlineMarkup'; rows = @(@{ _ = 'keyboardInlineButtonRow'; buttons = $buttons }) }
     }
+    # A message as the client hands it to the bot readers.
     function global:New-BotMessage {
         param([int]$Id, [string]$Text, $Markup = $null, $Document = $null)
         return @{ id = $Id; out = $false; text = $Text; replyMarkup = $Markup; document = $Document; entities = @() }
+    }
+    # The same message as the server sends it.
+    function global:New-ChatMessage {
+        param([int]$Id, [string]$Text, $Markup = $null, $Document = $null)
+        $media = if ($Document) { @{ _ = 'messageMediaDocument'; document = $Document } } else { $null }
+        return @{ _ = 'message'; id = $Id; date = 0; out = $false; message = $Text; entities = @(); media = $media; reply_markup = $Markup }
+    }
+    # The fake server. OnSend (given the sent id) and OnPress are what the bot does in return.
+    function global:Invoke-FakeBot {
+        param($Query)
+        switch ($Query._) {
+            'contacts.resolveUsername' {
+                return @{ peer = @{ _ = 'peerUser'; user_id = [long]5 }; users = @(@{ id = [long]5; access_hash = [long]6 }); chats = @() }
+            }
+            'messages.getHistory' {
+                $rows = @($global:TgChat | Where-Object { $_.id -gt $Query.min_id } | Sort-Object { $_.id } -Descending | Select-Object -First $Query.limit)
+                return @{ _ = 'messages.messages'; messages = $rows }
+            }
+            'messages.sendMessage' {
+                $global:TgSent.Add($Query.message)
+                $id = 100 * $global:TgSent.Count
+                if ($global:TgOnSend) { & $global:TgOnSend $Query.message $id }
+                if ($global:TgSilentSend) { return @{ _ = 'updates'; updates = @() } }
+                return @{ _ = 'updateShortSentMessage'; id = $id }
+            }
+            'messages.getBotCallbackAnswer' {
+                $global:TgPressed.Add([System.Text.Encoding]::ASCII.GetString([byte[]]$Query.data))
+                if ($global:TgOnPress) { & $global:TgOnPress }
+                throw (New-TgError $global:TgPressError)    # these bots edit the message and never answer
+            }
+            'upload.getFile' {
+                $global:TgFetched.Add($Query.location.file_reference)
+                if ($global:TgFileErrors.Count) { throw (New-TgError $global:TgFileErrors.Dequeue()) }
+                return @{ _ = 'upload.file'; bytes = $global:TgFile }
+            }
+        }
+        throw "The fake Telegram server does not know $($Query._)."
+    }
+    function global:Reset-FakeBot {
+        $global:TgChat = New-Object System.Collections.Generic.List[object]
+        $global:TgSent = New-Object System.Collections.Generic.List[string]
+        $global:TgPressed = New-Object System.Collections.Generic.List[string]
+        $global:TgFetched = New-Object System.Collections.Generic.List[object]
+        $global:TgFileErrors = New-Object System.Collections.Generic.Queue[string]
+        $global:TgFile = [byte[]](1..100)
+        $global:TgPressError = 'BOT_RESPONSE_TIMEOUT'
+        $global:TgOnSend = $null
+        $global:TgOnPress = $null
+        $global:TgSilentSend = $false
+    }
+    # What the bot posts after the first send.
+    function global:Set-BotReply {
+        param([object[]]$Message)
+        $global:TgReply = $Message
+        $global:TgOnSend = { param($text, $id) if ($global:TgSent.Count -eq 1) { $global:TgReply | ForEach-Object { $global:TgChat.Add($_) } } }
     }
 }
 
@@ -224,82 +279,67 @@ Describe 'The conversation' {
         Set-TgBotSendGap -Seconds 0
         $script:Peer   = @{ _ = 'inputPeerUser' }
         $script:Family = Get-NswtlBotFamily
-        $global:TgSent   = New-Object System.Collections.Generic.List[string]
-        Mock -ModuleName DlScripts Get-TgHistory { return @() }
-        Mock -ModuleName DlScripts Send-TgMessage { $global:TgSent.Add($Text); return @{ Id = 100; RandomId = 1 } }
+        Reset-FakeBot
+        Mock -ModuleName DlScripts Get-TgConnection { return @{ Dc = $Dc } }
+        Mock -ModuleName DlScripts Invoke-TgRpc { Invoke-FakeBot -Query $Query }
+        Mock -ModuleName DlScripts Start-Sleep { }
+        InModuleScope DlScripts -Parameters @{ Path = (Join-Path $env:DL_DATA_HOME 'telegram') } {
+            Set-TgDataDir -Path $Path
+            Remove-TgSession
+        }
     }
     AfterEach { Set-TgBotSendGap -Seconds 3 }
 
     Context 'Find-TgRomResults' {
 
         It 'sends the game name and returns the parsed list when it already covers the query' {
-            $global:TgInbox = @(
-                (New-BotMessage 90 (Get-Fixture 'results-ps3.txt') $null),              # old, before our send: must be ignored by id
-                (New-BotMessage 101 (Get-Fixture 'results-danganronpa.txt') $null)
-            )
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
+            $global:TgChat.Add((New-ChatMessage 90 (Get-Fixture 'results-ps3.txt')))     # old, before our send: must be ignored by id
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'results-danganronpa.txt')))
             $s = Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -Platform 'psvita' -TimeoutSec 5
             $global:TgSent | Should -Be @('Danganronpa')
             $s.Kind | Should -Be 'results'
             $s.Results.Count | Should -Be 5
             $s.Pages | Should -Be 1
-            Should -Invoke -ModuleName DlScripts Wait-TgReply -Times 1 -ParameterFilter { $AfterId -eq 100 }
         }
 
         It 'ignores unrelated bot messages while waiting (broadcasts, banners)' {
-            $global:TgInbox = @(
-                (New-BotMessage 101 'Dear friends, good day! Please donate.' $null),
-                (New-BotMessage 102 (Get-Fixture 'torrent-ready.txt') $null),
-                (New-BotMessage 103 (Get-Fixture 'results-danganronpa.txt') $null)
+            Set-BotReply @(
+                (New-ChatMessage 101 'Dear friends, good day! Please donate.'),
+                (New-ChatMessage 102 (Get-Fixture 'torrent-ready.txt')),
+                (New-ChatMessage 103 (Get-Fixture 'results-danganronpa.txt'))
             )
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
             (Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5).Results.Count | Should -Be 5
         }
 
         It 'reports "nothing found" without throwing' {
-            $global:TgInbox = @((New-BotMessage 101 (Get-Fixture 'not-found.txt') $null))
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'not-found.txt')))
             $s = Find-TgRomResults -Peer $script:Peer -Query 'zzqxjkv' -Family $script:Family -TimeoutSec 5
             $s.Kind | Should -Be 'notfound'
             $s.Results.Count | Should -Be 0
         }
 
         It 'throws when the bot stays silent' {
-            Mock -ModuleName DlScripts Wait-TgReply { return $null }
-            { Find-TgRomResults -Peer $script:Peer -Query 'x' -Family $script:Family -TimeoutSec 1 } | Should -Throw '*did not reply*'
+            { Find-TgRomResults -Peer $script:Peer -Query 'x' -Family $script:Family -TimeoutSec 0 } | Should -Throw '*did not reply*'
         }
 
         It 'quotes a reply it does not recognise instead of calling it silence' {
-            Mock -ModuleName DlScripts Wait-TgReply { return $null }
-            Mock -ModuleName DlScripts Get-TgHistory { return @((New-BotMessage 101 "Minimum request length - 3 characters.`nPlease try again" $null)) }
-            { Find-TgRomResults -Peer $script:Peer -Query 'VR' -Family $script:Family -TimeoutSec 1 } |
+            Set-BotReply @((New-ChatMessage 101 "Minimum request length - 3 characters.`nPlease try again"))
+            { Find-TgRomResults -Peer $script:Peer -Query 'VR' -Family $script:Family -TimeoutSec 0 } |
                 Should -Throw '*answered without results: Minimum request length - 3 characters. Please try again*'
         }
 
         It 'falls back to the chat''s newest id when the send does not report one' {
-            Mock -ModuleName DlScripts Send-TgMessage { $global:TgSent.Add($Text); return @{ Id = 0; RandomId = 1 } }
-            Mock -ModuleName DlScripts Get-TgHistory { return @(@{ id = 77 }) }
-            $global:TgInbox = @((New-BotMessage 78 (Get-Fixture 'results-danganronpa.txt') $null))
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
-            [void](Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5)
-            Should -Invoke -ModuleName DlScripts Wait-TgReply -Times 1 -ParameterFilter { $AfterId -eq 77 }
+            $global:TgSilentSend = $true
+            $global:TgChat.Add((New-ChatMessage 77 (Get-Fixture 'results-ps3.txt')))
+            Set-BotReply @((New-ChatMessage 78 (Get-Fixture 'results-danganronpa.txt')))
+            (Find-TgRomResults -Peer $script:Peer -Query 'Danganronpa' -Family $script:Family -TimeoutSec 5).Results.Count | Should -Be 5
         }
 
         It 'pages through the results until one covers the query, pressing the right button' {
-            $page1 = New-BotMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6 -Tag 'the')
-            $global:TgInbox = @($page1)
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
-            $global:TgPressed = New-Object System.Collections.Generic.List[string]
-            Mock -ModuleName DlScripts Invoke-TgApi {
-                $global:TgPressed.Add([System.Text.Encoding]::ASCII.GetString([byte[]]$Query.data))
-                throw (New-TgError 'BOT_RESPONSE_TIMEOUT')      # these bots edit the message and never answer
-            }
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6 -Tag 'the')))
             # After the press the bot edits message 101 in place.
             $global:TgPage2 = Get-Fixture 'results-page2.txt'
-            Mock -ModuleName DlScripts Get-TgHistory {
-                if ($global:TgPressed.Count -eq 0) { return @() }
-                return @(@{ id = 101; out = $false; text = $global:TgPage2; replyMarkup = (New-PageMarkup -Current 2 -Count 6 -Tag 'the') })
-            }
+            $global:TgOnPress = { $global:TgChat[0] = New-ChatMessage 101 $global:TgPage2 (New-PageMarkup -Current 2 -Count 6 -Tag 'the') }
             # "Bloodstained" is only on page 2; page 1 does not cover the query.
             $s = Find-TgRomResults -Peer $script:Peer -Query 'Bloodstained Curse Moon' -Family $script:Family -TimeoutSec 5 -MaxPages 4 -EnoughResults { param($r) @($r | Where-Object { $_.Title -match 'Bloodstained' }).Count -gt 0 }
             $global:TgPressed.Count | Should -Be 1
@@ -311,35 +351,29 @@ Describe 'The conversation' {
         }
 
         It 'does not press any button when page 1 already holds an answer' {
-            $global:TgInbox = @((New-BotMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
-            Mock -ModuleName DlScripts Invoke-TgApi { }
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
             $s = Find-TgRomResults -Peer $script:Peer -Query 'Rose Twilight' -Family $script:Family -TimeoutSec 5 -EnoughResults { param($r) @($r | Where-Object { $_.Title -match 'Rose' }).Count -gt 0 }
-            Should -Invoke -ModuleName DlScripts Invoke-TgApi -Times 0
+            $global:TgPressed.Count | Should -Be 0
             $s.Pages | Should -Be 1
         }
 
         It 'reads every page up to the cap with -AllPages (interactive picking)' {
-            $global:TgInbox = @((New-BotMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
-            $global:TgN = 0
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
             $global:TgPage1 = Get-Fixture 'results-page1.txt'; $global:TgPage2 = Get-Fixture 'results-page2.txt'
-            Mock -ModuleName DlScripts Invoke-TgApi { $global:TgN++; throw (New-TgError 'BOT_RESPONSE_TIMEOUT') }
-            Mock -ModuleName DlScripts Get-TgHistory {
-                if ($global:TgN -eq 0) { return @() }
-                $text = if ($global:TgN % 2) { $global:TgPage2 } else { $global:TgPage1 }
+            $global:TgOnPress = {
+                $n = $global:TgPressed.Count
+                $text = if ($n % 2) { $global:TgPage2 } else { $global:TgPage1 }
                 # distinct text per press so the "edit landed" check sees a change
-                return @(@{ id = 101; out = $false; text = ($text + "`n#$global:TgN"); replyMarkup = (New-PageMarkup -Current ($global:TgN + 1) -Count 6) })
+                $global:TgChat[0] = New-ChatMessage 101 ($text + "`n#$n") (New-PageMarkup -Current ($n + 1) -Count 6)
             }
             $s = Find-TgRomResults -Peer $script:Peer -Query 'Rose' -Family $script:Family -TimeoutSec 5 -MaxPages 3 -AllPages
             $s.Pages | Should -Be 3
-            $global:TgN | Should -Be 2
+            $global:TgPressed.Count | Should -Be 2
         }
 
         It 'lets a real callback error through (only the bot''s missing answer is expected)' {
-            $global:TgInbox = @((New-BotMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
-            Mock -ModuleName DlScripts Invoke-TgApi { throw (New-TgError 'MESSAGE_ID_INVALID') }
+            Set-BotReply @((New-ChatMessage 101 (Get-Fixture 'results-page1.txt') (New-PageMarkup -Current 1 -Count 6)))
+            $global:TgPressError = 'MESSAGE_ID_INVALID'
             { Find-TgRomResults -Peer $script:Peer -Query 'zzz nothing' -Family $script:Family -TimeoutSec 5 } | Should -Throw '*MESSAGE_ID_INVALID*'
         }
     }
@@ -349,21 +383,14 @@ Describe 'The conversation' {
         BeforeEach {
             # Like the real bot: until it has heard the password, every message counts as an attempt.
             $global:TgUnlocked = $false
-            $global:TgInbox = @()
-            Mock -ModuleName DlScripts Send-TgMessage {
-                $global:TgSent.Add($Text)
-                $id = 100 * $global:TgSent.Count
+            $global:TgOnSend = {
+                param($text, $id)
                 $name = if ($global:TgUnlocked) { 'results-danganronpa.txt' }
                 elseif ($global:TgSent.Count -eq 1) { 'password-required.txt' }
                 else { 'password-incorrect.txt' }
                 $reply = Get-Fixture $name
-                if (-not $global:TgUnlocked -and $Text -ceq 'open sesame') { $global:TgUnlocked = $true; $reply = "Authorization was successful.`nTo start your search, just enter your request" }
-                $global:TgInbox += New-BotMessage ($id + 1) $reply
-                return @{ Id = $id; RandomId = 1 }
-            }
-            Mock -ModuleName DlScripts Wait-TgReply {
-                foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (-not $Predicate -or (& $Predicate $m))) { return $m } }
-                return $null
+                if (-not $global:TgUnlocked -and $text -ceq 'open sesame') { $global:TgUnlocked = $true; $reply = "Authorization was successful.`nTo start your search, just enter your request" }
+                $global:TgChat.Add((New-ChatMessage ($id + 1) $reply))
             }
         }
 
@@ -390,11 +417,15 @@ Describe 'The conversation' {
     Context 'Search-RomTelegram' {
 
         BeforeEach {
-            Mock -ModuleName DlScripts Initialize-RomTelegram { }
-            Mock -ModuleName DlScripts Get-TgSession { return @{ userId = '1' } }
-            Mock -ModuleName DlScripts Connect-Telegram { }
-            Mock -ModuleName DlScripts Resolve-TgPeer { return @{ _ = 'inputPeerUser' } }
-            Mock -ModuleName DlScripts Find-TgRomResults { return [pscustomobject]@{ Kind = 'password'; Total = -1; Results = @(); Pages = 0; Text = 'Please enter the password you know.' } }
+            InModuleScope DlScripts { Set-DlCredential -Name telegram -UserName '4' -Secret (ConvertTo-SecureString 'h' -AsPlainText -Force) }
+            $session = Join-Path (Join-Path $env:DL_DATA_HOME 'telegram') 'session.json'
+            [System.IO.File]::WriteAllText($session, '{ "dcId": 2, "userId": "1" }')
+            InModuleScope DlScripts -Parameters @{ Path = (Split-Path -Parent $session) } { Set-TgDataDir -Path $Path }
+            $global:TgOnSend = {
+                param($text, $id)
+                $name = if ($global:TgSent.Count -eq 1) { 'password-required.txt' } else { 'password-incorrect.txt' }
+                $global:TgChat.Add((New-ChatMessage ($id + 1) (Get-Fixture $name)))
+            }
             $script:ConfigFile = Join-Path $env:DL_CONFIG_HOME 'config.json'
             New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
             $script:Plan = @{ Bot = 'PSX_library_bot'; Folder = 'psx' }
@@ -408,13 +439,14 @@ Describe 'The conversation' {
             [System.IO.File]::WriteAllText($script:ConfigFile, '{ "rom": { "telegramBotPassword": "open sesame" } }')
             InModuleScope DlScripts { Clear-DlConfigCache }
             { InModuleScope DlScripts -Parameters @{ Plan = $script:Plan } { Search-RomTelegram -Query 'x' -Plan $Plan } } | Should -Throw '*PSX_library_bot refused the password in rom.telegramBotPassword*'
-            Should -Invoke -ModuleName DlScripts Find-TgRomResults -Times 1 -Exactly -ParameterFilter { $Password -ceq 'open sesame' }
+            $global:TgSent | Should -Be @('x', 'open sesame')
         }
 
         It 'names the setting when the bot asks and none is set' {
             [System.IO.File]::WriteAllText($script:ConfigFile, '{ "rom": { "telegramBotPassword": "" } }')
             InModuleScope DlScripts { Clear-DlConfigCache }
             { InModuleScope DlScripts -Parameters @{ Plan = $script:Plan } { Search-RomTelegram -Query 'x' -Plan $Plan } } | Should -Throw '*asks for a password and rom.telegramBotPassword is not set*'
+            $global:TgSent | Should -Be @('x')
         }
     }
 
@@ -422,17 +454,16 @@ Describe 'The conversation' {
 
         BeforeEach {
             $script:Result = [PSCustomObject]@{ Title = 'Danganronpa - Trigger Happy Havoc'; DownloadCmd = '/download471' }
-            $script:Doc = @{ id = 1; access_hash = 2; file_reference = [byte[]](1, 2); dc_id = 2; size = 100
-                             mime = 'application/x-bittorrent'; file_name = 'Danganronpa - Trigger Happy Havoc [NoNpDrm] [RUS, ENG].torrent' }
-            Mock -ModuleName DlScripts Wait-TgReply { foreach ($m in $global:TgInbox) { if ($m.id -gt $AfterId -and (& $Predicate $m)) { return $m } } return $null }
+            $script:Doc = @{ _ = 'document'; id = [long]1; access_hash = [long]2; file_reference = [byte[]](1, 2); dc_id = 2; size = [long]100
+                             mime_type = 'application/x-bittorrent'
+                             attributes = @(@{ _ = 'documentAttributeFilename'; file_name = 'Danganronpa - Trigger Happy Havoc [NoNpDrm] [RUS, ENG].torrent' }) }
         }
 
         It 'sends the command, waits for the document message and saves it' {
-            $global:TgInbox = @(
-                (New-BotMessage 101 'Some ad' $null),
-                (New-BotMessage 102 (Get-Fixture 'torrent-ready.txt') $null $script:Doc)
+            Set-BotReply @(
+                (New-ChatMessage 101 'Some ad'),
+                (New-ChatMessage 102 (Get-Fixture 'torrent-ready.txt') $null $script:Doc)
             )
-            Mock -ModuleName DlScripts Save-TgDocument { return $Path }
             $got = Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 5
             # Exactly one hashtable: a stray pipeline value makes $got an array, and callers reading $got.Path under StrictMode throw.
             @($got).Count | Should -Be 1
@@ -440,34 +471,36 @@ Describe 'The conversation' {
             $global:TgSent | Should -Be @('/download471')
             $got.FileName | Should -Be 'Danganronpa - Trigger Happy Havoc [NoNpDrm] [RUS, ENG].torrent'
             $got.Path | Should -Be (Join-Path $script:Scratch $got.FileName)
-            Should -Invoke -ModuleName DlScripts Save-TgDocument -Times 1
+            [System.IO.File]::ReadAllBytes($got.Path) | Should -Be $global:TgFile
         }
 
         It 'renews a stale file reference once by re-reading the message' {
-            $global:TgInbox = @((New-BotMessage 102 'ready' $null $script:Doc))
-            $global:TgCalls = 0
-            Mock -ModuleName DlScripts Save-TgDocument { $global:TgCalls++; if ($global:TgCalls -eq 1) { throw (New-TgError 'FILE_REFERENCE_EXPIRED') }; return $Path }
+            Set-BotReply @((New-ChatMessage 102 'ready' $null $script:Doc))
+            $global:TgFileErrors.Enqueue('FILE_REFERENCE_EXPIRED')
             $global:TgFresh = $script:Doc.Clone(); $global:TgFresh.file_reference = [byte[]](9, 9)
-            Mock -ModuleName DlScripts Get-TgHistory { return @(@{ id = 102; out = $false; text = 'ready'; document = $global:TgFresh }) }
+            # The re-read of the message carries a fresh reference.
+            Mock -ModuleName DlScripts Invoke-TgRpc {
+                if ($Query._ -eq 'upload.getFile' -and $global:TgFetched.Count -eq 0) { $global:TgChat[0] = New-ChatMessage 102 'ready' $null $global:TgFresh }
+                Invoke-FakeBot -Query $Query
+            }
             $null = Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 5
-            $global:TgCalls | Should -Be 2
-            Should -Invoke -ModuleName DlScripts Save-TgDocument -Times 1 -ParameterFilter { $Document.file_reference[0] -eq 9 }
+            $global:TgFetched.Count | Should -Be 2
+            $global:TgFetched[1] | Should -Be @(9, 9)
         }
 
         It 'does not swallow other download errors' {
-            $global:TgInbox = @((New-BotMessage 102 'ready' $null $script:Doc))
-            Mock -ModuleName DlScripts Save-TgDocument { throw (New-TgError 'AUTH_KEY_UNREGISTERED') }
+            Set-BotReply @((New-ChatMessage 102 'ready' $null $script:Doc))
+            $global:TgFileErrors.Enqueue('AUTH_KEY_UNREGISTERED')
             { Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 5 } | Should -Throw '*AUTH_KEY*'
         }
 
         It 'reports a gate or rate limit in the bot''s own words' {
-            $global:TgInbox = @((New-BotMessage 102 'Too many requests. Try again later.' $null))
+            Set-BotReply @((New-ChatMessage 102 'Too many requests. Try again later.'))
             { Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 5 } | Should -Throw '*refused the download*Too many requests*'
         }
 
         It 'throws when no torrent arrives' {
-            $global:TgInbox = @()
-            { Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 1 } | Should -Throw '*no .torrent*'
+            { Get-TgRomTorrent -Peer $script:Peer -Result $script:Result -Family $script:Family -OutDir $script:Scratch -TimeoutSec 0 } | Should -Throw '*no .torrent*'
         }
     }
 }

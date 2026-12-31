@@ -205,7 +205,7 @@ function Get-MangaNyaaCandidate {
             ForEach-Object {
                 $_ | Add-Member -NotePropertyName Score -NotePropertyValue (Get-MangaNyaaScore -Title $_.Title -Seeders $_.Seeders) -Force -PassThru |
                     Add-Member -NotePropertyName Verified -NotePropertyValue $null -Force -PassThru
-            } | Sort-Object -Property Score -Descending)
+            } | Select-DlBestFirst)
     foreach ($row in @($rows | Select-Object -First $script:MANGA_NYAA_VERIFY_TOP)) {
         try {
             $names = @(Get-NyaaFileList -Id $row.Id | ForEach-Object { $_.Name })

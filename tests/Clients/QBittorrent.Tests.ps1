@@ -13,10 +13,10 @@ BeforeAll {
 Describe 'Add-QBittorrentTorrent' {
     BeforeEach {
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        $script:Handler = New-DlFakeHandler
-        $script:Session = InModuleScope DlScripts -Parameters @{ Handler = $script:Handler } { New-DlHttpSession -Handler $Handler }
-        Mock -ModuleName DlScripts Get-DlHttpSession { $script:Session }
+        $script:Handler = Use-DlFakeHttp
+        $script:Session = InModuleScope DlScripts { Get-DlHttpSession }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'posts urls and savepath as a form to the add endpoint' {
         $script:Handler.Enqueue((New-DlFakeResponse -Text 'Ok.'))
@@ -81,10 +81,10 @@ Describe 'Add-QBittorrentTorrent' {
 Describe 'qBittorrent session and torrent control' {
     BeforeEach {
         Mock -ModuleName DlScripts Wait-DlDelay { }
-        $script:Handler = New-DlFakeHandler
-        $script:Session = InModuleScope DlScripts -Parameters @{ Handler = $script:Handler } { New-DlHttpSession -Handler $Handler }
-        Mock -ModuleName DlScripts Get-DlHttpSession { $script:Session }
+        $script:Handler = Use-DlFakeHttp
+        $script:Session = InModuleScope DlScripts { Get-DlHttpSession }
     }
+    AfterEach { Reset-DlFakeHttp }
 
     It 'logs in with the user name and password as a form and keeps the session' {
         $script:Handler.Enqueue((New-DlFakeResponse -Text 'Ok.'))

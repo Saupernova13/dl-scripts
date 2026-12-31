@@ -66,12 +66,20 @@ Describe 'Get-TvEpisodeScan' {
         $script:Root = New-DlTestRoot
         $script:Folder = Join-Path $script:Root 'Show'
         InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
-        $script:Sizes = @{ 1 = 100; 2 = 200 }
-        Mock -ModuleName DlScripts Get-KissKHStreamUrl { if ($EpisodeId -eq 13) { $null } else { "https://cdn.test/$EpisodeId.mp4" } }
-        Mock -ModuleName DlScripts Get-DlStreamSize { $script:Sizes[[int]($Uri -replace '^.*/(\d+)\.mp4$', '$1')] }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('/api/DramaList/Episode/13\.png', (New-DlFakeResponse -Json @{ Video = '' }))
+        foreach ($id in 1, 2, 3) { $script:Http.AddRoute("/api/DramaList/Episode/$id\.png", (New-DlFakeResponse -Json @{ Video = "https://cdn.test/$id.mp4" })) }
+        $script:Http.AddRoute('^HEAD https://cdn\.test/1\.mp4', (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 100)))
+        $script:Http.AddRoute('^HEAD https://cdn\.test/2\.mp4', (New-DlFakeResponse -Bytes (New-DlTestBytes -Length 200)))
+        $script:Http.AddRoute('https://cdn\.test/3\.mp4', (New-DlFakeResponse -Status 404))
+        # Stream sizes are asked on a session of their own.
+        Mock -ModuleName DlScripts New-DlHttpClientHandler { $script:Http }
         $script:Episodes = @(1, 2, 3, 13) | ForEach-Object { [pscustomobject]@{ Id = [long]$_; Number = $_ } }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'makes pending items with their sizes, 0 when a size is unknown, and lists the unreleased' {
         $scan = Invoke-Module 'Get-TvEpisodeScan' @{ Episode = $script:Episodes; Title = 'Show'; Folder = $script:Folder }
@@ -89,11 +97,12 @@ Describe 'Get-TvEpisodeScan' {
         $scan = Invoke-Module 'Get-TvEpisodeScan' @{ Episode = $script:Episodes; Title = 'Show'; Folder = $script:Folder }
         $scan.OnDisk | Should -Be 2
         @($scan.Items | ForEach-Object { $_.label }) | Should -Be @('E03')
-        Should -Invoke -ModuleName DlScripts Get-KissKHStreamUrl -Times 2 -Exactly
+        @($script:Http.GetRequests() | Where-Object { [string]$_.Uri -like '*/api/DramaList/Episode/*' }).Count | Should -Be 2
     }
 
     It 'keeps an episode whose lookup failed, with an unknown size' {
-        Mock -ModuleName DlScripts Get-KissKHStreamUrl { throw 'boom' }
+        $script:Http = Use-DlFakeHttp
+        $script:Http.AddRoute('/api/DramaList/Episode/', (New-DlFakeResponse -Status 404))
         $scan = Invoke-Module 'Get-TvEpisodeScan' @{ Episode = @($script:Episodes[0]); Title = 'Show'; Folder = $script:Folder }
         @($scan.Items).Count | Should -Be 1
         $scan.Items[0].sizeBytes | Should -Be 0

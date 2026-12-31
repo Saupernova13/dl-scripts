@@ -10,12 +10,55 @@ function Import-DlModuleForTest {
     Imports the real module from src, fresh, so tests exercise the code as it runs in production.
     Also discards what the module writes to stderr, so a test run shows only Pester's output; tests
     that assert on stderr capture it themselves with Console.SetError.
+    The network is fake: a request nothing answers throws, and no test reaches a server (this PC's
+    qBittorrent included) by forgetting Use-DlFakeHttp. Likewise a test that reaches a detached process
+    or a Telegram socket without mocking it gets a throw.
+    .PARAMETER RealNetwork
+    For *.Live.Tests.ps1 only: the network, processes and Telegram are all real.
+    .PARAMETER RealProcess
+    For the tests of Start-DlDetachedProcess itself.
     #>
     [CmdletBinding()]
-    param()
+    param([switch]$RealNetwork, [switch]$RealProcess)
 
     [Console]::SetError([System.IO.TextWriter]::Null)
     Import-Module (Join-Path $script:REPO_ROOT 'src/DlScripts/DlScripts.psd1') -Force -Global
+    if ($RealNetwork) {
+        return
+    }
+    if (-not $RealProcess) {
+        & (Get-Module -Name DlScripts) {
+            function script:Start-DlDetachedProcess {
+                [CmdletBinding()]
+                [OutputType([int])]
+                param(
+                    [Parameter(Mandatory)][string]$FilePath,
+                    [string[]]$ArgumentList = @(),
+                    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Name
+                )
+                throw 'test started a real background process: mock Start-DlDetachedProcess'
+            }
+        }
+    }
+    & (Get-Module -Name DlScripts) {
+        function script:Get-TgConnection {
+            param([int]$Dc, [switch]$Authorize, [switch]$ForceNewKey)
+            throw 'test opened a real Telegram connection: mock Get-TgConnection'
+        }
+    }
+    Initialize-DlFakeHttp
+    # Also the sessions the code makes for itself (New-DlHttpSession without -Handler).
+    & (Get-Module -Name DlScripts) {
+        function script:New-DlHttpClientHandler {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)][System.Net.CookieContainer]$CookieContainer,
+                [Parameter(Mandatory)][bool]$AllowRedirect
+            )
+            New-Object DlTest.FakeHandler
+        }
+    }
+    $null = Use-DlFakeHttp
 }
 
 function New-DlTestRoot {
@@ -122,15 +165,12 @@ function Use-DlFakeHttp {
 function Reset-DlFakeHttp {
     <#
     .SYNOPSIS
-    Drops the fake sessions, so the next request creates real ones again.
+    Puts a fresh, empty fake behind both shared sessions, so nothing a test set up answers the next one.
     #>
     [CmdletBinding()]
     param()
 
-    & (Get-Module -Name DlScripts) {
-        $script:DL_HTTP_CACHE['Default'] = $null
-        $script:DL_HTTP_CACHE['NoRedirect'] = $null
-    }
+    $null = Use-DlFakeHttp
 }
 
 function New-DlFakeResponse {
@@ -372,7 +412,118 @@ function Get-DlTestMockViolation {
     }
 }
 
-Export-ModuleMember -Function Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
+function Set-DlTestConfig {
+    <#
+    .SYNOPSIS
+    Writes config.json into the test root (New-DlTestRoot first) and drops the config cache.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Value)
+
+    New-Item -ItemType Directory -Path $env:DL_CONFIG_HOME -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $env:DL_CONFIG_HOME 'config.json'), (ConvertTo-Json -InputObject $Value -Depth 10))
+    & (Get-Module -Name DlScripts) { Clear-DlConfigCache }
+}
+
+function Add-DlFakeQBittorrent {
+    <#
+    .SYNOPSIS
+    Gives a fake handler (Use-DlFakeHttp) the qBittorrent Web API at http://qbit: the torrent list, each torrent's
+    files, and add, stop, start, delete and file priority, which succeed. Point qbittorrent.url at it with Set-DlTestConfig.
+    Calling it again on the same handler queues the next answer of the list and the files: each request takes
+    one, and the last one stays.
+    .PARAMETER Torrent
+    The torrents torrents/info lists, whatever it is asked for.
+    .PARAMETER File
+    The torrents' files, keyed by hash.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Handler,
+        [object[]]$Torrent = @(),
+        [hashtable]$File = @{}
+    )
+
+    $api = 'http://qbit/api/v2/torrents'
+    $Handler.AddRoute('^GET http://qbit/api/v2/app/version', (New-DlFakeResponse -Text 'v5.0.0'))
+    $Handler.AddRoute("^GET $api/info", (New-DlFakeResponse -Json @($Torrent)))
+    foreach ($hash in $File.Keys) {
+        $Handler.AddRoute("^GET $api/files\?hash=$hash", (New-DlFakeResponse -Json @($File[$hash])))
+    }
+    $Handler.AddRoute("^POST $api/add", (New-DlFakeResponse -Text 'Ok.'))
+    $Handler.AddRoute("^POST $api/(stop|start|delete|filePrio)", (New-DlFakeResponse))
+}
+
+function Get-DlFakeQBittorrentChange {
+    <#
+    .SYNOPSIS
+    The POSTs a fake qBittorrent received, as "<action> <body>" (such as "stop hashes=<hash>").
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Handler)
+
+    return @($Handler.GetRequests() | Where-Object { $_.Method -eq 'POST' } | ForEach-Object { "$(([string]$_.Uri -split '/')[-1]) $($_.Body)" })
+}
+
+function New-DlGetComicsSearch {
+    <#
+    .SYNOPSIS
+    A getcomics.org search page as the captures in fixtures/getcomics have it, linking page -NextPage when given.
+    .PARAMETER Row
+    "Title|url" per result, newest first.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string[]]$Row = @(), [int]$NextPage)
+
+    $html = foreach ($entry in $Row) {
+        $title, $url = $entry -split '\|'
+        "<h1 class=`"post-title`"><a href=`"$url`">$title</a></h1>"
+    }
+    $next = if ($NextPage) { "<a href=`"https://getcomics.org/page/$NextPage/?s=x`">Next</a>" } else { '' }
+    return "<html>$($html -join '')$next</html>"
+}
+
+function New-DlGetComicsPost {
+    <#
+    .SYNOPSIS
+    A getcomics.org volume-list post: -Files volumes of 100 MB, each with a PIXELDRAIN link to dls/<Key><n>. No files: external hosts only.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([string]$Title, [string]$Key = 'x', [int]$Files = 1, [string]$Size = '300 MB')
+
+    $items = for ($i = 1; $i -le $Files; $i++) { "<li>$Title part $i (100 MB) :<br /><a href=`"https://getcomics.org/dls/$Key$i`"><span>PIXELDRAIN</span></a></li>" }
+    return "<h1 class=`"post-title`">$Title</h1><p><strong>Size :</strong> $Size</p><ul>$($items -join '')</ul>"
+}
+
+function New-DlTestSpeechLevel {
+    <#
+    .SYNOPSIS
+    The audio levels Read-SubsAudioLevel would read for one stretch: noise, and speech over most of each cue moved by -Offset seconds.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]]$Cue = @(),
+        [Parameter(Mandatory)][double]$Start,
+        [Parameter(Mandatory)][double]$Length,
+        [double]$Offset = 0
+    )
+
+    $random = New-Object System.Random ([int]$Start)
+    $count = [int]($Length / 0.01)
+    $levels = New-Object float[] $count
+    for ($i = 0; $i -lt $count; $i++) { $levels[$i] = [float](4 * $random.NextDouble()) }
+    foreach ($c in $Cue) {
+        $from = [int][math]::Max(0, ($c.Start + $Offset - $Start) / 0.01)
+        $to = [int][math]::Min($count, ($c.Start + 0.8 * ($c.End - $c.Start) + $Offset - $Start) / 0.01)
+        for ($i = $from; $i -lt $to; $i++) { $levels[$i] += [float](3 + 6 * $random.NextDouble()) }
+    }
+    return , $levels
+}
+
+Export-ModuleMember -Function New-DlTestSpeechLevel, New-DlGetComicsSearch, New-DlGetComicsPost, Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
     Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
-    Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip
+    Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip, Set-DlTestConfig, Add-DlFakeQBittorrent,
+    Get-DlFakeQBittorrentChange

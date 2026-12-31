@@ -21,7 +21,8 @@ Status: Accepted, 2026-12-14
 - **Layout**: tests mirror `src` (`tests/Core`, `tests/Clients`, `tests/Tools`, `tests/Cli`) and import
   the real module, reaching private functions with `InModuleScope`.
 - **Coverage rule**: every client has parsing tests against saved fixtures; every command has
-  tests of its flow with its clients mocked; every Core component has unit tests.
+  tests of its flow through the real code, with only the edges in `tests/EdgeFunctions.psd1` and HTTP
+  faked; every Core component has unit tests.
 - **Architecture test**: `tests/Architecture.Tests.ps1` fails on a call that breaks the layer rule.
 - **Lint**: `tests/Invoke-Lint.ps1` runs PSScriptAnalyzer with `PSScriptAnalyzerSettings.psd1`. A
   change must leave no findings.

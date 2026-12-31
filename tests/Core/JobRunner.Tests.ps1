@@ -87,25 +87,34 @@ Describe 'Job store' {
         }
 
         It 'saves at most once a second unless forced' {
-            Mock -ModuleName DlScripts Save-DlJob { }
-            $job = $script:Job
-            InModuleScope DlScripts -Parameters @{ Job = $job; Clock = $clock } {
+            $seen = InModuleScope DlScripts -Parameters @{ Job = $script:Job; Clock = $clock } {
                 Update-DlJobProgress -Job $Job -Done 10
+                (Get-DlJobRecord -Id $Job.id).progress.done
                 Update-DlJobProgress -Job $Job -Done 20
+                (Get-DlJobRecord -Id $Job.id).progress.done
                 $Clock.Now = $Clock.Now.AddMilliseconds(1500)
                 Update-DlJobProgress -Job $Job -Done 30
+                (Get-DlJobRecord -Id $Job.id).progress.done
                 Update-DlJobProgress -Job $Job -Done 40 -Force
+                (Get-DlJobRecord -Id $Job.id).progress.done
             }
-            Should -Invoke -ModuleName DlScripts Save-DlJob -Times 3 -Exactly
+            $seen | Should -Be @(10, 10, 30, 40)
         }
 
-        It 'loses a tick to a sharing violation but not a forced save' {
-            Mock -ModuleName DlScripts Save-DlJob { throw (New-Object System.IO.IOException('in use')) }
-            Mock -ModuleName DlScripts Write-DlLog { }
+        It 'loses a tick to a sharing violation but not a forced save' -Skip:($env:OS -ne 'Windows_NT') {
+            Mock -ModuleName DlScripts Wait-DlDelay { }
             $job = $script:Job
-            { InModuleScope DlScripts -Parameters @{ Job = $job } { Update-DlJobProgress -Job $Job -Done 10 } } | Should -Not -Throw
-            Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'DEBUG' -and $Message -like '*in use*' } -Times 1 -Exactly
-            { InModuleScope DlScripts -Parameters @{ Job = $job } { Update-DlJobProgress -Job $Job -Done 20 -Force } } | Should -Throw '*in use*'
+            $log = Join-Path $script:Root 'dl.log'
+            InModuleScope DlScripts -Parameters @{ Log = $log } { param($Log) Set-DlLogOption -FilePath $Log }
+            $held = [System.IO.File]::Open((Join-Path (Join-Path (Join-Path $script:Root 'data') 'jobs') "$($job.id).json"), 'Open', 'Read', 'None')
+            try {
+                { InModuleScope DlScripts -Parameters @{ Job = $job } { Update-DlJobProgress -Job $Job -Done 10 } } | Should -Not -Throw
+                @(@(Get-Content -LiteralPath $log) -like "*``[DEBUG``]*job $($job.id) was not saved this tick*").Count | Should -Be 1
+                { InModuleScope DlScripts -Parameters @{ Job = $job } { Update-DlJobProgress -Job $Job -Done 20 -Force } } | Should -Throw
+            } finally {
+                $held.Dispose()
+                InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+            }
         }
 
         It 'reports no speed or ETA for an item job' {
@@ -278,7 +287,7 @@ Describe 'Job store' {
             InModuleScope DlScripts { $script:ControlLog.Clear() }
             # A worker that is alive: its process started before it claimed the job.
             Mock -ModuleName DlScripts Get-DlProcessStartTime { [datetime]::UtcNow.AddMinutes(-11) }
-            Mock -ModuleName DlScripts Start-DlJob { 1 }
+            Mock -ModuleName DlScripts Start-DlDetachedProcess { 1 }
             $script:Make = {
                 param([string]$Status, [int]$WorkerPid = 0, [string]$Title = 'film')
                 InModuleScope DlScripts -Parameters @{ Status = $Status; WorkerPid = $WorkerPid; Title = $Title } {
@@ -377,14 +386,14 @@ Describe 'Job store' {
             $stored.pid | Should -Be 0
             $stored.message | Should -BeNullOrEmpty
             $stored.completedAt | Should -BeNullOrEmpty
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly -ParameterFilter { $Name -eq $id }
         }
 
         It 'resumes a running job whose worker is dead' {
             Mock -ModuleName DlScripts Get-DlProcessStartTime { $null }
             $id = & $script:Make 'running' 4242
             (InModuleScope DlScripts -Parameters @{ Id = $id } { Resume-DlJob -Id $Id }) | Should -BeTrue
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 1 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 1 -Exactly -ParameterFilter { $Name -eq $id }
         }
 
         It 'starts nothing for a completed job or one with a live worker' {
@@ -393,7 +402,7 @@ Describe 'Job store' {
             foreach ($id in $done, $alive) {
                 (InModuleScope DlScripts -Parameters @{ Id = $id } { Resume-DlJob -Id $Id }) | Should -BeFalse
             }
-            Should -Invoke -ModuleName DlScripts Start-DlJob -Times 0 -Exactly
+            Should -Invoke -ModuleName DlScripts Start-DlDetachedProcess -Times 0 -Exactly
             (& $script:Record $alive).status | Should -Be 'running'
         }
 

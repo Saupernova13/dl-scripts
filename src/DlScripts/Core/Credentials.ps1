@@ -23,19 +23,26 @@ function Get-DlCredentialPath {
     return (Join-Path (Join-Path (Get-DlConfigRoot) $script:DL_CREDENTIAL_FOLDER) "$Name.json")
 }
 
-function Set-DlOwnerOnlyFile {
-    # Mode 0600 on Linux: SetUnixFileMode on pwsh 7.3+, else chmod. Does nothing on Windows (DPAPI protects the secret).
+function Set-DlUnixMode600 {
+    # Mode 0600: SetUnixFileMode on pwsh 7.3+, else chmod.
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
 
-    if (Test-DlWindows) {
-        return
-    }
     $method = [System.IO.File].GetMethod('SetUnixFileMode', [Type[]]@([string], [System.IO.UnixFileMode]))
     if ($method) {
         [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode]'UserRead, UserWrite')
     } else {
         & chmod 600 $Path
+    }
+}
+
+function Set-DlOwnerOnlyFile {
+    # Does nothing on Windows (DPAPI protects the secret).
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-DlWindows)) {
+        Set-DlUnixMode600 -Path $Path
     }
 }
 
