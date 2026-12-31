@@ -142,7 +142,7 @@ function Import-RomDesktopSessionEnv {
     [OutputType([bool])]
     param()
 
-    if (Test-DlWindows -or ($env:DISPLAY -and $env:XAUTHORITY)) { return $true }
+    if ((Test-DlWindows) -or ($env:DISPLAY -and $env:XAUTHORITY)) { return $true }
     $session = Get-RomDesktopSessionEnv
     if (-not $session) {
         Write-DlLog -Level WARN -Message 'No desktop session found. Steam ROM Manager is a GUI app and cannot run headless.'
