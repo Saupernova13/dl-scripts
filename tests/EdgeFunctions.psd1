@@ -8,6 +8,8 @@
         # OS processes
         'Invoke-DlNativeTool', 'Start-DlDetachedProcess', 'Stop-DlProcessTree', 'Test-DlProcessAlive',
         'Get-DlProcessCommandLine', 'Get-DlProcessStartTime'
+        # network
+        'New-DlHttpClientHandler'
         # Telegram server
         'Invoke-TgRpc', 'Get-TgConnection'
         # PS5Tools module
