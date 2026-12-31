@@ -6,12 +6,6 @@
 # Resumable: dl resume <id> re-runs a failed or orphaned job; a done link is skipped, a partial download
 # continues, and a torrent already in qBittorrent is waited for again, not added twice.
 
-$script:ROM_JOB_RUNNERS = @{
-    web = { param($Job) Invoke-RomWebJob -Job $Job }
-    torrent = { param($Job) Invoke-RomPs2Job -Job $Job }
-    telegram = { param($Job) Invoke-RomTelegramJob -Job $Job }
-}
-
 function Get-RomWorkDir {
     # Beside the ROMs: the final move is a rename, and PowerShell 5.1 cannot move a folder across drives.
     [CmdletBinding()]
@@ -86,24 +80,14 @@ function Add-RomSteamStep {
     }
 }
 
-function Invoke-DlRomJob {
-    <#
-    .SYNOPSIS
-    The rom worker: downloads and installs what the job describes, adds it to Steam and reports the outcome.
-    .DESCRIPTION
-    Returns @{ Status = 'completed' } when the ROM is installed, else failed with the reason ("stalled:" when
-    a torrent stopped making progress; dl resume <id> waits for it again).
-    #>
+function Invoke-RomLibraryJob {
+    # A job that files into the library: -Download names the function that fetches and installs; then the shared tail.
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Job)
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Download)
 
-    Write-DlLog -Level INFO -Message "Worker started: $($Job.title) ($($Job.state.kind))"
-    # Its destination is on the console, not a folder here.
-    if ($Job.state.kind -eq 'ps5') { return (Invoke-RomPs5Job -Job $Job) }
     Initialize-DlDirectory -Path $Job.destination | Out-Null
     Set-RomStep -Job $Job -Step $script:ROM_STEP_DOWNLOADING
-    $runner = $script:ROM_JOB_RUNNERS[[string]$Job.state.kind]
-    $outcome = if ($runner) { & $runner $Job } else { @{ Installed = @(); ManualNote = ''; SteamSync = $false; Reason = "Unknown job kind '$($Job.state.kind)'." } }
+    $outcome = & $Download -Job $Job
     if ($outcome.Reason) { return @{ Status = 'failed'; Message = [string]$outcome.Reason } }
     $installed = @($outcome.Installed)
     $Job.state.installed = $installed
@@ -117,4 +101,21 @@ function Invoke-DlRomJob {
     $message = "Installed: $($installed -join ', ')"
     if ($outcome.ManualNote) { $message = "Installed - manual step: $($outcome.ManualNote) ($($installed -join ', '))" }
     return @{ Status = 'completed'; Message = $message }
+}
+
+function Invoke-DlRomJob {
+    <#
+    .SYNOPSIS
+    The rom worker: downloads and installs what the job describes, adds it to Steam and reports the outcome.
+    .DESCRIPTION
+    Returns @{ Status = 'completed' } when the ROM is installed, else failed with the reason ("stalled:" when
+    a torrent stopped making progress; dl resume <id> waits for it again).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    Write-DlLog -Level INFO -Message "Worker started: $($Job.title) ($($Job.state.kind))"
+    $kind = Get-RomJobKind -Job $Job
+    if (-not $kind) { return @{ Status = 'failed'; Message = "Unknown job kind '$($Job.state.kind)'." } }
+    return (& $kind.Run $Job)
 }

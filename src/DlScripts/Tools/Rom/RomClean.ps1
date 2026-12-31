@@ -11,8 +11,8 @@ function Get-RomProtectedPath {
     $paths = @()
     foreach ($job in $Job) {
         if ($job.effectiveStatus -eq 'completed') { continue }
-        # A PS5 job's destination is not a folder here, so it has no working folder.
-        if ((Get-DlJobStateValue -Job $job -Name 'kind') -ne 'ps5') { $paths += (Get-RomWorkDir -Job $job) }
+        # A job that is not local has no folder here as its destination, so no working folder.
+        if (Test-RomLocalJob -Job $job) { $paths += (Get-RomWorkDir -Job $job) }
         if ($job.state.PSObject.Properties['savePath'] -and $job.state.savePath) { $paths += [string]$job.state.savePath }
         if ($job.state.PSObject.Properties['torrentFile'] -and $job.state.torrentFile) { $paths += [string]$job.state.torrentFile }
     }
@@ -31,7 +31,7 @@ function Get-RomCleanTarget {
     foreach ($item in @(if (Test-Path -LiteralPath $workRoot) { Get-ChildItem -LiteralPath $workRoot -Force })) {
         $targets += [pscustomobject]@{ Kind = 'work'; Path = $item.FullName; Note = 'interrupted download or extraction working folder' }
     }
-    $local = @($jobs | Where-Object { (Get-DlJobStateValue -Job $_ -Name 'kind') -ne 'ps5' })
+    $local = @($jobs | Where-Object { Test-RomLocalJob -Job $_ })
     $roots = @(Get-RomRoot) + @($local | ForEach-Object { Split-Path -Parent $_.destination }) | Where-Object { $_ } | Select-Object -Unique
     foreach ($root in $roots) {
         $staging = Join-Path $root $script:ROM_TORRENT_STAGING

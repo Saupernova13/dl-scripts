@@ -77,6 +77,20 @@ function Invoke-RomPs5Control {
     }
 }
 
+function Invoke-RomLibraryControl {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
+
+    switch ($Action) {
+        'check' { Assert-RomCanStop -Job $Job }
+        'pause' {
+            $hash = Get-RomOwnedHash -Job $Job
+            if ($hash) { Stop-QBittorrentTorrent -BaseUrl (Get-DlQBittorrentUrl) -Hash $hash }
+        }
+        'remove' { Remove-RomJobFile -Job $Job }
+    }
+}
+
 function Invoke-DlRomControl {
     <#
     .SYNOPSIS
@@ -88,16 +102,8 @@ function Invoke-DlRomControl {
         [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
     )
 
-    if ((Get-DlJobStateValue -Job $Job -Name 'kind' -Default '') -eq 'ps5') {
-        Invoke-RomPs5Control -Job $Job -Action $Action
-        return
-    }
-    switch ($Action) {
-        'check' { Assert-RomCanStop -Job $Job }
-        'pause' {
-            $hash = Get-RomOwnedHash -Job $Job
-            if ($hash) { Stop-QBittorrentTorrent -BaseUrl (Get-DlQBittorrentUrl) -Hash $hash }
-        }
-        'remove' { Remove-RomJobFile -Job $Job }
-    }
+    $kind = Get-RomJobKind -Job $Job
+    # A job without a kind is a library one.
+    if (-not $kind) { $kind = $script:ROM_JOB_KINDS['web'] }
+    & $kind.Control $Job $Action
 }
