@@ -96,16 +96,26 @@ Describe 'Invoke-DlCli' {
     }
 
     It 'runs link for a link as the first word, with the whole link and the later flags' {
-        Mock -ModuleName DlScripts Invoke-DlLink { [pscustomobject]@{ PSTypeName = 'DlScripts.Result'; tool = 'link'; status = 'started'; title = $Url; message = $Dest } }
-        $url = 'HTTPS://x.test/dl?id=1&name=a%20b#frag'
-        $run = Invoke-DlCliCaptured -Arguments @($url, '--dest', 'D:\Out', '--json')
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' } }
+        $http = Use-DlFakeHttp
+        Add-DlFakeQBittorrent -Handler $http
+        $http.AddRoute(' https://x\.test/', (New-DlFakeResponse -ContentType 'application/x-bittorrent'))
+        $out = Join-Path $script:Root 'out'
+        try {
+            $run = Invoke-DlCliCaptured -Arguments @('HTTPS://x.test/dl?id=1&name=a%20b', '--dest', $out, '--json')
+            $spelled = (Invoke-DlCliCaptured -Arguments @('link', 'magnet:?xt=urn:btih:A&dn=B', '--json')).StdOut | ConvertFrom-Json
+        } finally {
+            Reset-DlFakeHttp
+        }
         $run.ExitCode | Should -Be 0
         $json = $run.StdOut | ConvertFrom-Json
         $json.tool | Should -Be 'link'
-        $json.title | Should -Be $url
-        $json.message | Should -Be 'D:\Out'
-        $spelled = (Invoke-DlCliCaptured -Arguments @('link', 'magnet:?xt=urn:btih:A&dn=B', '--json')).StdOut | ConvertFrom-Json
-        $spelled.title | Should -Be 'magnet:?xt=urn:btih:A&dn=B'
+        $json.status | Should -Be 'queued'
+        $json.destination | Should -Be $out
+        $sent = [uri]::UnescapeDataString((Get-DlFakeQBittorrentChange -Handler $http)[0]) -replace '^add ' -split '&(?=savepath=|urls=)'
+        $sent | Should -Contain 'urls=HTTPS://x.test/dl?id=1&name=a%20b'
+        $sent | Should -Contain "savepath=$out"
+        $spelled.title | Should -Be 'B'
     }
 
     It 'runs jobs and status end to end against the real store' {
