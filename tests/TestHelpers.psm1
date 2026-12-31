@@ -497,7 +497,32 @@ function New-DlGetComicsPost {
     return "<h1 class=`"post-title`">$Title</h1><p><strong>Size :</strong> $Size</p><ul>$($items -join '')</ul>"
 }
 
-Export-ModuleMember -Function New-DlGetComicsSearch, New-DlGetComicsPost, Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
+function New-DlTestSpeechLevel {
+    <#
+    .SYNOPSIS
+    The audio levels Read-SubsAudioLevel would read for one stretch: noise, and speech over most of each cue moved by -Offset seconds.
+    #>
+    [CmdletBinding()]
+    param(
+        [object[]]$Cue = @(),
+        [Parameter(Mandatory)][double]$Start,
+        [Parameter(Mandatory)][double]$Length,
+        [double]$Offset = 0
+    )
+
+    $random = New-Object System.Random ([int]$Start)
+    $count = [int]($Length / 0.01)
+    $levels = New-Object float[] $count
+    for ($i = 0; $i -lt $count; $i++) { $levels[$i] = [float](4 * $random.NextDouble()) }
+    foreach ($c in $Cue) {
+        $from = [int][math]::Max(0, ($c.Start + $Offset - $Start) / 0.01)
+        $to = [int][math]::Min($count, ($c.Start + 0.8 * ($c.End - $c.Start) + $Offset - $Start) / 0.01)
+        for ($i = $from; $i -lt $to; $i++) { $levels[$i] += [float](3 + 6 * $random.NextDouble()) }
+    }
+    return , $levels
+}
+
+Export-ModuleMember -Function New-DlTestSpeechLevel, New-DlGetComicsSearch, New-DlGetComicsPost, Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
     Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
     Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip, Set-DlTestConfig, Add-DlFakeQBittorrent,
