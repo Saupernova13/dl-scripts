@@ -2,10 +2,11 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     function script:New-TestJob {
-        param([string]$Title, [string]$Status = 'running')
-        InModuleScope DlScripts -Parameters @{ Title = $Title; Status = $Status } {
+        param([string]$Title, [string]$Status = 'running', [int]$ProcessId = 0)
+        InModuleScope DlScripts -Parameters @{ Title = $Title; Status = $Status; ProcessId = $ProcessId } {
             $job = New-DlJob -Tool 'comics' -Title $Title -Destination 'D:\x' -Unit items -Total 4
             $job.status = $Status
+            $job.pid = $ProcessId
             Save-DlJob -Job $job
             $job.id
         }
@@ -14,6 +15,10 @@ BeforeAll {
         param([string]$Query)
         InModuleScope DlScripts -Parameters @{ Query = $Query } { Invoke-DlPause -Query $Query }
     }
+    function script:Get-TestJobStatus {
+        param([string]$Id)
+        InModuleScope DlScripts -Parameters @{ Id = $Id } { (Get-DlJobRecord -Id $Id).status }
+    }
 }
 
 Describe 'Invoke-DlPause' {
@@ -21,13 +26,15 @@ Describe 'Invoke-DlPause' {
         $script:Root = New-DlTestRoot
         InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
         Mock -ModuleName DlScripts Get-DlProcessStartTime { [datetime]::UtcNow.AddMinutes(-11) }
-        Mock -ModuleName DlScripts Get-DlQBittorrentUrl { 'http://qbit' }
-        $script:Torrents = @()
-        Mock -ModuleName DlScripts Get-QBittorrentTorrent { $script:Torrents }
-        Mock -ModuleName DlScripts Stop-QBittorrentTorrent { }
-        Mock -ModuleName DlScripts Suspend-DlJob { [pscustomobject]@{ status = 'paused' } }
+        Mock -ModuleName DlScripts Stop-DlProcessTree { }
+        Set-DlTestConfig @{ qbittorrent = @{ url = 'http://qbit' } }
+        $script:Http = Use-DlFakeHttp
+        Add-DlFakeQBittorrent -Handler $script:Http
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is a visible command taking the query as its first positional argument' {
         (InModuleScope DlScripts { (Get-DlCommand -Name 'pause').Hidden }) | Should -BeFalse
@@ -37,51 +44,56 @@ Describe 'Invoke-DlPause' {
     }
 
     It 'pauses a running job by id' {
-        $id = New-TestJob 'Saga'
+        $id = New-TestJob 'Saga' 'running' 4242
         $result = Invoke-Pause $id
         $result.status | Should -Be 'paused'
         $result.jobId | Should -Be $id
         $result.title | Should -Be 'Saga'
         $result.destination | Should -Be 'D:\x'
-        Should -Invoke -ModuleName DlScripts Suspend-DlJob -Times 1 -Exactly -ParameterFilter { $Id -eq $id }
+        Get-TestJobStatus $id | Should -Be 'paused'
+        Should -Invoke -ModuleName DlScripts Stop-DlProcessTree -Times 1 -Exactly -ParameterFilter { $ProcessId -eq 4242 -and $CommandText -eq $id }
     }
 
     It 'says paused again for a paused job without touching it' {
         $result = Invoke-Pause (New-TestJob 'Saga' 'paused')
         $result.status | Should -Be 'paused'
         $result.message | Should -Be 'Already paused.'
-        Should -Invoke -ModuleName DlScripts Suspend-DlJob -Times 0 -Exactly
     }
 
     It 'says upToDate for a completed or failed job' -TestCases @(@{ Status = 'completed' }, @{ Status = 'failed' }) {
-        $result = Invoke-Pause (New-TestJob 'Saga' $Status)
+        $id = New-TestJob 'Saga' $Status
+        $result = Invoke-Pause $id
         $result.status | Should -Be 'upToDate'
         $result.message | Should -BeLike "Not running*$Status*"
-        Should -Invoke -ModuleName DlScripts Suspend-DlJob -Times 0 -Exactly
+        Get-TestJobStatus $id | Should -Be $Status
     }
 
     It 'says upToDate when the job finished before it could be paused' {
-        Mock -ModuleName DlScripts Suspend-DlJob { [pscustomobject]@{ status = 'completed' } }
-        (Invoke-Pause (New-TestJob 'Saga')).status | Should -Be 'upToDate'
+        $id = New-TestJob 'Saga' 'running' 4242
+        Mock -ModuleName DlScripts Stop-DlProcessTree {
+            & (Get-Module DlScripts) { param($Id) Complete-DlJob -Job (Get-DlJobRecord -Id $Id) -Status completed -Message 'done' } $CommandText
+        }
+        (Invoke-Pause $id).status | Should -Be 'upToDate'
+        Get-TestJobStatus $id | Should -Be 'completed'
     }
 
     It 'stops a torrent in qBittorrent, even a finished one that is seeding' {
-        $script:Torrents = @([pscustomobject]@{ hash = ('a' * 40); name = 'Dune'; state = 'uploading'; progress = 1; save_path = 'D:\TV' })
+        Add-DlFakeQBittorrent -Handler ($script:Http = Use-DlFakeHttp) -Torrent ([pscustomobject]@{ hash = ('a' * 40); name = 'Dune'; state = 'uploading'; progress = 1; save_path = 'D:\TV' })
         $result = Invoke-Pause 'aaaaaaaaaaaa'
         $result.status | Should -Be 'paused'
         $result.torrentId | Should -Be 'aaaaaaaaaaaa'
         $result.destination | Should -Be 'D:\TV'
-        Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 1 -Exactly -ParameterFilter { $Hash -eq ('a' * 40) -and $BaseUrl -eq 'http://qbit' }
+        Get-DlFakeQBittorrentChange -Handler $script:Http | Should -Be "stop hashes=$('a' * 40)"
     }
 
     It 'changes nothing when several downloads match' {
-        New-TestJob 'Show A' | Out-Null
-        New-TestJob 'Show B' | Out-Null
+        $first = New-TestJob 'Show A'
+        $second = New-TestJob 'Show B'
         $result = Invoke-Pause 'show'
         $result.status | Should -Be 'listed'
         $result.message | Should -Be '2 downloads match. Nothing was changed. Use an id: dl pause <id>'
-        Should -Invoke -ModuleName DlScripts Suspend-DlJob -Times 0 -Exactly
-        Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 0 -Exactly
+        Get-TestJobStatus $first | Should -Be 'running'
+        Get-TestJobStatus $second | Should -Be 'running'
     }
 
     It 'pauses the only active one of several matches' {
