@@ -6,9 +6,16 @@ BeforeAll {
 Describe 'Invoke-DlClean' {
     BeforeEach {
         $script:Root = New-DlTestRoot
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
+        # The real rom cleaner also lists the ROM library's staging folder: without this it would be this PC's.
+        Set-DlTestConfig @{ destinations = @{ rom = (Join-Path $script:Root 'roms') } }
+        $script:Data = $env:DL_DATA_HOME
+        New-Item -ItemType Directory -Path $script:Data -Force | Out-Null
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'is registered as a visible command and the rom tool registers its cleaner' {
         $command = InModuleScope DlScripts { Get-DlCommand -Name 'clean' }
@@ -22,53 +29,44 @@ Describe 'Invoke-DlClean' {
     }
 
     It 'lists what the cleaners offer and removes nothing with --list' {
-        $file = Join-Path $script:Root 'junk.part'
+        $file = Join-Path $script:Data 'rom-debug.html'
         [System.IO.File]::WriteAllText($file, 'twelve bytes')
-        $result = InModuleScope DlScripts -Parameters @{ File = $file } {
-            param($File)
-            $global:CleanFile = $File
-            Mock Get-DlCleanerList { @([pscustomobject]@{ Tool = 'fake'; Function = 'Get-FakeCleanTarget' }) }
-            function Get-FakeCleanTarget { [pscustomobject]@{ Kind = 'work'; Path = $global:CleanFile; Note = 'a leftover' } }
-            Invoke-DlClean -List
-        }
+        $result = InModuleScope DlScripts { Invoke-DlClean -List }
         $result.status | Should -Be 'listed'
         @($result.items).Count | Should -Be 1
-        $result.items[0].tool | Should -Be 'fake'
+        $result.items[0].tool | Should -Be 'rom'
         $result.items[0].bytes | Should -Be 12
-        $result.items[0].label | Should -Match 'a leftover'
+        $result.items[0].label | Should -Match 'saved debug page'
         $file | Should -Exist
     }
 
     It 'removes what the cleaners offer and says how much it freed' {
-        $folder = Join-Path $script:Root 'work'
-        New-Item -ItemType Directory -Path $folder | Out-Null
+        $folder = Join-Path $script:Data 'rom-work/old'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $folder 'a.bin') -Value 'abc'
-        $result = InModuleScope DlScripts -Parameters @{ File = $folder } {
-            param($File)
-            $global:CleanFile = $File
-            Mock Get-DlCleanerList { @([pscustomobject]@{ Tool = 'fake'; Function = 'Get-FakeCleanTarget' }) }
-            function Get-FakeCleanTarget { [pscustomobject]@{ Kind = 'work'; Path = $global:CleanFile; Note = '' } }
-            Invoke-DlClean
-        }
+        $result = InModuleScope DlScripts { Invoke-DlClean }
         $result.status | Should -Be 'saved'
-        $result.message | Should -Match 'Removed 1 item'
+        $result.message | Should -Match 'Removed 1 item\(s\), freed 5 B'
         @($result.removed).Count | Should -Be 1
         $folder | Should -Not -Exist
     }
 
-    It 'survives a failing cleaner and reports nothing to clean' {
-        $result = InModuleScope DlScripts {
-            Mock Get-DlCleanerList { @([pscustomobject]@{ Tool = 'broken'; Function = 'Get-BrokenCleanTarget' }) }
-            function Get-BrokenCleanTarget { throw 'boom' }
+    It 'survives a failing cleaner: warns and still cleans the others' {
+        [System.IO.File]::WriteAllText((Join-Path $script:Data 'rom-debug.html'), 'x')
+        $log = Join-Path $script:Root 'dl.log'
+        $result = InModuleScope DlScripts -Parameters @{ Log = $log } {
+            param($Log)
+            Set-DlLogOption -FilePath $Log
+            function script:Get-BrokenCleanTarget { throw 'boom' }
+            Register-DlCleaner -Tool 'broken' -Function 'Get-BrokenCleanTarget'
             Invoke-DlClean
         }
-        $result.status | Should -Be 'listed'
-        $result.message | Should -Be 'Nothing to clean.'
+        @($result.removed).Count | Should -Be 1
+        @(Get-Content -LiteralPath $log) -like '*`[WARN`]*The broken cleaner failed: boom' | Should -Not -BeNullOrEmpty
     }
 
     It 'removes finished job records and logs only with --all, never a running job' {
         $result = InModuleScope DlScripts {
-            Mock Get-DlCleanerList { @() }
             $done = New-DlJob -Tool 'manga' -Title 'Done' -Destination 'd' -Unit items -Total 1
             Complete-DlJob -Job $done -Status completed -Message 'ok'
             Set-Content -LiteralPath (Get-DlJobLogPath -Id $done.id) -Value 'log'
@@ -94,7 +92,6 @@ Describe 'Invoke-DlClean' {
 
     It 'never lists a paused job, however old, even with --all' {
         $paused = InModuleScope DlScripts {
-            Mock Get-DlCleanerList { @() }
             $job = New-DlJob -Tool 'tv' -Title 'Paused' -Destination 'd' -Unit items -Total 1
             $job.status = 'paused'
             Save-DlJob -Job $job
