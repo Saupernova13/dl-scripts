@@ -61,6 +61,9 @@ Describe 'dl rom' {
         $result.items[1].index | Should -Be 2
         $result.items[1].label | Should -BeLike '[[]2] B | *'
         $global:RomCalls.Count | Should -Be 0
+        $result.message | Should -BeLike '*dl rom "x" --platform ps2 --pick <n>'
+        (InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Platform ps2 -Region japan -Source rgt -List }).message |
+            Should -BeLike '*dl rom "x" --platform ps2 --region japan --source rgt --pick <n>'
     }
 
     It 'takes the numbered option with --pick and rejects a number out of range' {

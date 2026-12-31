@@ -2,6 +2,7 @@
 #
 #   rgt         The Repo (retrogametalk.com): search results, then the page's download links
 #   ps2torrent  the PS2 Redump archive torrent, one file of it (only for PS2, when The Repo has nothing)
+#   wiiarchive  the Wii Redump set on archive.org, one .zip of it (only for Wii, when The Repo has nothing)
 #   telegram    the console's NSWTL bot: a torrent
 #
 # Each stage returns numbered options; the command lists them (--list) or starts one (--pick, else the default).
@@ -29,6 +30,7 @@ function Get-RomStageName {
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM) { return @('telegram') }
     $stages = @('rgt')
     if ($Request.Source -eq 'auto' -and $Request.Slug -eq 'ps2-iso' -and [bool](Get-DlConfig -Section 'rom').ps2TorrentEnabled) { $stages += 'ps2torrent' }
+    if ($Request.Source -eq 'auto' -and $Request.Slug -eq 'wii-iso') { $stages += 'wiiarchive' }
     if ($plan.Fallback) { $stages += 'telegram' }
     return $stages
 }
@@ -69,6 +71,19 @@ function Get-RomPs2Option {
     return @{ Name = 'ps2torrent'; Options = $options; Context = @{ Index = $index } }
 }
 
+function Get-RomWiiOption {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Request)
+
+    $match = Find-Ps2TorrentMatch -Index (Import-WiiIndex) -Query $Request.Query -Region $Request.Region -PathRx $script:WII_ARCHIVE_PATH_RX
+    $options = @(foreach ($candidate in @($match.Candidates)) {
+            $option = New-RomOption -Source 'wiiarchive' -Title $candidate.Title -Detail "$(Split-Path -Leaf $candidate.Path) | $(Format-DlBytes -Bytes $candidate.Length)" -Raw $candidate
+            $option.picked = [bool]($match.Chosen -and $candidate.Index -eq $match.Chosen.Index)
+            $option
+        })
+    return @{ Name = 'wiiarchive'; Options = $options; Context = $null }
+}
+
 function Get-RomTelegramOption {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Request, [switch]$All)
@@ -94,6 +109,7 @@ function Get-RomStageOption {
         switch ($Stage) {
             'rgt' { return (Get-RomRgtOption -Request $Request) }
             'ps2torrent' { return (Get-RomPs2Option -Request $Request) }
+            'wiiarchive' { return (Get-RomWiiOption -Request $Request) }
             default { return (Get-RomTelegramOption -Request $Request -All:$All) }
         }
     } catch {
@@ -160,6 +176,24 @@ function Start-RomPs2Job {
     return $job
 }
 
+function Start-RomWiiJob {
+    # One archive.org zip as a web job: the web worker downloads (resumable), unpacks and files it.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Option, [Parameter(Mandatory)]$Request)
+
+    $candidate = $Option.Raw
+    $url = Get-WiiArchiveUrl -Path $candidate.Path
+    $state = @{
+        kind = 'web'; query = $Request.Query; platform = 'wii'; region = $Request.Region; build = ''
+        noExtract = [bool]$Request.NoExtract; noSteam = [bool]$Request.NoSteam; sourceUrl = $url; filePath = [string]$candidate.Path
+        items = @(@{ label = (Split-Path -Leaf $candidate.Path); url = $url; status = 'pending'; path = '' })
+        installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+    }
+    $job = New-DlJob -Tool 'rom' -Title $Option.title -Destination (Join-Path $Request.Root 'wii') -Unit bytes -Total ([long]$candidate.Length) -State $state
+    Start-DlJob -Job $job | Out-Null
+    return $job
+}
+
 function Get-RomStateField {
     # A job state field, or $null when an old job lacks it.
     [CmdletBinding()]
@@ -185,6 +219,7 @@ function Find-RomOpenJob {
                 (-not $build -or $Request.VitaBuild -eq $script:VITA_BUILD_ANY -or $Request.VitaBuild -eq $build)
             }
             'ps2torrent' { $kind -eq 'torrent' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
+            'wiiarchive' { $kind -eq 'web' -and (Get-RomStateField -State $state -Name 'filePath') -eq $Option.Raw.Path }
             default { $kind -eq 'telegram' -and (Get-RomStateField -State $state -Name 'command') -eq $Option.Raw.DownloadCmd }
         }
         if ($same) { return $job }
@@ -205,6 +240,7 @@ function Start-RomOption {
     $job = switch ($Option.source) {
         'rgt' { Start-RomWebJob -Option $Option -Request $Request }
         'ps2torrent' { Start-RomPs2Job -Option $Option -Request $Request -Context $Context }
+        'wiiarchive' { Start-RomWiiJob -Option $Option -Request $Request }
         default { Start-RomTelegramJob -Result $Option.Raw -Context $Context -Request $Request }
     }
     if ($job) {
@@ -221,6 +257,7 @@ function Get-RomOptionFolder {
 
     switch ($Option.source) {
         'ps2torrent' { return 'ps2' }
+        'wiiarchive' { return 'wii' }
         'telegram' { return [string]$Request.Plan.Folder }
         default {
             $slug = if ($Option.Raw.Platform) { [string]$Option.Raw.Platform } else { $Request.Slug }

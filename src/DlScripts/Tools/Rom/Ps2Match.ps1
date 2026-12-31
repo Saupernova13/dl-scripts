@@ -1,5 +1,5 @@
-# Matching a title against the PS2 Redump archive index (and the shared word tokenising the other
-# matchers use). Strict, because the archive always has the base game:
+# Matching a title against a Redump archive index, the PS2 torrent's or the Wii one (and the shared word tokenising
+# the other matchers use). Strict, because the archive always has the base game:
 #   - every query word, numbers included, must appear in the title;
 #   - demos, betas and prototypes are always rejected;
 #   - editions (FES, Undub, Director's Cut, GOTY) are rejected unless the query names them;
@@ -17,7 +17,10 @@ function ConvertTo-Ps2Norm {
     [OutputType([string])]
     param([string]$Text)
 
-    return (($Text -replace '[^A-Za-z0-9]+', ' ').Trim().ToLowerInvariant())
+    # Accents are dropped (Redump names are ASCII) and doubled vowels collapsed, so Okami finds Ookami. Never 'ii':
+    # it is the roman numeral 2.
+    $plain = $Text.Normalize([Text.NormalizationForm]::FormD) -replace '\p{Mn}', ''
+    return ((($plain -replace '[^A-Za-z0-9]+', ' ').Trim().ToLowerInvariant()) -replace '([aeou])\1+', '$1')
 }
 
 function Get-Ps2Tokens {
@@ -60,20 +63,21 @@ function Get-Ps2Regions {
 }
 
 function Get-Ps2Candidate {
-    # Qualifies one index entry against the query: $null (reject) or a ranking record, lower keys better.
+    # Qualifies one index entry against the query: nothing (reject) or a ranking record, lower keys better. A bare
+    # return: a $null would land in the caller's array and crash the ranking when nothing matches.
     [CmdletBinding()]
-    param($File, [string[]]$QueryTokens, [string]$NormQuery, [string]$Requested)
+    param($File, [string[]]$QueryTokens, [string]$NormQuery, [string]$Requested, [string]$PathRx)
 
     $path = [string]$File.path
-    if ($path -notmatch '(?i)/Sony - PlayStation 2/' -or $path -notmatch $script:PS2_ARCHIVE_RX) { return $null }
+    if ($path -notmatch $PathRx -or $path -notmatch $script:PS2_ARCHIVE_RX) { return }
     $fileName = Split-Path $path -Leaf
-    if ($fileName -match $script:ROM_DEMO_RX) { return $null }
+    if ($fileName -match $script:ROM_DEMO_RX) { return }
     $titlePart = ($fileName -replace $script:PS2_ARCHIVE_RX, '') -replace '\s*\(.*$', ''
     $normTitle = ConvertTo-Ps2Norm -Text $titlePart
     $titleTokens = @(Get-Ps2Significant -Text $titlePart)
-    if (@($QueryTokens | Where-Object { $titleTokens -notcontains $_ }).Count -gt 0) { return $null }
+    if (@($QueryTokens | Where-Object { $titleTokens -notcontains $_ }).Count -gt 0) { return }
     foreach ($keyword in $script:ROM_EDITION_KW) {
-        if ((Test-RomPhrase -NormText $normTitle -Phrase $keyword) -and -not (Test-RomPhrase -NormText $NormQuery -Phrase $keyword)) { return $null }
+        if ((Test-RomPhrase -NormText $normTitle -Phrase $keyword) -and -not (Test-RomPhrase -NormText $NormQuery -Phrase $keyword)) { return }
     }
     $budget = 0
     foreach ($keyword in $script:ROM_BUDGET_KW) {
@@ -93,9 +97,9 @@ function Get-Ps2Candidate {
 
 function Find-Ps2TorrentMatch {
     # The ranked candidates for a query: @{ File; Chosen; Reason; Candidates; DiscCount }; File is $null when
-    # nothing matches. -PickIndex takes that torrent file index outright.
+    # nothing matches. -PickIndex takes that torrent file index outright; -PathRx is the console's part of the index.
     [CmdletBinding()]
-    param($Index, [string]$Query, [string]$Region, [int]$PickIndex = -1)
+    param($Index, [string]$Query, [string]$Region, [int]$PickIndex = -1, [string]$PathRx = '(?i)/Sony - PlayStation 2/')
 
     $files = @($Index.files)
     if ($PickIndex -ge 0) {
@@ -107,9 +111,9 @@ function Find-Ps2TorrentMatch {
     if ($queryTokens.Count -eq 0) { return @{ File = $null; Reason = 'query has no usable words'; Candidates = @() } }
     $normQuery = ConvertTo-Ps2Norm -Text $Query
     $requested = Resolve-RomRegion -Region $Region
-    $candidates = @(foreach ($file in $files) { Get-Ps2Candidate -File $file -QueryTokens $queryTokens -NormQuery $normQuery -Requested $requested })
+    $candidates = @(foreach ($file in $files) { Get-Ps2Candidate -File $file -QueryTokens $queryTokens -NormQuery $normQuery -Requested $requested -PathRx $PathRx })
     if ($candidates.Count -eq 0) {
-        return @{ File = $null; Reason = "no PS2 title in the archive matches '$Query'"; Candidates = @() }
+        return @{ File = $null; Reason = "no title in the archive matches '$Query'"; Candidates = @() }
     }
     $ranked = @($candidates | Sort-Object RegionRank, Budget, Extra, Disc, PathLen)
     $best = $ranked[0]

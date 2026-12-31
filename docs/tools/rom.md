@@ -1,8 +1,8 @@
 # dl rom
 
 Finds one console game, downloads it in the background, installs it into the console's folder and adds it to
-Steam. Code: `src/DlScripts/Tools/Rom/`; clients: `Clients/RetroGameTalk.ps1`, `Clients/Telegram/`,
-`Clients/NswtlBot.ps1`, `Clients/TelegramBot.ps1`, `Clients/QBittorrent.ps1`; tests: `tests/Tools/Rom/`.
+Steam. Code: `src/DlScripts/Tools/Rom/`; clients: `Clients/RetroGameTalk.ps1`, `Clients/InternetArchive.ps1`,
+`Clients/Telegram/`, `Clients/NswtlBot.ps1`, `Clients/TelegramBot.ps1`, `Clients/QBittorrent.ps1`; tests: `tests/Tools/Rom/`.
 
 ```
 dl rom "Game Name" [--platform NAME] [--region NAME] [--vita emu|console|any] [--source auto|rgt|telegram]
@@ -32,11 +32,20 @@ is a usage error, exit 3).
    qBittorrent. Every word of the query must appear in the title, numbers count; demos, betas and prototypes are
    rejected; special editions (FES, Undub, Director's Cut, GOTY) are skipped unless the query names one; region order
    is `--region`, USA, World, Europe, Japan. With no confident match it lists the closest titles for `--pick`.
-3. **The console's NSWTL Telegram bot** (`telegramFallback`): the bot is asked through the native Telegram client
+3. **The Wii Redump set on archive.org** (Wii only, only when The Repo has nothing): the six
+   `Wii-Redump-2024-Individual-Games-Part1..6` items, 3,740 verified discs, one `.zip` each holding the disc as
+   `.rvz` (Dolphin's compressed format, which Steam ROM Manager's Dolphin parser lists). The file lists are read into
+   `<data root>\cache\wii-index.json` and re-read after 30 days (an old index is kept when archive.org does not
+   answer). Matching is the PS2 archive's; the zip downloads as a web job (resumable) and is unpacked and filed like
+   any other. archive.org is slow: about 0.35 MB/s on average in testing (it swings between 0.05 and 1.3), so a 4 GB
+   download can take three hours; `--source telegram` asks the bot instead.
+4. **The console's NSWTL Telegram bot** (`telegramFallback`): the bot is asked through the native Telegram client
    (below); the picked result's `.torrent` goes to qBittorrent.
 
 Consoles The Repo does not carry (Switch, 3DS, PS3, PS4, PS5, Xbox 360, Xbox, Wii U) go straight to Telegram.
-`--source rgt` is The Repo only; `--source telegram` is the bot only and needs `--platform`.
+`--source rgt` is The Repo only; `--source telegram` is the bot only and needs `--platform`. Both archives need
+`--platform` (`ps2`, `wii`), and so does a `--pick` after a `--list` that came from one; the `--list` hint repeats it.
+The archive matcher ignores accents and doubled vowels, so `Okami` finds Redump's `Ookami`.
 
 `--platform` takes the names in `dl rom --help` (aliases such as `nsw`, `x360` are folded in); the folder names match
 EmuDeck's layout (PS1 is `psx`, GameCube `gc`, Master System `mastersystem`, Vita `psvita`). `--region` is one of
@@ -196,7 +205,7 @@ bounces the Deck back to Game Mode.
 
 `dl clean --list` shows, `dl clean` removes: the old working folder `<data root>\rom-work` (where downloads staged before),
 leftovers in `<root>\.dl-rom-torrent` (job working folders and torrent staging), the bots' `.torrent` files in `<data root>\telegram\torrents`, the saved `rom-debug.html`
-and the caches `cache\ps2-index.json` and `cache\ps2-gamedb.json` (rebuilt on demand). It never touches the working
+and the caches `cache\ps2-index.json`, `cache\ps2-gamedb.json` and `cache\wii-index.json` (rebuilt on demand). It never touches the working
 or staging folder or the `.torrent` of a job that is not completed (running, orphaned or failed and resumable); `--all` also removes finished job records and logs of every
 tool, never a running job.
 

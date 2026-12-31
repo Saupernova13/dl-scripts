@@ -45,7 +45,7 @@ function Get-RomCleanTarget {
     }
     $debug = Join-Path (Get-DlDataRoot) 'rom-debug.html'
     if (Test-Path -LiteralPath $debug) { $targets += [pscustomobject]@{ Kind = 'work'; Path = $debug; Note = 'saved debug page' } }
-    foreach ($name in 'ps2-index.json', 'ps2-gamedb.json') {
+    foreach ($name in 'ps2-index.json', 'ps2-gamedb.json', 'wii-index.json') {
         $cache = Join-Path (Join-Path (Get-DlDataRoot) 'cache') $name
         if (Test-Path -LiteralPath $cache) { $targets += [pscustomobject]@{ Kind = 'cache'; Path = $cache; Note = 'rebuilt on demand' } }
     }
