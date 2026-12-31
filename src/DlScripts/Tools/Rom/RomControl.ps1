@@ -66,7 +66,7 @@ function Invoke-RomPs5Control {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
 
-    $link = @{ Address = ''; Url = ''; Hash = [string](Get-DlJobStateValue -Job $Job -Name 'ps5Hash' -Default ''); Missed = $false }
+    $link = New-RomPs5Link -Hash ([string](Get-DlJobStateValue -Job $Job -Name 'ps5Hash' -Default ''))
     if ($Action -eq 'check') { Assert-RomStepStoppable -Job $Job }
     if (-not $link.Hash) { return }
     Import-DlPs5Tools

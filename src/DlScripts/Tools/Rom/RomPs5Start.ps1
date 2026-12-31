@@ -51,9 +51,9 @@ function Start-RomPs5Job {
     param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Request, [Parameter(Mandatory)][string]$TorrentFile)
 
     Import-DlPs5Tools
-    $address = Get-DlPs5Address
-    if (-not $address) { throw 'The PS5 does not answer. Turn it on and check that Transmission runs.' }
-    $url = Get-DlPs5TransmissionUrl -Address $address
+    $link = New-RomPs5Link
+    Connect-RomPs5 -Link $link
+    $url = $link.Url
     $added = Add-TransmissionTorrent -BaseUrl $url -TorrentBytes ([System.IO.File]::ReadAllBytes($TorrentFile)) -DownloadDir $script:ROM_PS5_DOWNLOAD_DIR
     if ($added.AlreadyPresent) {
         throw "The PS5 already has this download ($($added.Name)). Continue its job with dl resume, or delete it in Transmission first."

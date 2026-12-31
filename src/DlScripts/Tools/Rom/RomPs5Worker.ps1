@@ -7,8 +7,16 @@ $script:ROM_PS5_VERIFY_SEEN_SEC = 30
 $script:ROM_PS5_VERIFY_ROUNDS = 5
 $script:ROM_PS5_REMOVE_WAIT_SEC = 300
 
+function New-RomPs5Link {
+    # Where the console answers and which torrent is meant; Missed records that it stopped answering.
+    [CmdletBinding()]
+    param([string]$Hash = '')
+
+    return @{ Address = ''; Url = ''; Hash = $Hash; Missed = $false }
+}
+
 function Connect-RomPs5 {
-    # Fills in the console's address on the link (@{ Address; Url; Hash; Missed }) when it has none; throws when none answers.
+    # Fills in the console's address on the link when it has none; throws when none answers.
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Link)
 
@@ -49,10 +57,10 @@ function Restart-RomPs5Torrent {
 }
 
 function Wait-RomPs5State {
-    # Polls until -Until says the torrent is there, and returns it. Throws when it is gone, has a local error,
-    # or the console does not answer for rom.telegramTorrentTimeoutSec.
+    # Polls until the function -Until names says the torrent is there (-With holds its other arguments),
+    # and returns it. Throws when it is gone, has a local error, or the console does not answer for rom.telegramTorrentTimeoutSec.
     [CmdletBinding()]
-    param($Job, [hashtable]$Link, [scriptblock]$Until)
+    param($Job, [hashtable]$Link, [string]$Until, [hashtable]$With = @{})
 
     $patience = [int](Get-DlConfig -Section 'rom').telegramTorrentTimeoutSec
     $heard = Get-DlUtcNow
@@ -65,7 +73,7 @@ function Wait-RomPs5State {
             if (-not $torrent) { throw 'The download is no longer on the PS5 (removed there?).' }
             # 1 and 2 are tracker messages; 3 is the console's own trouble, such as a full disk.
             if ($torrent.error -eq 3) { throw "The PS5 reports: $($torrent.errorString)" }
-            if (& $Until $torrent) { return $torrent }
+            if (& $Until -Torrent $torrent @With) { return $torrent }
         } else {
             if (($now - $heard).TotalSeconds -ge $patience) { throw "The PS5 has not answered for $(Format-RomSpan -Seconds $patience)." }
             Update-DlJobProgress -Job $Job -Message 'waiting for the PS5 (is it on?)' -Force
@@ -105,7 +113,25 @@ function Wait-RomPs5Download {
     param($Job, [hashtable]$Link, [hashtable]$Watch)
 
     $Watch.Grew = Get-DlUtcNow
-    [void](Wait-RomPs5State -Job $Job -Link $Link -Until { param($t) Update-RomPs5Download -Job $Job -Link $Link -Torrent $t -Watch $Watch })
+    [void](Wait-RomPs5State -Job $Job -Link $Link -Until 'Update-RomPs5Download' -With @{ Job = $Job; Link = $Link; Watch = $Watch })
+}
+
+function Test-RomPs5Stopped {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param($Torrent)
+
+    return ($Torrent.status -eq 0)
+}
+
+function Test-RomPs5Verified {
+    # The verify may start late or be over before the first look, so not seeing it for a while counts as done.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param($Torrent, [hashtable]$Seen)
+
+    if ($Torrent.status -in 1, 2) { $Seen.Verifying = $true; return $false }
+    return ($Seen.Verifying -or ((Get-DlUtcNow) - $Seen.Since).TotalSeconds -ge $script:ROM_PS5_VERIFY_SEEN_SEC)
 }
 
 function Test-RomPs5Download {
@@ -117,14 +143,10 @@ function Test-RomPs5Download {
     Set-RomStep -Job $Job -Step $script:ROM_STEP_VERIFYING
     Stop-TransmissionTorrent -BaseUrl $Link.Url -Hash $Link.Hash
     # Verifying right after a stop would start it again.
-    [void](Wait-RomPs5State -Job $Job -Link $Link -Until { param($t) $t.status -eq 0 })
+    [void](Wait-RomPs5State -Job $Job -Link $Link -Until 'Test-RomPs5Stopped')
     Test-TransmissionTorrent -BaseUrl $Link.Url -Hash $Link.Hash
     $seen = @{ Verifying = $false; Since = Get-DlUtcNow }
-    $torrent = Wait-RomPs5State -Job $Job -Link $Link -Until {
-        param($t)
-        if ($t.status -in 1, 2) { $seen.Verifying = $true; return $false }
-        return ($seen.Verifying -or ((Get-DlUtcNow) - $seen.Since).TotalSeconds -ge $script:ROM_PS5_VERIFY_SEEN_SEC)
-    }
+    $torrent = Wait-RomPs5State -Job $Job -Link $Link -Until 'Test-RomPs5Verified' -With @{ Seen = $seen }
     return ($torrent.leftUntilDone -eq 0)
 }
 
@@ -230,7 +252,7 @@ function Invoke-RomPs5Job {
     $state = $Job.state
     try {
         Import-DlPs5Tools
-        $link = @{ Address = ''; Url = ''; Hash = [string]$state.ps5Hash; Missed = $false }
+        $link = New-RomPs5Link -Hash ([string]$state.ps5Hash)
         if (@($state.items | Where-Object { $_.status -ne 'done' }).Count -gt 0) {
             if (-not $state.verified) { Receive-RomPs5Download -Job $Job -Link $link }
             Install-RomPs5Item -Job $Job -Link $link
