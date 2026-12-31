@@ -9,7 +9,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Get-DlArchiveType', 'Get-DlArchiveVolume', 'Get-DlArchiveSet', 'Expand-DlArchive'
-    Mock -ModuleName DlScripts Write-DlLog { }
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     function script:Expand-Test {
         param([string]$Zip, [string]$Destination, [string[]]$Filter, [switch]$Flatten)
@@ -224,8 +224,7 @@ Describe 'Expand-DlArchive' {
     }
 
     It 'gives a rar to unrar where it is on PATH, and a zip still to 7-Zip' {
-        Mock -ModuleName DlScripts Get-Command { [pscustomobject]@{ Source = '/usr/bin/unrar' } } -ParameterFilter { $Name -eq 'unrar' }
-        Mock -ModuleName DlScripts Find-DlNativeTool { "/usr/bin/$Name" }
+        Mock -ModuleName DlScripts Get-Command { [pscustomobject]@{ Source = "/usr/bin/$Name" } } -ParameterFilter { $Name -in 'unrar', '7z' -and $CommandType -eq 'Application' }
         Mock -ModuleName DlScripts Invoke-DlNativeTool { [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = '' } }
         $out = Join-Path $script:Root 'out'
         $rar = Join-Path $PSScriptRoot '../fixtures/archives/game.part1.rar'
