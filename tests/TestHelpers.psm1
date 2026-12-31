@@ -11,17 +11,40 @@ function Import-DlModuleForTest {
     Also discards what the module writes to stderr, so a test run shows only Pester's output; tests
     that assert on stderr capture it themselves with Console.SetError.
     The network is fake: a request nothing answers throws, and no test reaches a server (this PC's
-    qBittorrent included) by forgetting Use-DlFakeHttp.
+    qBittorrent included) by forgetting Use-DlFakeHttp. Likewise a test that reaches a detached process
+    or a Telegram socket without mocking it gets a throw.
     .PARAMETER RealNetwork
-    For *.Live.Tests.ps1 only.
+    For *.Live.Tests.ps1 only: the network, processes and Telegram are all real.
+    .PARAMETER RealProcess
+    For the tests of Start-DlDetachedProcess itself.
     #>
     [CmdletBinding()]
-    param([switch]$RealNetwork)
+    param([switch]$RealNetwork, [switch]$RealProcess)
 
     [Console]::SetError([System.IO.TextWriter]::Null)
     Import-Module (Join-Path $script:REPO_ROOT 'src/DlScripts/DlScripts.psd1') -Force -Global
     if ($RealNetwork) {
         return
+    }
+    if (-not $RealProcess) {
+        & (Get-Module -Name DlScripts) {
+            function script:Start-DlDetachedProcess {
+                [CmdletBinding()]
+                [OutputType([int])]
+                param(
+                    [Parameter(Mandatory)][string]$FilePath,
+                    [string[]]$ArgumentList = @(),
+                    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Name
+                )
+                throw 'test started a real background process: mock Start-DlDetachedProcess'
+            }
+        }
+    }
+    & (Get-Module -Name DlScripts) {
+        function script:Get-TgConnection {
+            param([int]$Dc, [switch]$Authorize, [switch]$ForceNewKey)
+            throw 'test opened a real Telegram connection: mock Get-TgConnection'
+        }
     }
     Initialize-DlFakeHttp
     # Also the sessions the code makes for itself (New-DlHttpSession without -Handler).
