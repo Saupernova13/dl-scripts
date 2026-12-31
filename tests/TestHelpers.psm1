@@ -148,8 +148,10 @@ function New-DlFakeResponse {
         [string]$Location = '',
         [string]$ContentDisposition = '',
         [double]$RetryAfterSeconds = -1,
+        [hashtable]$Headers = @{},
         [switch]$Fault,
-        [switch]$Hang
+        [switch]$Hang,
+        [switch]$TimeOut
     )
 
     Initialize-DlFakeHttp
@@ -170,6 +172,8 @@ function New-DlFakeResponse {
     $response.RetryAfterSeconds = $RetryAfterSeconds
     $response.Fault = [bool]$Fault
     $response.Hang = [bool]$Hang
+    $response.TimeOut = [bool]$TimeOut
+    foreach ($name in $Headers.Keys) { $response.Headers[$name] = [string]$Headers[$name] }
     return $response
 }
 
@@ -274,6 +278,38 @@ function Get-DlModuleVariable {
     return (& (Get-Module -Name DlScripts) { param($VariableName) Get-Variable -Name $VariableName -Scope Script -ValueOnly } $Name)
 }
 
+function Get-DlFakeTgAnswer {
+    <#
+    .SYNOPSIS
+    What the Telegram server answers one call, for a mock of Invoke-TgRpc: the bot replies with -Reply, or with -File as a .torrent.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Query, [string]$Reply = '', [byte[]]$File)
+
+    switch ($Query._) {
+        'contacts.resolveUsername' {
+            return @{ peer = @{ _ = 'peerUser'; user_id = [long]5 }; users = @(@{ id = [long]5; access_hash = [long]6 }); chats = @() }
+        }
+        'messages.sendMessage' { return @{ _ = 'updateShortSentMessage'; id = 10 } }
+        'upload.getFile' { return @{ _ = 'upload.file'; bytes = $File } }
+        'messages.getHistory' {
+            # A limit of 1 is the look for the newest message before a send: the chat is empty then.
+            if ($Query.limit -eq 1) { return @{ _ = 'messages.messages'; messages = @() } }
+            $media = $null
+            if ($File) {
+                $media = @{ _ = 'messageMediaDocument'; document = @{
+                        _ = 'document'; id = [long]1; access_hash = [long]2; file_reference = [byte[]](1); dc_id = 0; size = [long]$File.Length
+                        mime_type = 'application/x-bittorrent'; attributes = @(@{ _ = 'documentAttributeFilename'; file_name = 'game.torrent' })
+                    }
+                }
+            }
+            $message = @{ _ = 'message'; id = 11; date = 0; out = $false; message = $Reply; entities = @(); media = $media; reply_markup = $null }
+            return @{ _ = 'messages.messages'; messages = @($message) }
+        }
+    }
+    throw "The fake Telegram server does not know $($Query._)."
+}
+
 function Register-DlPs5ToolsStub {
     <#
     .SYNOPSIS
@@ -337,6 +373,6 @@ function Get-DlTestMockViolation {
 }
 
 Export-ModuleMember -Function Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
-    Get-DlTestMockViolation, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
+    Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
     Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip

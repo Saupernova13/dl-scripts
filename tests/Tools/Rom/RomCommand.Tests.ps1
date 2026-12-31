@@ -131,8 +131,7 @@ Describe 'dl rom' {
 Describe 'dl rom --to ps5' {
 
     BeforeEach {
-        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Get-RomRoot { throw 'no ROM library on this computer' }
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true; Set-TgDataDir }
     }
 
     It 'refuses <Name> as a usage error' -TestCases @(
@@ -146,10 +145,15 @@ Describe 'dl rom --to ps5' {
     }
 
     It 'asks the bot, without a ROM library, and lists with the flags to pick by' {
-        Mock -ModuleName DlScripts Search-RomTelegram {
-            @{ Context = @{}; Total = 2; Results = @(
-                    [pscustomobject]@{ Title = 'Game'; SizeText = '1 GB'; DownloadCmd = '/download1'; Truncated = $false }
-                    [pscustomobject]@{ Title = 'Game [FPKG]'; SizeText = '1 GB'; DownloadCmd = '/download2'; Truncated = $false }) }
+        InModuleScope DlScripts {
+            Set-DlCredential -Name telegram -UserName '123' -Secret (ConvertTo-SecureString 'hash' -AsPlainText -Force)
+            (Get-TgSession).userId = 7
+            Save-TgSession
+        }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Mock -ModuleName DlScripts Invoke-TgRpc {
+            Get-DlFakeTgAnswer -Query $Query -Reply "Found torrents: 2`n`nGame [1 GB]`n/download1 /cover1`n`nGame [FPKG] [1 GB]`n/download2 /cover2"
         }
         $result = InModuleScope DlScripts { Invoke-DlRom -Query 'game' -Platform ps4 -To ps5 -List }
         $result.status | Should -Be 'listed'
@@ -159,6 +163,25 @@ Describe 'dl rom --to ps5' {
         $result.items[0].source | Should -Be 'telegram'
         $result.items[1].picked | Should -BeTrue
         $result.items[0].picked | Should -BeFalse
+        Test-Path -LiteralPath $global:RomLib -PathType Container | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $global:RomLib -Filter 'ps4').Count | Should -Be 0
+    }
+
+    It 'makes no folder of a PS5 job but keeps its .torrent' {
+        $targets = InModuleScope DlScripts {
+            Write-DlTextFile -Path (Get-DlConfigPath) -Content (@{ destinations = @{ rom = $global:RomLib } } | ConvertTo-Json)
+            Clear-DlConfigCache
+            $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $file = Join-Path $dir 'ps5.torrent'
+            Set-Content -LiteralPath $file -Value 'd4:infoe'
+            $job = New-DlJob -Tool 'rom' -Title 'P' -Destination 'PS5 home screen' -Unit bytes -State @{ kind = 'ps5'; torrentFile = $file }
+            $job.status = 'failed'; Save-DlJob -Job $job
+            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
+            Remove-Item -LiteralPath (Get-DlConfigPath)
+            Clear-DlConfigCache
+        }
+        ($targets | Where-Object { $_ -like '*ps5.torrent' }).Count | Should -Be 0
     }
 }
 
@@ -315,19 +338,6 @@ Describe 'The rom cleaner' {
         # The running job's working folder is beside the ROMs now; what is left in the old folder is nobody's.
         ($paths | Where-Object { $_ -like "*.dl-rom-torrent*$($targets.Id)" }).Count | Should -Be 0
         ($paths | Where-Object { $_ -like "*rom-work*$($targets.Id)" }).Count | Should -Be 1
-    }
-
-    It 'makes no folder of a PS5 job but keeps its .torrent' {
-        $targets = InModuleScope DlScripts {
-            $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            $file = Join-Path $dir 'ps5.torrent'
-            Set-Content -LiteralPath $file -Value 'd4:infoe'
-            $job = New-DlJob -Tool 'rom' -Title 'P' -Destination 'PS5 home screen' -Unit bytes -State @{ kind = 'ps5'; torrentFile = $file }
-            $job.status = 'failed'; Save-DlJob -Job $job
-            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
-        }
-        ($targets | Where-Object { $_ -like '*ps5.torrent' }).Count | Should -Be 0
     }
 
     It 'offers bot .torrent files of finished jobs and keeps the one a resumable job re-adds from' {

@@ -77,27 +77,36 @@ Describe 'Start-RomOption with an unfinished job' {
         (Start-It -Option (New-Option 'rgt' $page) -VitaBuild 'emu').id | Should -Be $first.id
     }
 
-    It 'matches a PS5 request only against PS5 jobs' {
-        InModuleScope DlScripts {
-            Mock Import-DlPs5Tools { }
-            Mock Get-DlPs5Address { 'console' }
-            Mock Get-RomTorrentFile { @{ Path = 'x.torrent' } }
-            Mock Start-RomPs5Job {
-                New-DlJob -Tool 'rom' -Title $Result.Title -Destination 'PS5 switch' -Unit bytes -State @{ kind = 'ps5'; command = $Result.DownloadCmd }
-            }
-        }
-        $local = Start-It -Option $script:Tg
-        $ps5 = New-Option 'ps5' $script:Tg.Raw
-        $first = Start-It -Option $ps5 -To 'ps5'
-        $first.id | Should -Not -Be $local.id
-        (Start-It -Option $ps5 -To 'ps5').id | Should -Be $first.id
-        (Start-It -Option $script:Tg).id | Should -Be $local.id
-        Should -Invoke -ModuleName DlScripts Start-RomPs5Job -Times 1 -Exactly
-    }
-
     It 'starts a new job after the first one failed' {
         $first = Start-It -Option $script:Ps2
         InModuleScope DlScripts -Parameters @{ Id = $first.id } { Complete-DlJob -Job (Get-DlJobRecord -Id $Id) -Status failed -Message 'boom' }
         (Start-It -Option $script:Ps2).id | Should -Not -Be $first.id
+    }
+}
+
+Describe 'A PS5 request and unfinished jobs' {
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Library = Join-Path $script:Root 'roms'
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
+        Mock -ModuleName DlScripts Start-DlDetachedProcess { 4242 }
+    }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'matches a PS5 request only against PS5 jobs, and returns that job instead of starting another' {
+        InModuleScope DlScripts -Parameters @{ Library = $script:Library } {
+            $raw = [pscustomobject]@{ Title = 'Kingdom Hearts II'; DownloadCmd = '/download1' }
+            $plan = [pscustomobject]@{ Folder = 'switch' }
+            $local = [pscustomobject]@{ Root = $Library; To = ''; Plan = $plan }
+            $console = [pscustomobject]@{ Root = 'PS5 switch'; To = 'ps5'; Plan = $plan }
+            $tg = New-RomOption -Source telegram -Title $raw.Title -Raw $raw
+            $ps5 = New-RomOption -Source ps5 -Title $raw.Title -Raw $raw
+            $localJob = New-DlJob -Tool 'rom' -Title $raw.Title -Destination (Join-Path $Library 'switch') -Unit bytes -State @{ kind = 'telegram'; command = '/download1' }
+            Find-RomOpenJob -Option $ps5 -Request $console | Should -BeNullOrEmpty
+            $consoleJob = New-DlJob -Tool 'rom' -Title $raw.Title -Destination 'PS5 switch' -Unit bytes -State @{ kind = 'ps5'; command = '/download1' }
+            (Start-RomOption -Option $ps5 -Request $console -Context @{}).id | Should -Be $consoleJob.id
+            (Find-RomOpenJob -Option $tg -Request $local).id | Should -Be $localJob.id
+            @(Get-DlJobList).Count | Should -Be 2
+        }
     }
 }

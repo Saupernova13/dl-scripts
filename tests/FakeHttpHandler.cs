@@ -21,6 +21,7 @@ namespace DlTest
         public string Range { get; set; }
         public string Body { get; set; }
         public string ContentType { get; set; }
+        public Dictionary<string, string> Headers { get; set; }
     }
 
     public sealed class FakeResponse
@@ -33,7 +34,10 @@ namespace DlTest
             Location = "";
             ContentDisposition = "";
             RetryAfterSeconds = -1;
+            Headers = new Dictionary<string, string>();
         }
+
+        public Dictionary<string, string> Headers { get; private set; }
 
         public int Status { get; set; }
         public byte[] Body { get; set; }
@@ -45,6 +49,8 @@ namespace DlTest
         public bool Fault { get; set; }
         // Never answer; the request ends only when its timeout cancels it.
         public bool Hang { get; set; }
+        // End the request the way an expired timeout does, without the wait.
+        public bool TimeOut { get; set; }
     }
 
     // A response body that can fail or stall once after FailAfter / StallAfter bytes, and that
@@ -200,6 +206,7 @@ namespace DlTest
         {
             TaskCompletionSource<HttpResponseMessage> source = new TaskCompletionSource<HttpResponseMessage>();
             if (canned.Fault) { source.SetException(new HttpRequestException("injected network failure")); }
+            else if (canned.TimeOut) { source.SetCanceled(); }
             else if (canned.Hang) { cancellationToken.Register(() => source.TrySetCanceled()); }
             else { source.SetResult(Canned(request, canned)); }
             return source.Task;
@@ -211,6 +218,11 @@ HttpRequestMessage request)
             RecordedRequest recorded = new RecordedRequest();
             recorded.Method = request.Method.Method;
             recorded.Uri = request.RequestUri.ToString();
+            recorded.Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, IEnumerable<string>> header in request.Headers)
+            {
+                recorded.Headers[header.Key] = string.Join(",", header.Value);
+            }
             if (request.Headers.Range != null) { recorded.Range = request.Headers.Range.ToString(); }
             if (request.Content != null)
             {
@@ -231,6 +243,7 @@ HttpRequestMessage request)
             }
             if (canned.ContentDisposition.Length > 0) { response.Content.Headers.TryAddWithoutValidation("Content-Disposition", canned.ContentDisposition); }
             if (canned.Location.Length > 0) { response.Headers.Location = new Uri(canned.Location, UriKind.RelativeOrAbsolute); }
+            foreach (KeyValuePair<string, string> header in canned.Headers) { response.Headers.TryAddWithoutValidation(header.Key, header.Value); }
             if (canned.RetryAfterSeconds >= 0)
             {
                 response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(canned.RetryAfterSeconds));

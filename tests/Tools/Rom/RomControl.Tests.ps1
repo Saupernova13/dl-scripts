@@ -150,52 +150,66 @@ Describe 'Invoke-DlRomControl' {
 }
 
 Describe 'Invoke-DlRomControl for a PS5 job' {
+    BeforeAll {
+        Register-DlPs5ToolsStub
+        function script:Set-Console {
+            param([object[]]$Torrent = @(@{ hashString = 'abc' }))
+            $script:Http.AddRoute('"method":"torrent-get"', (New-DlFakeResponse -Json @{ result = 'success'; arguments = @{ torrents = $Torrent } }))
+            $script:Http.AddRoute('.', (New-DlFakeResponse -Json @{ result = 'success'; arguments = @{} }))
+        }
+        function script:Get-Sent { $script:Http.GetRequests() | ForEach-Object { $_.Body | ConvertFrom-Json } | Where-Object { $_.method -ne 'session-get' } }
+    }
+    AfterAll { Unregister-DlPs5ToolsStub }
     BeforeEach {
         $script:Root = New-DlTestRoot
         InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true }
-        Mock -ModuleName DlScripts Write-DlLog { }
+        Set-DlModuleVariable -Name TRANSMISSION_SESSION_IDS -Value @{}
+        Set-DlModuleVariable -Name PS5_LAST_ADDRESS -Value ''
+        $script:Http = Use-DlFakeHttp
         Mock -ModuleName DlScripts Import-DlPs5Tools { }
-        Mock -ModuleName DlScripts Get-DlPs5Address { 'console' }
-        Mock -ModuleName DlScripts Get-TransmissionTorrent { [pscustomobject]@{ hashString = 'abc' } }
-        Mock -ModuleName DlScripts Stop-TransmissionTorrent { }
-        Mock -ModuleName DlScripts Remove-TransmissionTorrent { }
-        Mock -ModuleName DlScripts Stop-QBittorrentTorrent { }
-        Mock -ModuleName DlScripts Remove-QBittorrentTorrent { }
+        Mock -ModuleName DlScripts Get-PS5Config { @{ Hosts = @('console') } }
         $script:Ps5State = @{ kind = 'ps5'; ps5Hash = 'abc'; step = 'downloading'; items = @() }
     }
-    AfterEach { Remove-DlTestRoot -Root $script:Root }
+    AfterEach {
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'refuses while the job is <Step>' -TestCases @(@{ Step = 'installing' }, @{ Step = 'filing' }, @{ Step = 'cleaning up' }) {
+        Set-Console
         $script:Ps5State.step = $Step
         { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*being installed, filed or added to Steam*'
     }
 
     It 'refuses while the PS5 does not answer' {
-        Mock -ModuleName DlScripts Get-DlPs5Address { $null }
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Fault))
         { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Throw '*does not answer*'
     }
 
     It 'needs no console once the download is deleted' {
-        Mock -ModuleName DlScripts Get-DlPs5Address { $null }
         $script:Ps5State.ps5Hash = ''
         { Invoke-Control (New-RomControlJob $script:Ps5State) 'check' } | Should -Not -Throw
+        @($script:Http.GetRequests()).Count | Should -Be 0
     }
 
     It 'pause stops the torrent on the PS5 only' {
+        Set-Console
         Invoke-Control (New-RomControlJob $script:Ps5State) 'pause'
-        Should -Invoke -ModuleName DlScripts Stop-TransmissionTorrent -Times 1 -Exactly -ParameterFilter { $Hash -eq 'abc' }
-        Should -Invoke -ModuleName DlScripts Stop-QBittorrentTorrent -Times 0 -Exactly
+        @(Get-Sent).method | Should -Be @('torrent-stop')
+        @(Get-Sent)[0].arguments.ids | Should -Be 'abc'
+        @($script:Http.GetRequests() | Where-Object { $_.Uri -notlike 'http://console:9091/*' }).Count | Should -Be 0
     }
 
     It 'remove removes the torrent when it is still there' {
+        Set-Console
         Invoke-Control (New-RomControlJob $script:Ps5State) 'remove'
-        Should -Invoke -ModuleName DlScripts Remove-TransmissionTorrent -Times 1 -Exactly
-        Should -Invoke -ModuleName DlScripts Remove-QBittorrentTorrent -Times 0 -Exactly
+        @(Get-Sent).method | Should -Be @('torrent-get', 'torrent-remove')
+        @($script:Http.GetRequests() | Where-Object { $_.Uri -notlike 'http://console:9091/*' }).Count | Should -Be 0
     }
 
     It 'remove leaves the console alone when the torrent is gone' {
-        Mock -ModuleName DlScripts Get-TransmissionTorrent { $null }
+        Set-Console -Torrent @()
         Invoke-Control (New-RomControlJob $script:Ps5State) 'remove'
-        Should -Invoke -ModuleName DlScripts Remove-TransmissionTorrent -Times 0 -Exactly
+        @(Get-Sent).method | Should -Be @('torrent-get')
     }
 }
