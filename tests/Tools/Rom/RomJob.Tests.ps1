@@ -6,14 +6,16 @@ BeforeAll {
 }
 
 Describe 'Set-RomStep' {
-    It 'throws on a step that is not declared' {
-        Mock -ModuleName DlScripts Update-DlJobProgress { }
+    BeforeEach { $script:Root = New-DlTestRoot }
+    AfterEach { Remove-DlTestRoot -Root $script:Root }
+
+    It 'throws on a step that is not declared and leaves the job as it is' {
         InModuleScope DlScripts {
-            $job = [pscustomobject]@{ state = [pscustomobject]@{ step = 'downloading' } }
+            $job = New-DlJob -Tool 'rom' -Title 'G' -Destination 'd' -Unit bytes -State @{ step = 'downloading' }
             { Set-RomStep -Job $job -Step 'unpacking' } | Should -Throw "Unknown rom job step 'unpacking'."
             $job.state.step | Should -Be 'downloading'
+            (Get-DlJobRecord -Id $job.id).state.step | Should -Be 'downloading'
         }
-        Should -Invoke -ModuleName DlScripts Update-DlJobProgress -Times 0
     }
 }
 
@@ -34,15 +36,17 @@ Describe 'New-RomJobState' {
 Describe 'Reporters' {
     # Called from the test's own scope, where no variable of the maker exists.
     It 'reports a step on the job it was made for' {
-        Mock -ModuleName DlScripts Update-DlJobProgress { }
-        $job = [pscustomobject]@{ state = [pscustomobject]@{ step = 'downloading' } }
-        $report = InModuleScope DlScripts -Parameters @{ Job = $job } { New-RomStepReporter -Job $Job }
-        & $report 'filing'
-        $job.state.step | Should -Be 'filing'
-        Should -Invoke -ModuleName DlScripts Update-DlJobProgress -Times 1 -Exactly -ParameterFilter { $Message -eq 'filing' }
+        $root = New-DlTestRoot
+        try {
+            $job = InModuleScope DlScripts { New-DlJob -Tool 'rom' -Title 'G' -Destination 'd' -Unit bytes -State @{ step = 'downloading' } }
+            $report = InModuleScope DlScripts -Parameters @{ Job = $job } { New-RomStepReporter -Job $Job }
+            & $report 'filing'
+            $stored = InModuleScope DlScripts -Parameters @{ Id = $job.id } { Get-DlJobRecord -Id $Id }
+            $stored.state.step | Should -Be 'filing'
+            $stored.message | Should -Be 'filing'
+        } finally { Remove-DlTestRoot $root }
     }
 
-    # The real Update-DlJobProgress: a closure cannot invoke a Pester mock through a captured command.
     It 'reports progress on the job it was made for, offset by the earlier files' {
         $root = New-DlTestRoot
         try {
