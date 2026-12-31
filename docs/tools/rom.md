@@ -7,6 +7,7 @@ Steam. Code: `src/DlScripts/Tools/Rom/`; clients: `Clients/RetroGameTalk.ps1`, `
 ```
 dl rom "Game Name" [--platform NAME] [--region NAME] [--vita emu|console|any] [--source auto|rgt|telegram]
                    [--sort ORDER] [--list] [--pick N] [--dest PATH] [--no-extract] [--no-steam]
+dl rom "Game Name" --platform NAME --to ps5 [--list | --pick N]   # see "To the PS5" below
 dl telegram login --phone +27821234567      # sends the code
 dl telegram login --code 12345 [--password <2FA>]
 dl telegram status | logout
@@ -142,6 +143,50 @@ When a PS2 game finishes, the job records a line for the texture tool:
 
 The serial comes from PCSX2's `GameIndex.yaml` (`rom.ps2GameIndexPath`, else auto-detected); the parsed index is
 cached in `<data root>\cache\ps2-gamedb.json`.
+
+## To the PS5
+
+`dl rom "Game Name" --platform NAME --to ps5` makes a jailbroken PS5 download the bot's torrent itself, with the
+Transmission that runs on it, and then installs or files the game on the console. Only the small `.torrent` passes
+through this computer.
+
+**Needs:** the PS5 on and reachable, Transmission running on it (RPC on port 9091, no login), the PS5Tools
+PowerShell module 1.9.0 or newer with the console's address saved (`Set-PS5Config`), and the Telegram account.
+qBittorrent, a ROM library and Steam are not involved. The source is always the Telegram bot, so `--source rgt`,
+`--dest` and `--no-extract` are refused.
+
+`--list` and `--pick` work as usual. The default pick is the best match tagged `[FPKG]` or `[PKG]`, else the usual one.
+
+| `--platform` | Takes | Goes to |
+|---|---|---|
+| `ps4`, `ps5` | `.pkg` (installed); else `.ffpkg .exfat .ffpfs .ffpfsc` images | the home screen; images to `/data/homebrew` |
+| `ps3` | a game folder holding `PS3_GAME`; else `.iso` | `/data/homebrew/PPSA99303/rpcs3/games` |
+| `switch` | `.nsp .xci .nsz` (`.nsz` is unpacked to `.nsp` there) | `/data/prosperoeden/roms`, several files in a folder named after the title |
+| `ps2` | `.iso .chd .cso .zso` | `/data/PCSX2/games` |
+| `psp` | `.iso .cso .chd` | `/data/homebrew/PPSA99131/memstick/PSP/GAME` |
+| `gc`, `wii` | `.rvz .iso .gcm .wbfs .ciso .gcz .wia .wad` | `/data/porpoise/games` |
+
+The torrent is added paused to `/data/torrents` and checked before anything is downloaded. It is removed again, and
+the command fails with the reason, when:
+
+- the largest file is not one the table takes (an archive, or a PS4/PS5 game folder rather than an installer);
+- the console lacks the room: the whole torrent, plus the `.pkg` sizes again, plus 1.6 times the `.nsz` sizes;
+- a `.pkg` path cannot be renamed to the characters the installer takes (`A-Z a-z 0-9 . _ -`).
+
+A download the console already has is left exactly as it is, and the command says so.
+
+The job then runs these steps (`dl status <id>`); `dl resume <id>` carries on where it stopped:
+
+1. **downloading:** a console that does not answer is waited for, not counted as a stall, for up to
+   `telegramTorrentTimeoutSec`. A download with no new bytes for 10 minutes is stopped and started again, and fails as
+   `stalled` after `telegramStallTimeoutSec`.
+2. **verifying:** the console checks every byte; missing data is downloaded again (five rounds at most).
+3. **installing** or **filing:** nothing already on the console is overwritten.
+4. **cleaning up:** the torrent and its download are deleted from the console. This happens only after the install or
+   the move succeeded; a failed job keeps the download.
+
+`dl pause` stops the torrent on the console, `dl remove` deletes it with its data; installed and filed games stay.
+Both need the console to answer, and refuse while it installs, files or cleans up.
 
 ## Pause, resume and remove
 

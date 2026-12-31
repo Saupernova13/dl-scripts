@@ -1,4 +1,4 @@
-// A fake HttpMessageHandler for the tests. It serves canned responses from a queue and/or a byte
+// A fake HttpMessageHandler for the tests. It serves canned responses by route, from a queue and/or a byte
 // payload that honours Range, can fail or stall once part-way through a body, and records every
 // request. It never calls back into PowerShell: handler threads have no runspace.
 // Written in C# 5 so Windows PowerShell 5.1 can compile it.
@@ -8,6 +8,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,6 +21,7 @@ namespace DlTest
         public string Range { get; set; }
         public string Body { get; set; }
         public string ContentType { get; set; }
+        public Dictionary<string, string> Headers { get; set; }
     }
 
     public sealed class FakeResponse
@@ -32,7 +34,10 @@ namespace DlTest
             Location = "";
             ContentDisposition = "";
             RetryAfterSeconds = -1;
+            Headers = new Dictionary<string, string>();
         }
+
+        public Dictionary<string, string> Headers { get; private set; }
 
         public int Status { get; set; }
         public byte[] Body { get; set; }
@@ -44,6 +49,8 @@ namespace DlTest
         public bool Fault { get; set; }
         // Never answer; the request ends only when its timeout cancels it.
         public bool Hang { get; set; }
+        // End the request the way an expired timeout does, without the wait.
+        public bool TimeOut { get; set; }
     }
 
     // A response body that can fail or stall once after FailAfter / StallAfter bytes, and that
@@ -119,8 +126,15 @@ namespace DlTest
         public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
     }
 
+    public sealed class FakeRoute
+    {
+        public string Pattern;
+        public readonly Queue<FakeResponse> Responses = new Queue<FakeResponse>();
+    }
+
     public sealed class FakeHandler : HttpMessageHandler
     {
+        private readonly List<FakeRoute> routes = new List<FakeRoute>();
         private readonly Queue<FakeResponse> queue = new Queue<FakeResponse>();
         private readonly List<RecordedRequest> requests = new List<RecordedRequest>();
         private readonly object gate = new object();
@@ -148,6 +162,22 @@ namespace DlTest
             lock (gate) { queue.Enqueue(response); }
         }
 
+        // The pattern is matched against "METHOD absolute-URI\nbody"; the route's last response is reused.
+        public void AddRoute(string pattern, FakeResponse response)
+        {
+            lock (gate)
+            {
+                FakeRoute route = routes.Find(r => r.Pattern == pattern);
+                if (route == null)
+                {
+                    route = new FakeRoute();
+                    route.Pattern = pattern;
+                    routes.Add(route);
+                }
+                route.Responses.Enqueue(response);
+            }
+        }
+
         public RecordedRequest[] GetRequests()
         {
             lock (gate) { return requests.ToArray(); }
@@ -157,7 +187,15 @@ namespace DlTest
         {
             lock (gate)
             {
-                requests.Add(Record(request));
+                RecordedRequest recorded = Record(request);
+                requests.Add(recorded);
+                string text = recorded.Method + " " + request.RequestUri.AbsoluteUri + "\n" + (recorded.Body ?? "");
+                FakeRoute route = routes.Find(r => Regex.IsMatch(text, r.Pattern));
+                if (route != null)
+                {
+                    FakeResponse next = route.Responses.Count > 1 ? route.Responses.Dequeue() : route.Responses.Peek();
+                    return Answer(request, next, cancellationToken);
+                }
                 if (queue.Count > 0) { return Answer(request, queue.Dequeue(), cancellationToken); }
                 if (Payload != null) { return Task.FromResult(FromPayload(request)); }
             }
@@ -168,6 +206,7 @@ namespace DlTest
         {
             TaskCompletionSource<HttpResponseMessage> source = new TaskCompletionSource<HttpResponseMessage>();
             if (canned.Fault) { source.SetException(new HttpRequestException("injected network failure")); }
+            else if (canned.TimeOut) { source.SetCanceled(); }
             else if (canned.Hang) { cancellationToken.Register(() => source.TrySetCanceled()); }
             else { source.SetResult(Canned(request, canned)); }
             return source.Task;
@@ -179,6 +218,11 @@ HttpRequestMessage request)
             RecordedRequest recorded = new RecordedRequest();
             recorded.Method = request.Method.Method;
             recorded.Uri = request.RequestUri.ToString();
+            recorded.Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, IEnumerable<string>> header in request.Headers)
+            {
+                recorded.Headers[header.Key] = string.Join(",", header.Value);
+            }
             if (request.Headers.Range != null) { recorded.Range = request.Headers.Range.ToString(); }
             if (request.Content != null)
             {
@@ -199,6 +243,7 @@ HttpRequestMessage request)
             }
             if (canned.ContentDisposition.Length > 0) { response.Content.Headers.TryAddWithoutValidation("Content-Disposition", canned.ContentDisposition); }
             if (canned.Location.Length > 0) { response.Headers.Location = new Uri(canned.Location, UriKind.RelativeOrAbsolute); }
+            foreach (KeyValuePair<string, string> header in canned.Headers) { response.Headers.TryAddWithoutValidation(header.Key, header.Value); }
             if (canned.RetryAfterSeconds >= 0)
             {
                 response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(canned.RetryAfterSeconds));

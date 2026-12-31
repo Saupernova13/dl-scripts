@@ -39,7 +39,8 @@ function New-RomRequest {
         [string]$Sort,
         [string]$Dest,
         [switch]$NoExtract,
-        [switch]$NoSteam
+        [switch]$NoSteam,
+        [string]$To
     )
 
     $config = Get-DlConfig -Section 'rom'
@@ -47,17 +48,39 @@ function New-RomRequest {
     $vitaBuild = Resolve-VitaBuild -Build $(if ($Vita) { $Vita } else { [string]$config.vitaBuild })
     # --vita without --platform means the Vita catalogue.
     if (-not $platformName -and $Vita) { $platformName = $script:VITA_SLUG }
+    if ($To) {
+        Assert-RomPs5Request -Platform $platformName -Source $Source -Dest $Dest -NoExtract:$NoExtract
+    }
+    # --to names where it goes; only the bots' torrents can go there.
+    $asked = if ($To) { $script:ROM_SOURCE_TELEGRAM } else { $Source }
     $slug = Get-RomPlatformSlug -Platform $platformName
-    $plan = Resolve-RomSourcePlan -Source $Source -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
+    $plan = Resolve-RomSourcePlan -Source $asked -Platform $platformName -Overrides $config.telegramBots -FallbackEnabled ([bool]$config.telegramFallback)
     if ($plan.Error) { throw (New-DlUsageError -Message $plan.Error) }
     if ($plan.Primary -eq $script:ROM_SOURCE_TELEGRAM -and $plan.TgKey -eq 'vita' -and $vitaBuild -eq $script:VITA_BUILD_EMU -and $Vita) {
         Write-DlLog -Level WARN -Message '--vita emu: the Telegram bot only serves NoNpDrm (console) builds; taking that anyway.'
     }
+    $root = if ($To) { Get-RomPs5Destination -Platform $plan.Folder } else { Get-RomRoot -Override $Dest }
     return [pscustomobject]@{
         Query = $Query; Platform = $platformName; Slug = $slug; Region = $Region; VitaBuild = $vitaBuild; Source = $Source; Sort = $Sort
-        Plan = $plan; Root = (Get-RomRoot -Override $Dest); MaxResults = [int]$config.maxResults
-        NoExtract = [bool]$NoExtract; NoSteam = [bool]$NoSteam
+        Plan = $plan; Root = $root; MaxResults = [int]$config.maxResults
+        NoExtract = [bool]$NoExtract; NoSteam = [bool]$NoSteam; To = $To
     }
+}
+
+function Assert-RomPs5Request {
+    # --to ps5 takes a console with a PS5 rule, from its Telegram bot, and files by those rules only.
+    [CmdletBinding()]
+    param([string]$Platform, [string]$Source, [string]$Dest, [switch]$NoExtract)
+
+    $console = Get-RomConsole -Platform $Platform
+    $folder = if ($console -and $console.Bot) { [string]$console.Folder } else { '' }
+    $usable = "--platform $($script:ROM_PS5_RULES.Keys -join ', ')"
+    $problem = if (-not $Platform) { "--to ps5 needs $usable." }
+    elseif (-not $folder -or -not $script:ROM_PS5_RULES.Contains($folder)) { "--to ps5 cannot take '$Platform'; use $usable." }
+    elseif ($Source -eq $script:ROM_SOURCE_RGT) { '--to ps5 downloads from the Telegram bots only: leave --source out.' }
+    elseif ($Dest) { '--to ps5 files by its own folders: leave --dest out.' }
+    elseif ($NoExtract) { '--to ps5 cannot take --no-extract.' }
+    if ($problem) { throw (New-DlUsageError -Message $problem) }
 }
 
 function Get-RomListResult {
@@ -77,6 +100,7 @@ function Get-RomListResult {
     if ($Request.Platform) { $flags += " --platform $($Request.Platform)" }
     if ($Request.Region) { $flags += " --region $($Request.Region)" }
     if ($Request.Source -and $Request.Source -ne 'auto') { $flags += " --source $($Request.Source)" }
+    if ($Request.To) { $flags += " --to $($Request.To)" }
     $message = "$($items.Count) option(s) from $($Found.Name). Download one with: dl rom ""$($Request.Query)""$flags --pick <n>"
     return (New-DlResult -Tool 'rom' -Status listed -Title $Request.Query -Message $message -Data @{ items = $items; source = $Found.Name; destination = $Request.Root })
 }
@@ -100,7 +124,8 @@ function Invoke-DlRom {
     runs as a job: check it with dl status <id>, resume it with dl resume <id>; the same command again while its job is unfinished returns
     that job. --list shows the numbered
     options of the first source that has any and downloads nothing; --pick <n> takes one. A game already
-    installed is reported as up to date.
+    installed is reported as up to date. With --to ps5 a jailbroken PS5 downloads the Telegram bot's torrent itself,
+    installs or files the game and deletes the download; nothing but the .torrent passes through this computer.
     .PARAMETER Query
     The game's title.
     .PARAMETER Platform
@@ -123,6 +148,8 @@ function Invoke-DlRom {
     Keep the downloaded archive; do not unpack or install it.
     .PARAMETER NoSteam
     Skip the Steam step this run.
+    .PARAMETER To
+    ps5: the PS5 downloads and installs it. Needs --platform (ps4, ps5, ps3, switch, ps2, psp, gc or wii) and the PS5Tools module.
     #>
     [CmdletBinding()]
     param(
@@ -139,11 +166,12 @@ function Invoke-DlRom {
         [int]$Pick,
         [string]$Dest,
         [switch]$NoExtract,
-        [switch]$NoSteam
+        [switch]$NoSteam,
+        [ValidateSet('ps5')][string]$To
     )
 
     $text = $Query.Trim()
-    $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam
+    $request = New-RomRequest -Query $text -Platform $Platform -Region $Region -Vita $Vita -Source $Source -Sort $Sort -Dest $Dest -NoExtract:$NoExtract -NoSteam:$NoSteam -To $To
     $picked = $PSBoundParameters.ContainsKey('Pick')
     $lastError = ''
     # Not $source: that is the --source parameter.
@@ -166,7 +194,7 @@ function Invoke-DlRom {
             }
             if (-not $option) { $option = @($found.Options)[0] }
         }
-        $present = Find-RomInstalled -Folder (Join-Path $request.Root (Get-RomOptionFolder -Option $option -Request $request)) -Title $option.title
+        $present = & (Get-RomSource -Name $option.source).Installed $option $request
         if ($present) {
             return (New-DlResult -Tool 'rom' -Status upToDate -Title $option.title -Message "$($option.title) is already installed: $present" -Data @{ paths = @($present) })
         }

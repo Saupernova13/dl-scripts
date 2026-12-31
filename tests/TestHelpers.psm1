@@ -102,6 +102,37 @@ function New-DlFakeHandler {
     return $handler
 }
 
+function Use-DlFakeHttp {
+    <#
+    .SYNOPSIS
+    Puts a fake handler behind both of the module's shared HTTP sessions and returns it. Undo with Reset-DlFakeHttp.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $handler = New-DlFakeHandler
+    & (Get-Module -Name DlScripts) {
+        param($Fake)
+        $script:DL_HTTP_CACHE['Default'] = New-DlHttpSession -Handler $Fake
+        $script:DL_HTTP_CACHE['NoRedirect'] = New-DlHttpSession -Handler $Fake -NoRedirect
+    } $handler
+    return $handler
+}
+
+function Reset-DlFakeHttp {
+    <#
+    .SYNOPSIS
+    Drops the fake sessions, so the next request creates real ones again.
+    #>
+    [CmdletBinding()]
+    param()
+
+    & (Get-Module -Name DlScripts) {
+        $script:DL_HTTP_CACHE['Default'] = $null
+        $script:DL_HTTP_CACHE['NoRedirect'] = $null
+    }
+}
+
 function New-DlFakeResponse {
     <#
     .SYNOPSIS
@@ -111,18 +142,25 @@ function New-DlFakeResponse {
     param(
         [int]$Status = 200,
         [string]$Text = '',
+        $Json,
         [byte[]]$Bytes,
         [string]$ContentType = '',
         [string]$Location = '',
         [string]$ContentDisposition = '',
         [double]$RetryAfterSeconds = -1,
+        [hashtable]$Headers = @{},
         [switch]$Fault,
-        [switch]$Hang
+        [switch]$Hang,
+        [switch]$TimeOut
     )
 
     Initialize-DlFakeHttp
     $response = New-Object DlTest.FakeResponse
     $response.Status = $Status
+    if ($PSBoundParameters.ContainsKey('Json')) {
+        $Text = ConvertTo-Json -InputObject $Json -Depth 10 -Compress
+        if (-not $ContentType) { $ContentType = 'application/json' }
+    }
     $body = [System.Text.Encoding]::UTF8.GetBytes($Text)
     if ($Bytes) {
         $body = $Bytes
@@ -134,6 +172,8 @@ function New-DlFakeResponse {
     $response.RetryAfterSeconds = $RetryAfterSeconds
     $response.Fault = [bool]$Fault
     $response.Hang = [bool]$Hang
+    $response.TimeOut = [bool]$TimeOut
+    foreach ($name in $Headers.Keys) { $response.Headers[$name] = [string]$Headers[$name] }
     return $response
 }
 
@@ -238,6 +278,101 @@ function Get-DlModuleVariable {
     return (& (Get-Module -Name DlScripts) { param($VariableName) Get-Variable -Name $VariableName -Scope Script -ValueOnly } $Name)
 }
 
-Export-ModuleMember -Function Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
+function Get-DlFakeTgAnswer {
+    <#
+    .SYNOPSIS
+    What the Telegram server answers one call, for a mock of Invoke-TgRpc: the bot replies with -Reply, or with -File as a .torrent.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Query, [string]$Reply = '', [byte[]]$File)
+
+    switch ($Query._) {
+        'contacts.resolveUsername' {
+            return @{ peer = @{ _ = 'peerUser'; user_id = [long]5 }; users = @(@{ id = [long]5; access_hash = [long]6 }); chats = @() }
+        }
+        'messages.sendMessage' { return @{ _ = 'updateShortSentMessage'; id = 10 } }
+        'upload.getFile' { return @{ _ = 'upload.file'; bytes = $File } }
+        'messages.getHistory' {
+            # A limit of 1 is the look for the newest message before a send: the chat is empty then.
+            if ($Query.limit -eq 1) { return @{ _ = 'messages.messages'; messages = @() } }
+            $media = $null
+            if ($File) {
+                $media = @{ _ = 'messageMediaDocument'; document = @{
+                        _ = 'document'; id = [long]1; access_hash = [long]2; file_reference = [byte[]](1); dc_id = 0; size = [long]$File.Length
+                        mime_type = 'application/x-bittorrent'; attributes = @(@{ _ = 'documentAttributeFilename'; file_name = 'game.torrent' })
+                    }
+                }
+            }
+            $message = @{ _ = 'message'; id = 11; date = 0; out = $false; message = $Reply; entities = @(); media = $media; reply_markup = $null }
+            return @{ _ = 'messages.messages'; messages = @($message) }
+        }
+    }
+    throw "The fake Telegram server does not know $($Query._)."
+}
+
+function Register-DlPs5ToolsStub {
+    <#
+    .SYNOPSIS
+    Defines the PS5Tools commands the module calls, so tests can mock them. That module is not loaded in tests.
+    #>
+    [CmdletBinding()]
+    param()
+
+    Set-Item -Path function:global:Get-PS5Config -Value { [CmdletBinding()] param() throw 'Get-PS5Config was not mocked' }
+    Set-Item -Path function:global:Install-PS5Pkg -Value { [CmdletBinding()] param([string[]]$Remote, $Name, [switch]$Force, $ComputerName) throw 'Install-PS5Pkg was not mocked' }
+    Set-Item -Path function:global:Move-PS5Item -Value { [CmdletBinding()] param($Remote, $To, $ComputerName) throw 'Move-PS5Item was not mocked' }
+    Set-Item -Path function:global:Expand-PS5Nsz -Value { [CmdletBinding()] param($Remote, $To, [switch]$Force, $ComputerName) throw 'Expand-PS5Nsz was not mocked' }
+    Set-Item -Path function:global:Get-PS5Item -Value { [CmdletBinding()] param($Remote, $ComputerName) throw 'Get-PS5Item was not mocked' }
+    Set-Item -Path function:global:New-PS5Directory -Value { [CmdletBinding()] param($Remote, $ComputerName) throw 'New-PS5Directory was not mocked' }
+}
+
+function Unregister-DlPs5ToolsStub {
+    <#
+    .SYNOPSIS
+    Removes the stubs of Register-DlPs5ToolsStub.
+    #>
+    [CmdletBinding()]
+    param()
+
+    Remove-Item -Path function:Get-PS5Config, function:Install-PS5Pkg, function:Move-PS5Item, function:Expand-PS5Nsz,
+        function:Get-PS5Item, function:New-PS5Directory -ErrorAction SilentlyContinue
+}
+
+function Get-DlTestMockViolation {
+    <#
+    .SYNOPSIS
+    One object for each Mock in the test files of a function this module defines and EdgeFunctions.psd1 does not list.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Path)
+
+    $edges = (Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'EdgeFunctions.psd1')).Functions
+    $own = @(Get-ChildItem -LiteralPath (Join-Path $script:REPO_ROOT 'src') -Filter '*.ps1' -Recurse -File |
+            Select-String -Pattern '^function\s+([\w-]+)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+    foreach ($file in (Resolve-Path -Path $Path)) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.ProviderPath, [ref]$null, [ref]$null)
+        $mocks = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Mock' }, $true)
+        foreach ($mock in $mocks) {
+            $command = ''
+            $elements = @($mock.CommandElements)
+            for ($index = 1; $index -lt $elements.Count; $index++) {
+                $element = $elements[$index]
+                if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    if ('CommandName'.StartsWith($element.ParameterName, 'OrdinalIgnoreCase')) { $command = $elements[$index + 1].SafeGetValue(); break }
+                    # -ModuleName and -ParameterFilter take a value; -Verifiable does not.
+                    if (-not $element.Argument -and 'Verifiable' -notlike "$($element.ParameterName)*") { $index++ }
+                    continue
+                }
+                if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $command = $element.Value; break }
+            }
+            if ($own -contains $command -and $edges -notcontains $command) {
+                [pscustomobject]@{ File = $file.ProviderPath; Line = $mock.Extent.StartLineNumber; Command = $command }
+            }
+        }
+    }
+}
+
+Export-ModuleMember -Function Use-DlFakeHttp, Reset-DlFakeHttp, Register-DlPs5ToolsStub, Unregister-DlPs5ToolsStub,
+    Get-DlTestMockViolation, Get-DlFakeTgAnswer, Import-DlModuleForTest, New-DlTestRoot, Remove-DlTestRoot, Get-DlFixture,
     New-DlFakeHandler, New-DlFakeResponse, New-DlTestBytes, Invoke-DlCliCaptured, Publish-DlModuleFunction,
     Set-DlModuleVariable, Get-DlModuleVariable, New-DlTestZip

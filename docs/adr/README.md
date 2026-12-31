@@ -18,3 +18,4 @@ Records are never edited after they are accepted; a later record supersedes an e
 | [0011](0011-tests-and-lint.md) | One test runner, shared helpers, PSScriptAnalyzer |
 | [0012](0012-list-then-pick.md) | No prompts: `--list` shows candidates, `--pick` chooses one |
 | [0013](0013-pause-and-remove.md) | Pause and remove stop the worker process; `paused` is stored |
+| [0014](0014-roms-to-the-ps5.md) | `dl rom --to ps5`: the console downloads itself |

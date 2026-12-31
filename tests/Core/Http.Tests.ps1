@@ -142,6 +142,23 @@ Describe 'Invoke-DlHttp' {
     }
 }
 
+Describe 'the fake server routes' {
+    AfterEach { Reset-DlFakeHttp }
+
+    It 'matches the body, reuses the last response and falls back to the queue' {
+        $handler = Use-DlFakeHttp
+        $handler.AddRoute('^POST http://x/rpc\n.*"method":"a"', (New-DlFakeResponse -Json @{ n = 1 }))
+        $handler.AddRoute('^POST http://x/rpc\n.*"method":"a"', (New-DlFakeResponse -Json @{ n = 2 }))
+        $handler.Enqueue((New-DlFakeResponse -Json @{ n = 9 }))
+        $got = InModuleScope DlScripts {
+            foreach ($method in 'a', 'a', 'a', 'b') {
+                (Invoke-DlHttp -Uri 'http://x/rpc' -Method POST -Body "{`"method`":`"$method`"}" -ContentType 'application/json' -As Json -Session (Get-DlHttpSession)).n
+            }
+        }
+        $got | Should -Be @(1, 2, 2, 9)
+    }
+}
+
 Describe 'Resolve-DlRedirect' {
     BeforeEach { $script:Handler = New-DlFakeHandler }
 

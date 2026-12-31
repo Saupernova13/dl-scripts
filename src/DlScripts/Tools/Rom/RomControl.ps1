@@ -16,6 +16,16 @@ function Get-RomOwnedHash {
     return ''
 }
 
+function Assert-RomStepStoppable {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job)
+
+    $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
+    if ($running -and $script:ROM_UNSTOPPABLE_STEPS -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
+        throw 'The game is being installed, filed or added to Steam. Wait a few minutes, then try again.'
+    }
+}
+
 function Assert-RomCanStop {
     # Throws when stopping the job now would do harm: killing the filing step can leave half a game in the
     # library, killing the Steam step can leave Steam closed or the Deck stuck in desktop mode, and an owned
@@ -23,10 +33,7 @@ function Assert-RomCanStop {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
-    $running = @('pending', 'running') -contains (Get-DlJobEffectiveStatus -Job $Job)
-    if ($running -and $script:ROM_UNSTOPPABLE_STEPS -contains (Get-DlJobStateValue -Job $Job -Name 'step' -Default '')) {
-        throw 'The ROM is downloaded and is being put in place or added to Steam. Wait a minute, then try again.'
-    }
+    Assert-RomStepStoppable -Job $Job
     if (Get-RomOwnedHash -Job $Job) {
         $baseUrl = Get-DlQBittorrentUrl
         if (-not (Test-QBittorrentRunning -BaseUrl $baseUrl)) {
@@ -54,6 +61,36 @@ function Remove-RomJobFile {
     Remove-Item -LiteralPath (Get-RomWorkDir -Job $Job) -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Invoke-RomPs5Control {
+    # dl pause and dl remove for a PS5 job: only its torrent on the console, never qBittorrent or a folder here.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
+
+    $link = New-RomPs5Link -Hash ([string](Get-DlJobStateValue -Job $Job -Name 'ps5Hash' -Default ''))
+    if ($Action -eq 'check') { Assert-RomStepStoppable -Job $Job }
+    if (-not $link.Hash) { return }
+    Import-DlPs5Tools
+    Connect-RomPs5 -Link $link
+    if ($Action -eq 'pause') { Stop-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash }
+    if ($Action -eq 'remove' -and (Get-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash)) {
+        Remove-TransmissionTorrent -BaseUrl $link.Url -Hash $link.Hash
+    }
+}
+
+function Invoke-RomLibraryControl {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Job, [Parameter(Mandatory)][string]$Action)
+
+    switch ($Action) {
+        'check' { Assert-RomCanStop -Job $Job }
+        'pause' {
+            $hash = Get-RomOwnedHash -Job $Job
+            if ($hash) { Stop-QBittorrentTorrent -BaseUrl (Get-DlQBittorrentUrl) -Hash $hash }
+        }
+        'remove' { Remove-RomJobFile -Job $Job }
+    }
+}
+
 function Invoke-DlRomControl {
     <#
     .SYNOPSIS
@@ -65,12 +102,8 @@ function Invoke-DlRomControl {
         [Parameter(Mandatory)][ValidateSet('check', 'pause', 'remove')][string]$Action
     )
 
-    switch ($Action) {
-        'check' { Assert-RomCanStop -Job $Job }
-        'pause' {
-            $hash = Get-RomOwnedHash -Job $Job
-            if ($hash) { Stop-QBittorrentTorrent -BaseUrl (Get-DlQBittorrentUrl) -Hash $hash }
-        }
-        'remove' { Remove-RomJobFile -Job $Job }
-    }
+    $kind = Get-RomJobKind -Job $Job
+    # A job without a kind is a library one.
+    if (-not $kind) { $kind = $script:ROM_JOB_KINDS['web'] }
+    & $kind.Control $Job $Action
 }

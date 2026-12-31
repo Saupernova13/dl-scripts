@@ -17,7 +17,9 @@ BeforeAll {
 
     function Start-It {
         InModuleScope DlScripts -Parameters @{ R = $script:Result; Q = $script:Request; P = $script:Plan } {
-            param($R, $Q, $P) Start-RomTelegramJob -Result $R -Context @{ Peer = 1; Family = 'f'; Plan = $P } -Request $Q
+            param($R, $Q, $P)
+            $Q | Add-Member -NotePropertyName Plan -NotePropertyValue $P -Force
+            & (Get-RomSource -Name telegram).Start ([pscustomobject]@{ Raw = $R }) $Q @{ Peer = 1; Family = 'f' }
         }
     }
 }
@@ -50,8 +52,8 @@ Describe 'dl rom' {
         @{ Slug = 'wii-iso'; Want = @('rgt', 'wiiarchive', 'telegram') }
     ) {
         InModuleScope DlScripts -Parameters @{ Slug = $Slug; Want = $Want } {
-            @($script:ROM_SOURCES.Name) | Should -Be @('rgt', 'ps2torrent', 'wiiarchive', 'telegram')
-            $request = [pscustomobject]@{ Source = 'auto'; Slug = $Slug; Plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true } }
+            @($script:ROM_SOURCES.Name) | Should -Be @('rgt', 'ps2torrent', 'wiiarchive', 'telegram', 'ps5')
+            $request = [pscustomobject]@{ Source = 'auto'; Slug = $Slug; To = ''; Plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true } }
             @(Get-RomSourcesFor -Request $request).Name | Should -Be $Want
         }
     }
@@ -123,6 +125,63 @@ Describe 'dl rom' {
 
     It 'refuses --source telegram without a platform as a usage error' {
         { InModuleScope DlScripts { Invoke-DlRom -Query 'x' -Source telegram } } | Should -Throw
+    }
+}
+
+Describe 'dl rom --to ps5' {
+
+    BeforeEach {
+        InModuleScope DlScripts { Clear-DlConfigCache; Set-DlLogOption -Quiet:$true; Set-TgDataDir }
+    }
+
+    It 'refuses <Name> as a usage error' -TestCases @(
+        @{ Name = 'no platform'; Extra = @{}; Says = '*needs --platform*' }
+        @{ Name = 'a platform without a PS5 rule'; Extra = @{ Platform = 'n64' }; Says = '*cannot take*ps4, ps5*' }
+        @{ Name = 'The Repo'; Extra = @{ Platform = 'ps2'; Source = 'rgt' }; Says = '*--source*' }
+        @{ Name = '--dest'; Extra = @{ Platform = 'ps2'; Dest = 'x' }; Says = '*--dest*' }
+        @{ Name = '--no-extract'; Extra = @{ Platform = 'ps2'; NoExtract = $true }; Says = '*--no-extract*' }
+    ) {
+        { InModuleScope DlScripts -Parameters @{ Extra = $Extra } { Invoke-DlRom -Query 'x' -To ps5 @Extra } } | Should -Throw $Says
+    }
+
+    It 'asks the bot, without a ROM library, and lists with the flags to pick by' {
+        InModuleScope DlScripts {
+            Set-DlCredential -Name telegram -UserName '123' -Secret (ConvertTo-SecureString 'hash' -AsPlainText -Force)
+            (Get-TgSession).userId = 7
+            Save-TgSession
+        }
+        Mock -ModuleName DlScripts Get-TgConnection { @{} }
+        Mock -ModuleName DlScripts Wait-DlDelay { }
+        Mock -ModuleName DlScripts Invoke-TgRpc {
+            Get-DlFakeTgAnswer -Query $Query -Reply "Found torrents: 2`n`nGame [1 GB]`n/download1 /cover1`n`nGame [FPKG] [1 GB]`n/download2 /cover2"
+        }
+        $result = InModuleScope DlScripts { Invoke-DlRom -Query 'game' -Platform ps4 -To ps5 -List }
+        $result.status | Should -Be 'listed'
+        $result.destination | Should -Be 'PS5 home screen'
+        $result.message | Should -BeLike '*--platform ps4 --to ps5 --pick <n>*'
+        $result.source | Should -Be 'ps5'
+        $result.items[0].source | Should -Be 'ps5'
+        $result.items[1].picked | Should -BeTrue
+        $result.items[0].picked | Should -BeFalse
+        Test-Path -LiteralPath $global:RomLib -PathType Container | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $global:RomLib -Filter 'ps4').Count | Should -Be 0
+    }
+
+    It 'makes no folder of a PS5 job but keeps its .torrent' {
+        $targets = InModuleScope DlScripts {
+            Write-DlTextFile -Path (Get-DlConfigPath) -Content (@{ destinations = @{ rom = $global:RomLib } } | ConvertTo-Json)
+            Clear-DlConfigCache
+            $dir = Join-Path (Join-Path (Get-DlDataRoot) 'telegram') 'torrents'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $file = Join-Path $dir 'ps5.torrent'
+            Set-Content -LiteralPath $file -Value 'd4:infoe'
+            $job = New-DlJob -Tool 'rom' -Title 'P' -Destination 'PS5 home screen' -Unit bytes -State @{ kind = 'ps5'; torrentFile = $file }
+            $job.status = 'failed'; Save-DlJob -Job $job
+            @(Get-RomCleanTarget | ForEach-Object { $_.Path })
+            Remove-Item -LiteralPath (Get-DlConfigPath)
+            Clear-DlConfigCache
+        }
+        ($targets | Where-Object { $_ -like '*ps5.torrent' }).Count | Should -Be 0
     }
 }
 
