@@ -4,21 +4,27 @@ BeforeAll {
 }
 
 Describe 'Get-DriveRegistryPath' {
-    BeforeEach { Mock -ModuleName DlScripts Write-DlLog { } }
+    BeforeAll {
+        function script:Get-Path {
+            param([string]$Media = 'tv', [string]$BaseUrl = 'http://r')
+            InModuleScope DlScripts -Parameters @{ Media = $Media; BaseUrl = $BaseUrl } { Get-DriveRegistryPath -BaseUrl $BaseUrl -Media $Media }
+        }
+    }
+    BeforeEach {
+        $script:Root = New-DlTestRoot
+        $script:Log = Join-Path $script:Root 'dl.log'
+        InModuleScope DlScripts -Parameters @{ Path = $script:Log } { Set-DlLogOption -FilePath $Path }
+        $script:Http = Use-DlFakeHttp
+    }
+    AfterEach {
+        InModuleScope DlScripts { Set-DlLogOption -FilePath '' }
+        Reset-DlFakeHttp
+        Remove-DlTestRoot -Root $script:Root
+    }
 
     It 'returns the absolute path of the registry pick' {
-        $captured = @{}
-        Mock -ModuleName DlScripts Invoke-DlHttp {
-            $captured.Uri = $Uri
-            $captured.TimeoutSec = $TimeoutSec
-            $captured.MaxAttempts = $MaxAttempts
-            '{"pick":{"letter":"G","absPath":"G:\\Media\\TV","freeGB":500}}' | ConvertFrom-Json
-        }
-        $path = InModuleScope DlScripts { Get-DriveRegistryPath -BaseUrl 'http://127.0.0.1:9600/' -Media 'anime_series' }
-        $path | Should -Be 'G:\Media\TV'
-        $captured.Uri | Should -Be 'http://127.0.0.1:9600/resolve?media=anime_series'
-        $captured.TimeoutSec | Should -Be 3
-        $captured.MaxAttempts | Should -Be 1
+        $script:Http.AddRoute('^GET http://127\.0\.0\.1:9600/resolve\?media=anime_series\n', (New-DlFakeResponse -Text '{"pick":{"letter":"G","absPath":"G:\\Media\\TV","freeGB":500}}'))
+        Get-Path -BaseUrl 'http://127.0.0.1:9600/' -Media 'anime_series' | Should -Be 'G:\Media\TV'
     }
 
     It 'returns $null when the registry has no pick for the media' -TestCases @(
@@ -26,31 +32,31 @@ Describe 'Get-DriveRegistryPath' {
         @{ Json = '{"drives":[]}' }
         @{ Json = '{}' }
     ) {
-        Mock -ModuleName DlScripts Invoke-DlHttp { $Json | ConvertFrom-Json }
-        (InModuleScope DlScripts { Get-DriveRegistryPath -BaseUrl 'http://r' -Media 'tv' }) | Should -BeNullOrEmpty
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Text $Json))
+        Get-Path | Should -BeNullOrEmpty
     }
 
-    It 'returns $null and logs at DEBUG when the registry is not reachable' -TestCases @(
-        @{ Kind = 'refused' }
-        @{ Kind = 'timeout' }
+    It 'returns $null after one short try and logs at DEBUG when the registry is not reachable' -TestCases @(
+        @{ Kind = 'Fault'; Why = 'injected network failure' }
+        @{ Kind = 'TimeOut'; Why = 'timed out after 3 s' }
     ) {
-        $failure = if ($Kind -eq 'refused') { New-Object System.Net.Http.HttpRequestException('connection refused') } else { New-Object System.TimeoutException('timed out') }
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw $failure }
-        (InModuleScope DlScripts { Get-DriveRegistryPath -BaseUrl 'http://r' -Media 'tv' }) | Should -BeNullOrEmpty
-        Should -Invoke -ModuleName DlScripts Write-DlLog -ParameterFilter { $Level -eq 'DEBUG' -and $Message -like '*not reachable*' } -Times 1 -Exactly
+        $answer = @{ $Kind = $true }
+        $script:Http.AddRoute('.', (New-DlFakeResponse @answer))
+        Get-Path | Should -BeNullOrEmpty
+        @($script:Http.GetRequests()).Count | Should -Be 1
+        Get-Content -LiteralPath $script:Log -Raw | Should -BeLike "*``[DEBUG``] Drive registry is not reachable*$Why*"
     }
 
     It 'throws on an HTTP error status' {
-        $failure = New-Object System.Net.Http.HttpRequestException('GET http://r/resolve returned 500 Internal Server Error')
-        $failure.Data['StatusCode'] = 500
-        Mock -ModuleName DlScripts Invoke-DlHttp { throw $failure }
-        { InModuleScope DlScripts { Get-DriveRegistryPath -BaseUrl 'http://r' -Media 'tv' } } | Should -Throw '*returned 500*'
+        $script:Http.AddRoute('.', (New-DlFakeResponse -Status 500 -Text 'x'))
+        { Get-Path } | Should -Throw '*returned 500*'
     }
 
     It 'escapes the media type in the query' {
-        $captured = @{}
-        Mock -ModuleName DlScripts Invoke-DlHttp { $captured.Uri = $Uri; '{}' | ConvertFrom-Json }
-        InModuleScope DlScripts { Get-DriveRegistryPath -BaseUrl 'http://r' -Media 'a b&c' } | Out-Null
-        $captured.Uri | Should -Be 'http://r/resolve?media=a%20b%26c'
+        # The route matches the URI as sent; the recorded one is shown unescaped.
+        $sent = [regex]::Escape('GET http://r/resolve?media=a%20b%26c') + '\n'
+        $script:Http.AddRoute($sent, (New-DlFakeResponse -Text '{}'))
+        Get-Path -Media 'a b&c' | Should -BeNullOrEmpty
+        @($script:Http.GetRequests()).Count | Should -Be 1
     }
 }
