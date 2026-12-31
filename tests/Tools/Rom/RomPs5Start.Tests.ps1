@@ -5,7 +5,7 @@ BeforeAll {
     Import-DlModuleForTest
     function script:Start-It {
         InModuleScope DlScripts {
-            $request = [pscustomobject]@{ Query = 'game'; Region = ''; To = 'ps5'; Plan = [pscustomobject]@{ Folder = 'ps4'; Bot = 'bot' } }
+            $request = [pscustomobject]@{ Query = 'game'; Region = ''; NoExtract = $false; NoSteam = $false; To = 'ps5'; Plan = [pscustomobject]@{ Folder = 'ps4'; Bot = 'bot' } }
             $result = [pscustomobject]@{ Title = 'Game [FPKG]'; SizeText = '1 GB'; DownloadCmd = '/download1' }
             Start-RomPs5Job -Result $result -Context @{ Peer = 1; Family = 'f' } -Request $request
         }

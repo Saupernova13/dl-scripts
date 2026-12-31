@@ -37,10 +37,9 @@ function New-RomPs5Job {
     param($Result, $Request, [hashtable]$Release, [string]$Hash, [string]$TorrentFile)
 
     $platform = [string]$Request.Plan.Folder
-    $state = @{
-        kind = 'ps5'; query = $Request.Query; platform = $platform; region = $Request.Region; bot = $Request.Plan.Bot
-        sizeText = [string]$Result.SizeText; command = [string]$Result.DownloadCmd; torrentFile = $TorrentFile; ps5Hash = $Hash
-        torrentName = $Release.Name; items = @($Release.Items); verified = $false; installed = @(); manualNote = ''; handoff = ''; step = 'downloading'
+    $state = New-RomJobState -Kind 'ps5' -Request $Request -Platform $platform -Fields @{
+        bot = $Request.Plan.Bot; sizeText = [string]$Result.SizeText; command = [string]$Result.DownloadCmd; torrentFile = $TorrentFile
+        ps5Hash = $Hash; torrentName = $Release.Name; items = @($Release.Items); verified = $false
     }
     return (New-DlJob -Tool 'rom' -Title $Result.Title -Destination (Get-RomPs5Destination -Platform $platform) -Unit bytes -Total $Release.Size -State $state)
 }
