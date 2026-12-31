@@ -10,7 +10,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../../TestHelpers.psm1') -Force
     Import-DlModuleForTest
     Publish-DlModuleFunction -Name 'Invoke-RomInstall'
-    Mock -ModuleName DlScripts Write-DlLog { }
+    InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
     $script:Scratch = New-DlTestRoot
 
     function New-TCase {
