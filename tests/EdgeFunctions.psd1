@@ -8,6 +8,8 @@
         # OS processes
         'Invoke-DlNativeTool', 'Start-DlDetachedProcess', 'Stop-DlProcessTree', 'Test-DlProcessAlive',
         'Get-DlProcessCommandLine', 'Get-DlProcessStartTime'
+        # file permissions
+        'Set-DlUnixMode600'
         # network
         'New-DlHttpClientHandler'
         # Telegram server
