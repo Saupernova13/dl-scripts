@@ -96,9 +96,11 @@ Describe 'dl rom' {
     }
 
     It 'tries the four sources in order for <Slug> on auto with a fallback' -TestCases @(
-        @{ Slug = 'ps2-iso'; Want = @('rgt', 'telegram') }
+        @{ Slug = 'ps2-iso'; Want = @('rgt', 'ps2torrent', 'telegram') }
         @{ Slug = 'wii-iso'; Want = @('rgt', 'wiiarchive', 'telegram') }
     ) {
+        # The other tests switch the PS2 archive off; here it is on, as by default.
+        Set-DlTestConfig @{ destinations = @{ rom = $global:RomLib } }
         InModuleScope DlScripts -Parameters @{ Slug = $Slug; Want = $Want } {
             @($script:ROM_SOURCES.Name) | Should -Be @('rgt', 'ps2torrent', 'wiiarchive', 'telegram', 'ps5')
             $request = [pscustomobject]@{ Source = 'auto'; Slug = $Slug; To = ''; Plan = [pscustomobject]@{ Primary = 'rgt'; Fallback = $true } }
