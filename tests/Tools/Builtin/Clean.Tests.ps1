@@ -9,6 +9,8 @@ Describe 'Invoke-DlClean' {
         InModuleScope DlScripts { Set-DlLogOption -Quiet:$true }
         # The real rom cleaner also lists the ROM library's staging folder: without this it would be this PC's.
         Set-DlTestConfig @{ destinations = @{ rom = (Join-Path $script:Root 'roms') } }
+        # Stop before anything is cleaned if the ROM root ever resolves outside the test root.
+        InModuleScope DlScripts { Get-RomRoot } | Should -BeLike "$($script:Root)*"
         $script:Data = $env:DL_DATA_HOME
         New-Item -ItemType Directory -Path $script:Data -Force | Out-Null
     }
